@@ -14,7 +14,7 @@
 - Frontend chỉ được chứa Supabase publishable key; mọi API key, token và thông tin xác thực phải ở server-side secrets.
 - Preview chứa dữ liệu nghiệp vụ phải được bảo vệ bằng SSO/password; không mở công khai nếu chưa đánh giá dữ liệu và quyền truy cập.
 
-**Trạng thái cần xử lý tiếp:** PR #1 đã chuyển từ Draft sang Ready for review. Dù Deploy Previews đã bật và GitHub App đã có quyền repository, Netlify chưa tạo Preview deployment cho PR này; danh sách deploy hiện chỉ xác nhận deployment Production từ `main`. Cần kích hoạt lại sự kiện cập nhật PR/kiểm tra webhook và theo dõi build log trước khi kết luận Preview hoạt động. Không merge PR và không thay đổi Production để ép Preview.
+**Trạng thái Preview:** PR #1 đã chuyển sang Ready for review và Netlify tạo Deploy Preview #1 ở trạng thái Ready. Khi kiểm thử đăng nhập trên iPhone, Supabase `fanpage-ai` trả 403 do allowlist CORS chưa có domain Netlify. Đã cập nhật Edge Function `fanpage-ai` trên Supabase STAGING lên version 10, bổ sung origin site Netlify và Deploy Preview #1. Chưa thay đổi Production và chưa merge PR. Cần người dùng tải lại Preview, đăng nhập và xác nhận luồng danh sách bài/lịch hoạt động; sau đó kiểm tra log mới để xác nhận request không còn 403.
 
 **Điều kiện còn thiếu:** chưa có Supabase Production project riêng cho Fanpage và chưa cấu hình đầy đủ Environment Variables theo từng deploy context. Không thêm API key AI ở giai đoạn này.
 
