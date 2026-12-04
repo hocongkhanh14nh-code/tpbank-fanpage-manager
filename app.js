@@ -495,7 +495,7 @@ function renderActions(item, level, warningText = "") {
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = await api("review_content", { id: item.id, decision, note: note.value.trim() });
+          const res = await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           toast(decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
