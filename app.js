@@ -292,7 +292,16 @@ function renderShell() {
     text: "Cài ứng dụng",
   });
   const header = el("header", { class: "topbar" },
-    el("div", {}, el("h1", { text: "Fanpage Manager" }), el("div", { class: "sub", text: "TPBank Phú Quốc" })),
+    el("div", { class: "brand-lockup" },
+      el("img", {
+        class: "tpbank-official-logo",
+        src: "https://tpb.vn/wps/wcm/connect/a85b875d-ad73-4591-8fd5-e8417a69c316/logo-tpb.png?CACHEID=ROOTWORKSPACE-a85b875d-ad73-4591-8fd5-e8417a69c316-pjudclH&MOD=AJPERES",
+        alt: "TPBank",
+        width: "190",
+        height: "40",
+        decoding: "async",
+      }),
+      el("div", {}, el("h1", { text: "Fanpage Manager" }), el("div", { class: "sub", text: "TPBank Phú Quốc" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
