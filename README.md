@@ -33,3 +33,12 @@
 Bộ kiểm thử giao diện (25 hạng mục màn Duyệt bài + 28 hạng mục màn Lịch đăng) chạy với máy chủ giả lập API v9: đăng nhập, phân quyền, chặn tự duyệt, FAIL/WARNING, gửi duyệt lại, chống chèn mã, đăng xuất, tự gia hạn phiên, tự đăng xuất khi không dùng, ngoại tuyến, cài đặt PWA, giao diện điện thoại.
 
 Màu và biểu tượng hiện là bản tạm; thay bằng nhận diện chính thức khi Hội sở cung cấp.
+
+
+## Brand and marketing baseline (proposed on feature branch)
+
+- The header uses the original TPBank logo image served from the official `tpb.vn` website; the logo artwork itself is not redrawn or approximated.
+- The Content Security Policy permits images from `https://tpb.vn` solely to load that official logo asset.
+- Initial editorial mix: 35% merchant payments (POS, SoftPOS, QR Vạn Năng), 25% business banking (HKD/DN accounts, tax payments, payroll), 25% lending (auto, resettlement plot, home construction/renovation), and 15% trust, financial education and local community content.
+- Initial calendar planning target: 4 content items per week. This is a provisional operating baseline, not a performance KPI or a promise of reach/leads/sales. Review after 4 weeks of real operating data.
+- This is not a complete TPBank brand guideline. Exact typography, clear space, background variants, co-branding and campaign artwork still require an approved internal brand kit.
