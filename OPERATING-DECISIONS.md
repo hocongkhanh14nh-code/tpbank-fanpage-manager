@@ -38,13 +38,13 @@ Lý do:
 
 Cơ cấu biên tập đề xuất (không phải KPI kinh doanh):
 - 35%: thanh toán cho HKD/đơn vị chấp nhận thẻ – POS, SoftPOS, QR Vạn Năng.
-- 25%: tài khoản HKD/DN, nộp thuế, chi lương.
-- 25%: cho vay mua ô tô, mua nền tái định cư, xây/sửa nhà.
+- 25%: tài khoản HKD/DN, nội dung hỗ trợ nộp thuế; chi hộ lương cho doanh nghiệp. Không quảng bá dịch vụ chi lương cho HKD nếu chưa có xác nhận sản phẩm nội bộ.
+- 25%: cho vay mua ô tô, mua nền tái định cư, xây/sửa nhà. Với nền tái định cư và xây/sửa nhà, chỉ đưa vào lịch nội dung sau khi có tài liệu sản phẩm/chính sách nội bộ xác nhận phạm vi tài trợ và điều kiện áp dụng.
 - 15%: giáo dục tài chính, an toàn giao dịch, thương hiệu và cộng đồng địa phương.
 
 Mục tiêu lịch khởi điểm: 4 nội dung/tuần. Đây là mức thử nghiệm để tránh chạy theo số lượng; đánh giá lại sau 4 tuần bằng reach, engagement, qualified inquiries, conversion/lead handoff và thời gian xử lý thực tế. Không đặt KPI reach, lead, chi phí hay dư nợ khi chưa có baseline và phê duyệt.
 
-Mọi nội dung sản phẩm phải tham chiếu tài liệu/điều khoản TPBank còn hiệu lực tại thời điểm đăng. Không đưa lãi suất, phí, điều kiện, tỷ lệ tài trợ, ưu đãi hoặc cam kết từ bài viết cũ vào nội dung mới nếu chưa kiểm tra lại.
+Mọi nội dung sản phẩm phải tham chiếu tài liệu/điều khoản TPBank còn hiệu lực tại thời điểm đăng. Trang TPBank hiện công bố dịch vụ chi hộ lương dành cho khách hàng tổ chức; không tự suy rộng dịch vụ này sang hộ kinh doanh nếu chưa có xác nhận nội bộ. Không đưa lãi suất, phí, điều kiện, tỷ lệ tài trợ, ưu đãi hoặc cam kết từ bài viết cũ vào nội dung mới nếu chưa kiểm tra lại.
 
 ## 5. Điều kiện đưa vào Production
 
