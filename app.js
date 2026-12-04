@@ -1,11 +1,13 @@
 // Fanpage Manager – ứng dụng duyệt bài (PWA) cho TPBank Phú Quốc.
-// Nối vào Edge Function fanpage-ai (v7) trên Supabase STAGING. Mọi quyền và chốt chặn do máy chủ quyết định;
+// Nối vào Edge Function fanpage-ai (v9) trên Supabase STAGING. Mọi quyền và chốt chặn do máy chủ quyết định;
 // kiểm tra ở giao diện chỉ để hướng dẫn người dùng sớm hơn.
 import { CONFIG } from "./config.js";
+import { createCalendar } from "./calendar.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
+const VIEW_KEY = "fm.view.v1";
 
 const STATUS = {
   idea: "Ý tưởng", draft: "Nháp", pending_approval: "Chờ duyệt", approved: "Đã duyệt",
@@ -28,7 +30,7 @@ const MIN_REJECT_NOTE = 10;  // quy tắc của giao diện: từ chối phải 
 
 const state = {
   session: null, me: null, counts: null, filter: "pending_approval",
-  items: [], selectedId: null, loading: false, listError: "", installEvent: null,
+  items: [], selectedId: null, loading: false, listError: "", installEvent: null, view: "review",
 };
 const app = document.getElementById("app");
 
@@ -58,6 +60,18 @@ function toast(message) {
   box.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { box.hidden = true; }, 3500);
+}
+
+function toastAction(message, label, fn, ms = 9000) {
+  const box = document.getElementById("toast");
+  const btn = el("button", {
+    class: "toast-btn", type: "button", text: label,
+    onclick: async () => { box.hidden = true; clearTimeout(toastTimer); await fn(); },
+  });
+  box.replaceChildren(document.createTextNode(`${message} `), btn);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, ms);
 }
 
 const dateFmt = new Intl.DateTimeFormat("vi-VN", {
@@ -178,6 +192,7 @@ async function api(action, payload = {}) {
 function signOutLocal(message) {
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
+  calendar.reset();
   clearSession();
   if (token) authRequest("logout", {}, token); // thu hồi phiên trên máy chủ, không chờ kết quả
   renderLogin(message);
@@ -247,12 +262,22 @@ async function startApp() {
   }
   state.filter = "pending_approval";
   renderShell();
+  let saved = "review";
+  try { saved = localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "review"; } catch { /* bỏ qua */ }
+  if (saved === "calendar") { showView("calendar"); return; }
+  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === "review")));
   await refresh();
 }
 
 function role() { return state.me?.member?.role ?? ""; }
 function canApprove() { return APPROVER_ROLES.includes(role()); }
 function canSubmit() { return EDITOR_ROLES.includes(role()); }
+
+const calendar = createCalendar({
+  el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
+  complianceOf, str, statusLabels: STATUS, canEdit: () => canSubmit(),
+  openInReview: (id) => openInReview(id),
+});
 
 function renderShell() {
   const member = state.me?.member ?? {};
@@ -275,14 +300,39 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const wrap = el("div", { class: "wrap" },
+  const tabs = el("nav", { class: "tabs", role: "tablist", "aria-label": "Màn hình" },
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-review", "data-view": "review", onclick: () => showView("review"), text: "Duyệt bài" }),
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }));
+  const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
     el("div", { class: "counts", id: "counts" }),
     el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
     el("div", { class: "layout", id: "layout" },
       el("div", { class: "list-col" }, el("div", { class: "list", id: "list" })),
       el("div", { class: "detail-col", id: "detail" })));
+  const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
+  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView);
   mount(header, wrap);
+  calendar.mount(calendarView);
   renderFilters();
+}
+
+function showView(name) {
+  state.view = name === "calendar" ? "calendar" : "review";
+  try { localStorage.setItem(VIEW_KEY, state.view); } catch { /* bỏ qua */ }
+  const cal = state.view === "calendar";
+  document.getElementById("view-review")?.toggleAttribute("hidden", cal);
+  document.getElementById("view-calendar")?.toggleAttribute("hidden", !cal);
+  document.getElementById("wrap")?.classList.toggle("wrap-wide", cal);
+  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === state.view)));
+  if (cal) calendar.load(); else refresh();
+}
+
+async function openInReview(id) {
+  state.filter = ""; state.selectedId = id;
+  showView("review");
+  renderFilters();
+  await refresh();
+  if (state.selectedId === id) document.getElementById("layout")?.classList.add("show-detail");
 }
 
 function renderCounts() {
@@ -480,7 +530,7 @@ function renderActions(item, level, warningText = "") {
       confirmBox.hidden = false;
     });
     box.append(el("div", { class: "row" }, send), confirmBox, error,
-      el("p", { class: "hint", text: "Muốn sửa nội dung? Nhắn Claude trong cuộc trò chuyện, ví dụ: “Sửa bài …: viết ngắn lại”." }));
+      el("p", { class: "hint", text: "Muốn sửa nội dung hoặc đổi ngày đăng? Mở tab “Lịch đăng”, bấm vào bài. Hoặc nhắn Claude trong cuộc trò chuyện." }));
     return box;
   }
 
