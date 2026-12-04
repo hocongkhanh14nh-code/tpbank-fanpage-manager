@@ -58,3 +58,17 @@ Mọi nội dung sản phẩm phải tham chiếu tài liệu/điều khoản TP
 4. Preview được nghiệm thu trên iPhone, Android và desktop.
 5. Có backup/restore và phương án rollback.
 6. Chủ dự án xác nhận trước khi merge/deploy Production.
+
+
+## 6. Bổ sung chốt chặn tuân thủ phía máy chủ – STAGING
+
+Trong bước rà soát sau khi người dùng xác nhận luồng duyệt hoạt động, phát hiện Edge Function trước đó chỉ chặn `FAIL` và yêu cầu ghi chú cho `WARNING`; trường hợp không có kết quả tuân thủ hợp lệ có thể không bị chặn ở backend, và xác nhận checkbox WARNING mới chỉ được kiểm tra ở giao diện.
+
+Đã cập nhật `fanpage-ai` trên Supabase STAGING lên version 11:
+- Chỉ chấp nhận phê duyệt khi kết quả tuân thủ là `PASS` hoặc `WARNING`.
+- `FAIL` bị từ chối.
+- `WARNING` yêu cầu cả `acknowledge_warning=true` và ghi chú tối thiểu 10 ký tự.
+- Frontend gửi xác nhận WARNING rõ ràng tới máy chủ.
+- Không thay đổi Production, schema hoặc dữ liệu bài viết.
+
+Cập nhật nhánh PR để đồng bộ giao diện; cần đợi Netlify tạo lại Deploy Preview và kiểm thử lại các tình huống PASS/WARNING/FAIL/NONE. Chưa coi kiểm thử hồi quy tuân thủ hoàn tất cho tới khi có xác nhận từ Preview.
