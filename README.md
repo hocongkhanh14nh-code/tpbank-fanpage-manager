@@ -39,6 +39,6 @@ Màu và biểu tượng hiện là bản tạm; thay bằng nhận diện chín
 
 - The header uses the original TPBank logo image served from the official `tpb.vn` website; the logo artwork itself is not redrawn or approximated.
 - The Content Security Policy permits images from `https://tpb.vn` solely to load that official logo asset.
-- Initial editorial mix: 35% merchant payments (POS, SoftPOS, QR Vạn Năng), 25% business banking (HKD/DN accounts, tax payments, payroll), 25% lending (auto, resettlement plot, home construction/renovation), and 15% trust, financial education and local community content.
+- Initial editorial mix: 35% merchant payments (POS, SoftPOS, QR Vạn Năng), 25% business banking (HKD/DN accounts and tax-payment education; corporate payroll only unless HKD eligibility is internally confirmed), 25% lending (auto, resettlement plot, home construction/renovation; the latter two require current internal product-policy confirmation before publication), and 15% trust, financial education and local community content.
 - Initial calendar planning target: 4 content items per week. This is a provisional operating baseline, not a performance KPI or a promise of reach/leads/sales. Review after 4 weeks of real operating data.
 - This is not a complete TPBank brand guideline. Exact typography, clear space, background variants, co-branding and campaign artwork still require an approved internal brand kit.
