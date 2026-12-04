@@ -4,15 +4,19 @@
 
 **Lựa chọn:** Netlify cho frontend, Supabase cho backend; dùng Netlify site hiện có `tpbank-ai-fanpage-manager` dành cho dự án Fanpage, sau khi kết nối đúng repository.
 
-- Đã tìm thấy Netlify site `tpbank-ai-fanpage-manager`; hiện site yêu cầu SSO cho tất cả deploy, chưa có deployment nào và chưa có environment variables. Không nhầm site này với Netlify/Supabase của KHCN-TASK.
-- `main` là nhánh Production; mọi pull request/feature branch chạy Deploy Preview.
+- Đã kết nối Netlify site `tpbank-ai-fanpage-manager` với repository `hocongkhanh14nh-code/tpbank-fanpage-manager`.
+- `main` là nhánh Production. Deployment đầu tiên từ `main` đã hoàn tất ở trạng thái Ready.
+- Netlify Branch deploys được đặt ở chế độ chỉ deploy Production branch; Deploy Previews đã bật cho mọi Pull Request hướng vào Production branch/branch deploy branches.
+- GitHub Netlify App được giới hạn theo repository và hiện có quyền với `tpbank-fanpage-manager` (cùng `KHCN-TASK` đã được cấp trước đó).
+- Deploy Preview dự kiến kết nối Supabase Staging hiện có; Production chỉ được bật sau khi có Supabase project riêng cho Fanpage Production và migration đã được rà soát.
 - Netlify Deploy Contexts phải có biến riêng cho Production và Deploy Preview. Netlify hỗ trợ tách giá trị biến theo Production, Deploy Previews và Branch deploys.
-- Deploy Preview kết nối Supabase Staging hiện có; Production chỉ được bật sau khi có Supabase project riêng cho Fanpage Production và migration đã được rà soát.
 - Không kết nối Fanpage Production vào database KHCN-TASK chỉ vì dùng chung tổ chức/người dùng.
 - Frontend chỉ được chứa Supabase publishable key; mọi API key, token và thông tin xác thực phải ở server-side secrets.
 - Preview chứa dữ liệu nghiệp vụ phải được bảo vệ bằng SSO/password; không mở công khai nếu chưa đánh giá dữ liệu và quyền truy cập.
 
-**Điều kiện còn thiếu:** Netlify connector hiện không có thao tác liên kết Git repository với site hoặc tạo deploy từ repository; cần kết nối repository `hocongkhanh14nh-code/tpbank-fanpage-manager` trong Netlify UI, chọn `main` là Production branch và bật Deploy Previews. Sau đó mới cấu hình biến riêng cho Preview/Production. Supabase Production project và secrets cũng chưa được tạo/cấu hình. Vì vậy hiện chưa có Preview deployment hoặc Production deployment được xác minh.
+**Trạng thái cần xử lý tiếp:** PR #1 đã chuyển từ Draft sang Ready for review. Dù Deploy Previews đã bật và GitHub App đã có quyền repository, Netlify chưa tạo Preview deployment cho PR này; danh sách deploy hiện chỉ xác nhận deployment Production từ `main`. Cần kích hoạt lại sự kiện cập nhật PR/kiểm tra webhook và theo dõi build log trước khi kết luận Preview hoạt động. Không merge PR và không thay đổi Production để ép Preview.
+
+**Điều kiện còn thiếu:** chưa có Supabase Production project riêng cho Fanpage và chưa cấu hình đầy đủ Environment Variables theo từng deploy context. Không thêm API key AI ở giai đoạn này.
 
 ## 2. Gemini
 
