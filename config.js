@@ -16,7 +16,7 @@ export const CONFIG = Object.freeze({
   // Chỉ dùng định hướng lập kế hoạch, không tự suy ra hiệu quả hoặc cam kết bán hàng.
   contentMix: Object.freeze({
     merchantPayments: 35, // POS, SoftPOS, QR Vạn Năng
-    businessBanking: 25, // Tài khoản HKD/DN, nộp thuế, chi lương
+    businessBanking: 25, // Tài khoản HKD/DN, nộp thuế; chi lương DN (HKD cần xác minh chính sách)
     lending: 25,         // Vay ô tô, nền tái định cư, xây/sửa nhà
     trustAndLocal: 15,   // Giáo dục tài chính, an toàn, cộng đồng Phú Quốc
   }),
