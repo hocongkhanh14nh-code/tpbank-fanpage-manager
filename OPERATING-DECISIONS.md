@@ -2,9 +2,9 @@
 
 ## 1. Hosting và môi trường
 
-**Lựa chọn:** Netlify cho frontend, Supabase cho backend; tạo Netlify site riêng chỉ dành cho repository `tpbank-fanpage-manager`.
+**Lựa chọn:** Netlify cho frontend, Supabase cho backend; dùng Netlify site hiện có `tpbank-ai-fanpage-manager` dành cho dự án Fanpage, sau khi kết nối đúng repository.
 
-- Không tái sử dụng Netlify site KHCN-TASK đã tìm thấy: đó là dự án khác và có thể có visitor access/SSO riêng.
+- Đã tìm thấy Netlify site `tpbank-ai-fanpage-manager`; hiện site yêu cầu SSO cho tất cả deploy, chưa có deployment nào và chưa có environment variables. Không nhầm site này với Netlify/Supabase của KHCN-TASK.
 - `main` là nhánh Production; mọi pull request/feature branch chạy Deploy Preview.
 - Netlify Deploy Contexts phải có biến riêng cho Production và Deploy Preview. Netlify hỗ trợ tách giá trị biến theo Production, Deploy Previews và Branch deploys.
 - Deploy Preview kết nối Supabase Staging hiện có; Production chỉ được bật sau khi có Supabase project riêng cho Fanpage Production và migration đã được rà soát.
@@ -12,7 +12,7 @@
 - Frontend chỉ được chứa Supabase publishable key; mọi API key, token và thông tin xác thực phải ở server-side secrets.
 - Preview chứa dữ liệu nghiệp vụ phải được bảo vệ bằng SSO/password; không mở công khai nếu chưa đánh giá dữ liệu và quyền truy cập.
 
-**Điều kiện còn thiếu:** Netlify connector hiện không có thao tác liên kết Git repository với site hoặc tạo deploy từ repository; cần kết nối repository trong Netlify UI. Supabase Production project và secrets cũng chưa được tạo/cấu hình. Vì vậy chưa thể tuyên bố đã có Production deployment.
+**Điều kiện còn thiếu:** Netlify connector hiện không có thao tác liên kết Git repository với site hoặc tạo deploy từ repository; cần kết nối repository `hocongkhanh14nh-code/tpbank-fanpage-manager` trong Netlify UI, chọn `main` là Production branch và bật Deploy Previews. Sau đó mới cấu hình biến riêng cho Preview/Production. Supabase Production project và secrets cũng chưa được tạo/cấu hình. Vì vậy hiện chưa có Preview deployment hoặc Production deployment được xác minh.
 
 ## 2. Gemini
 
