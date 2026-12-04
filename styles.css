@@ -232,3 +232,29 @@ body.has-drawer { overflow: hidden; }
   .cal-tray-list .cal-card { width: 100%; }
   .cal-drawer { width: 100%; }
 }
+
+
+/* Official TPBank logo: served from the official tpb.vn asset. */
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 5px 10px;
+  background: #fff;
+  border-radius: 9px;
+}
+.tpbank-official-logo {
+  display: block;
+  width: min(190px, 38vw);
+  height: auto;
+  max-height: 40px;
+  object-fit: contain;
+}
+.brand-lockup h1 { color: var(--brand); }
+.brand-lockup .sub { color: var(--muted); opacity: 1; }
+@media (max-width: 520px) {
+  .brand-lockup { gap: 8px; padding: 4px 7px; }
+  .tpbank-official-logo { width: min(142px, 34vw); }
+  .brand-lockup h1 { font-size: 15px; }
+}
