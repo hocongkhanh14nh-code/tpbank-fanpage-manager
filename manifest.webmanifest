@@ -1,0 +1,17 @@
+{
+  "name": "Fanpage Manager – TPBank Phú Quốc",
+  "short_name": "Fanpage Manager",
+  "description": "Duyệt bài fanpage TPBank Phú Quốc do Claude soạn. Bài chỉ được đăng sau khi người duyệt đồng ý.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4f9",
+  "theme_color": "#5b2a86",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

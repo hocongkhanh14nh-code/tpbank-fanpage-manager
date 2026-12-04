@@ -1,0 +1,535 @@
+// Fanpage Manager – ứng dụng duyệt bài (PWA) cho TPBank Phú Quốc.
+// Nối vào Edge Function fanpage-ai (v7) trên Supabase STAGING. Mọi quyền và chốt chặn do máy chủ quyết định;
+// kiểm tra ở giao diện chỉ để hướng dẫn người dùng sớm hơn.
+import { CONFIG } from "./config.js";
+
+const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
+const SESSION_KEY = "fm.session.v1";
+const ACTIVE_KEY = "fm.lastActive.v1";
+
+const STATUS = {
+  idea: "Ý tưởng", draft: "Nháp", pending_approval: "Chờ duyệt", approved: "Đã duyệt",
+  rejected: "Bị từ chối", scheduled: "Đã hẹn giờ", published: "Đã đăng", archived: "Lưu trữ",
+};
+const ROLE = {
+  owner: "Chủ sở hữu", admin: "Quản trị", editor: "Biên tập", approver: "Người duyệt",
+  analyst: "Phân tích", lead_manager: "Quản lý KH tiềm năng",
+};
+const COMPLIANCE = { PASS: "Tuân thủ: PASS", WARNING: "Tuân thủ: WARNING", FAIL: "Tuân thủ: FAIL", NONE: "Chưa kiểm tra tuân thủ" };
+const APPROVER_ROLES = ["owner", "admin", "approver"];
+const EDITOR_ROLES = ["owner", "admin", "editor"];
+const SUBMITTABLE = ["idea", "draft", "rejected"];
+const FILTERS = [
+  ["pending_approval", "Chờ duyệt"], ["draft", "Nháp"], ["rejected", "Bị từ chối"],
+  ["approved", "Đã duyệt"], ["published", "Đã đăng"], ["", "Tất cả"],
+];
+const MIN_WARNING_NOTE = 10; // khớp quy tắc COMPLIANCE_NOTE_REQUIRED của máy chủ
+const MIN_REJECT_NOTE = 10;  // quy tắc của giao diện: từ chối phải có lý do cụ thể
+
+const state = {
+  session: null, me: null, counts: null, filter: "pending_approval",
+  items: [], selectedId: null, loading: false, listError: "", installEvent: null,
+};
+const app = document.getElementById("app");
+
+/* ---------- Tiện ích dựng giao diện (chỉ dùng textContent, không chèn HTML từ dữ liệu) ---------- */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, "");
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+function mount(...nodes) { app.replaceChildren(...nodes); }
+
+let toastTimer = null;
+function toast(message) {
+  const box = document.getElementById("toast");
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 3500);
+}
+
+const dateFmt = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: CONFIG.timeZone, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit",
+});
+function fmtDate(value) {
+  if (!value) return "Chưa đặt";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "Chưa đặt" : dateFmt.format(d);
+}
+
+function parseMeta(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch { /* không phải JSON */ }
+  }
+  return {};
+}
+function complianceOf(item) {
+  const c = parseMeta(item.metadata).compliance;
+  const overall = String(c?.overall ?? "").toUpperCase();
+  return { level: ["PASS", "WARNING", "FAIL"].includes(overall) ? overall : "NONE", data: c && typeof c === "object" ? c : null };
+}
+function str(value) { return typeof value === "string" ? value.trim() : (typeof value === "number" ? String(value) : ""); }
+
+/* ---------- Phiên đăng nhập ---------- */
+function loadSession() {
+  try { const s = JSON.parse(localStorage.getItem(SESSION_KEY)); return s && s.access_token && s.refresh_token ? s : null; } catch { return null; }
+}
+function saveSession(s) { try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)); } catch { /* bộ nhớ bị chặn */ } }
+function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch { /* bỏ qua */ } }
+function markActive() { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch { /* bỏ qua */ } }
+function idleExpired() {
+  try {
+    const last = Number(localStorage.getItem(ACTIVE_KEY) || 0);
+    return last > 0 && Date.now() - last > CONFIG.idleMinutes * 60000;
+  } catch { return false; }
+}
+
+async function authRequest(path, body, token) {
+  const headers = { apikey: CONFIG.publishableKey, "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res;
+  try {
+    res = await fetch(`${CONFIG.supabaseUrl}/auth/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body ?? {}) });
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* không có nội dung */ }
+  return { ok: res.ok, status: res.status, data };
+}
+function toSession(d, email) {
+  const expiresAt = typeof d.expires_at === "number" ? d.expires_at * 1000 : Date.now() + (Number(d.expires_in) || 3600) * 1000;
+  return { access_token: d.access_token, refresh_token: d.refresh_token, expires_at: expiresAt, email: d.user?.email ?? email ?? null };
+}
+async function signIn(email, password) {
+  const r = await authRequest("token?grant_type=password", { email, password });
+  if (r.ok && r.data?.access_token) return toSession(r.data, email);
+  const code = String(r.data?.error_code ?? r.data?.code ?? "");
+  const text = String(r.data?.msg ?? r.data?.error_description ?? r.data?.message ?? "");
+  if (r.status === 0) throw new Error("Không kết nối được máy chủ. Kiểm tra mạng và thử lại.");
+  if (code === "email_not_confirmed" || /not confirmed/i.test(text)) throw new Error("Email chưa được xác nhận. Nhờ Owner bấm xác nhận tài khoản trong Supabase rồi thử lại.");
+  if (r.status === 429) throw new Error("Đăng nhập sai quá nhiều lần. Hãy đợi vài phút rồi thử lại.");
+  if (r.status === 400 || r.status === 401) throw new Error("Email hoặc mật khẩu không đúng.");
+  throw new Error("Không đăng nhập được lúc này. Hãy thử lại sau.");
+}
+
+class ApiError extends Error {
+  constructor(message, status = 0, code = "") { super(message); this.status = status; this.code = code; }
+}
+let refreshing = null;
+async function getToken() {
+  if (!state.session) throw new ApiError("Bạn cần đăng nhập.", 401);
+  if (state.session.expires_at - Date.now() > 60000) return state.session.access_token;
+  if (!refreshing) {
+    refreshing = (async () => {
+      const r = await authRequest("token?grant_type=refresh_token", { refresh_token: state.session.refresh_token });
+      if (!r.ok || !r.data?.access_token) {
+        if (r.status === 0) throw new ApiError("Không kết nối được máy chủ. Kiểm tra mạng và thử lại.");
+        signOutLocal("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
+        throw new ApiError("Phiên đăng nhập đã hết hạn.", 401);
+      }
+      state.session = toSession(r.data, state.session.email);
+      saveSession(state.session);
+    })().finally(() => { refreshing = null; });
+  }
+  await refreshing;
+  return state.session.access_token;
+}
+
+async function api(action, payload = {}) {
+  const token = await getToken();
+  let res;
+  try {
+    res = await fetch(FN_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, action }),
+    });
+  } catch {
+    throw new ApiError("Không kết nối được máy chủ. Kiểm tra mạng và thử lại.");
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* không có nội dung */ }
+  if (res.status === 401) {
+    signOutLocal("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
+    throw new ApiError("Phiên đăng nhập đã hết hạn.", 401);
+  }
+  if (!res.ok) throw new ApiError(str(data?.error) || `Máy chủ báo lỗi (${res.status}).`, res.status, str(data?.code));
+  return data ?? {};
+}
+
+function signOutLocal(message) {
+  const token = state.session?.access_token;
+  state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
+  clearSession();
+  if (token) authRequest("logout", {}, token); // thu hồi phiên trên máy chủ, không chờ kết quả
+  renderLogin(message);
+}
+
+/* ---------- Màn hình đăng nhập ---------- */
+function renderLogin(message = "") {
+  const email = el("input", { id: "email", type: "email", autocomplete: "username", required: true, inputmode: "email" });
+  const password = el("input", { id: "password", type: "password", autocomplete: "current-password", required: true });
+  const error = el("div", { class: "alert alert-error", role: "alert", hidden: !message || undefined, text: message });
+  const submit = el("button", { class: "btn btn-primary", type: "submit", text: "Đăng nhập" });
+  const form = el("form", {
+    novalidate: true,
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.hidden = true;
+      const e = email.value.trim().toLowerCase();
+      const p = password.value;
+      if (!e || !p) { error.textContent = "Nhập email và mật khẩu."; error.hidden = false; return; }
+      submit.disabled = true; submit.textContent = "Đang đăng nhập…";
+      try {
+        state.session = await signIn(e, p);
+        password.value = "";
+        saveSession(state.session);
+        markActive();
+        await startApp();
+      } catch (err) {
+        error.textContent = err.message; error.hidden = false;
+        submit.disabled = false; submit.textContent = "Đăng nhập";
+      }
+    },
+  },
+  el("div", { class: "field" }, el("label", { for: "email", text: "Email" }), email),
+  el("div", { class: "field" }, el("label", { for: "password", text: "Mật khẩu" }), password),
+  error, submit);
+
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.matchMedia("(display-mode: standalone)").matches;
+  mount(el("section", { class: "login" },
+    el("div", { class: "card" },
+      el("h1", { text: "Fanpage Manager" }),
+      el("p", { class: "lead", text: `TPBank Phú Quốc · môi trường ${CONFIG.environment}. Đọc và duyệt bài fanpage do Claude soạn. Bài chỉ được đăng sau khi người duyệt đồng ý.` }),
+      form,
+      el("p", { class: "foot", text: "Mật khẩu chỉ gửi tới máy chủ đăng nhập Supabase, không lưu trong ứng dụng. Quên mật khẩu: nhờ Owner đặt lại trong Supabase. Không gửi mật khẩu qua chat." }),
+      ios ? el("p", { class: "foot", text: "Cài lên iPhone: mở bằng Safari, bấm Chia sẻ rồi chọn “Thêm vào MH chính”." }) : null,
+    )));
+  email.focus();
+}
+
+/* ---------- Ứng dụng chính ---------- */
+async function startApp() {
+  mount(el("p", { class: "boot", text: "Đang kiểm tra quyền truy cập…" }));
+  try {
+    const me = await api("me");
+    state.me = me;
+  } catch (err) {
+    if (err.status === 401) return; // đã chuyển về màn hình đăng nhập
+    const membership = err.code === "MEMBERSHIP_REQUIRED";
+    mount(el("section", { class: "login" }, el("div", { class: "card" },
+      el("h1", { text: membership ? "Chưa được cấp quyền" : "Không mở được ứng dụng" }),
+      el("div", { class: "alert alert-error", role: "alert", text: err.message }),
+      membership ? el("p", { class: "lead", text: "Tài khoản đã đăng nhập đúng nhưng chưa có vai trò trong Fanpage Manager. Nhờ Owner nhắn Claude cấp quyền cho email này." }) : null,
+      el("div", { class: "row" },
+        el("button", { class: "btn btn-primary", type: "button", onclick: () => startApp(), text: "Thử lại" }),
+        el("button", { class: "btn btn-ghost", type: "button", onclick: () => signOutLocal(""), text: "Đăng xuất" })),
+    )));
+    return;
+  }
+  state.filter = "pending_approval";
+  renderShell();
+  await refresh();
+}
+
+function role() { return state.me?.member?.role ?? ""; }
+function canApprove() { return APPROVER_ROLES.includes(role()); }
+function canSubmit() { return EDITOR_ROLES.includes(role()); }
+
+function renderShell() {
+  const member = state.me?.member ?? {};
+  const install = el("button", {
+    class: "btn-top", type: "button", id: "install-btn", hidden: !state.installEvent || undefined,
+    onclick: async () => {
+      const ev = state.installEvent; if (!ev) return;
+      state.installEvent = null; install.hidden = true;
+      ev.prompt();
+      try { await ev.userChoice; } catch { /* bỏ qua */ }
+    },
+    text: "Cài ứng dụng",
+  });
+  const header = el("header", { class: "topbar" },
+    el("div", {}, el("h1", { text: "Fanpage Manager" }), el("div", { class: "sub", text: "TPBank Phú Quốc" })),
+    el("span", { class: "env", text: CONFIG.environment }),
+    el("div", { class: "spacer" }),
+    el("div", { class: "who" },
+      el("div", { text: member.display_name || state.me?.user?.email || "" }),
+      el("div", { text: ROLE[member.role] || member.role || "" })),
+    install,
+    el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
+  const wrap = el("div", { class: "wrap" },
+    el("div", { class: "counts", id: "counts" }),
+    el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
+    el("div", { class: "layout", id: "layout" },
+      el("div", { class: "list-col" }, el("div", { class: "list", id: "list" })),
+      el("div", { class: "detail-col", id: "detail" })));
+  mount(header, wrap);
+  renderFilters();
+}
+
+function renderCounts() {
+  const box = document.getElementById("counts");
+  if (!box) return;
+  const c = state.counts ?? {};
+  const cell = (n, label) => el("div", { class: "count" }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
+  box.replaceChildren(cell(c.pending_approval, "Chờ duyệt"), cell(c.drafts, "Nháp"), cell(c.approved, "Đã duyệt"), cell(c.published, "Đã đăng"));
+}
+
+function renderFilters() {
+  const box = document.getElementById("filters");
+  if (!box) return;
+  box.replaceChildren(...FILTERS.map(([value, label]) => el("button", {
+    class: "chip", type: "button", "aria-pressed": String(state.filter === value), "data-filter": value || "all",
+    onclick: async () => { if (state.filter === value) return; state.filter = value; state.selectedId = null; renderFilters(); await refresh(); },
+    text: label,
+  })));
+}
+
+async function refresh() {
+  state.loading = true; state.listError = "";
+  renderList();
+  try {
+    const [dash, list] = await Promise.all([
+      api("dashboard").catch(() => null),
+      api("list_content", state.filter ? { status: state.filter } : {}),
+    ]);
+    if (dash?.counts) state.counts = dash.counts;
+    state.items = Array.isArray(list.items) ? list.items : [];
+  } catch (err) {
+    if (err.status === 401) return;
+    state.listError = err.message;
+  }
+  state.loading = false;
+  if (state.selectedId && !state.items.some((i) => i.id === state.selectedId)) state.selectedId = null;
+  renderCounts();
+  renderList();
+  renderDetail();
+}
+
+function renderList() {
+  const box = document.getElementById("list");
+  if (!box) return;
+  if (state.loading) { box.replaceChildren(el("p", { class: "empty", text: "Đang tải bài…" })); return; }
+  if (state.listError) {
+    box.replaceChildren(el("div", { class: "alert alert-error", role: "alert", text: state.listError }),
+      el("button", { class: "btn btn-ghost", type: "button", onclick: () => refresh(), text: "Tải lại" }));
+    return;
+  }
+  if (!state.items.length) {
+    const label = FILTERS.find(([v]) => v === state.filter)?.[1] ?? "";
+    box.replaceChildren(el("p", { class: "empty", text: state.filter ? `Không có bài nào ở trạng thái “${label}”.` : "Chưa có bài nào." }));
+    return;
+  }
+  box.replaceChildren(...state.items.map((item) => {
+    const c = complianceOf(item);
+    return el("button", {
+      class: "item", type: "button", "data-id": item.id, "aria-current": String(item.id === state.selectedId),
+      onclick: () => { state.selectedId = item.id; renderList(); renderDetail(); document.getElementById("layout")?.classList.add("show-detail"); window.scrollTo({ top: 0 }); },
+    },
+    el("div", { class: "t", text: str(item.title) || "(Chưa có tiêu đề)" }),
+    el("div", { class: "m" },
+      el("span", { class: `badge st-${item.status}`, text: STATUS[item.status] || item.status }),
+      el("span", { class: `badge c-${c.level}`, text: c.level === "NONE" ? "Chưa KT" : c.level }),
+      el("span", { text: fmtDate(item.scheduled_at) })));
+  }));
+}
+
+function fact(label, value) {
+  const v = str(value);
+  return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
+}
+
+function renderDetail() {
+  const box = document.getElementById("detail");
+  if (!box) return;
+  const item = state.items.find((i) => i.id === state.selectedId);
+  const layout = document.getElementById("layout");
+  if (!item) {
+    layout?.classList.remove("show-detail");
+    box.replaceChildren(el("div", { class: "detail" }, el("p", { class: "empty", text: state.items.length ? "Chọn một bài ở danh sách để đọc và duyệt." : "Không có bài để xem." })));
+    return;
+  }
+  const meta = parseMeta(item.metadata);
+  const c = complianceOf(item);
+  const tags = Array.isArray(item.tags) ? item.tags.filter((t) => typeof t === "string" && t.trim()) : [];
+  const lastReview = item.last_review && typeof item.last_review === "object" ? item.last_review : null; // có từ v8 trở đi
+
+  const back = el("button", {
+    class: "back", type: "button", text: "← Danh sách",
+    onclick: () => { state.selectedId = null; layout?.classList.remove("show-detail"); renderList(); renderDetail(); },
+  });
+  const complianceText = [str(c.data?.notes), c.data?.checked_at ? `Kiểm tra ngày ${str(c.data.checked_at)}` : ""].filter(Boolean).join(" · ");
+
+  box.replaceChildren(el("article", { class: "detail", "data-id": item.id },
+    back,
+    el("div", { class: "m" },
+      el("span", { class: `badge st-${item.status}`, text: STATUS[item.status] || item.status }), " ",
+      el("span", { class: `badge c-${c.level}`, text: COMPLIANCE[c.level] })),
+    el("h2", { text: str(item.title) || "(Chưa có tiêu đề)" }),
+    el("dl", { class: "facts" },
+      fact("Ngày đăng dự kiến", fmtDate(item.scheduled_at)),
+      fact("Mục tiêu", meta.objective), fact("Đối tượng", meta.audience), fact("Thông điệp", meta.message),
+      fact("Lời kêu gọi", meta.cta), fact("Định dạng", meta.format), fact("Nhóm nội dung", meta.pillar),
+      fact("Kế hoạch", meta.plan), fact("Người soạn", meta.agent),
+      item.approved_at ? fact("Duyệt lúc", fmtDate(item.approved_at)) : []),
+    el("div", { class: "section-title", text: "Nội dung bài" }),
+    el("div", { class: "body", text: str(item.body) }),
+    tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
+    tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
+    el("div", { class: "section-title", text: "Kết quả tuân thủ" }),
+    el("div", { class: `note note-${c.level}`, text: complianceText || (c.level === "NONE" ? "Bài chưa có kết quả kiểm tra tuân thủ. Không duyệt khi chưa kiểm tra." : COMPLIANCE[c.level]) }),
+    str(item.source_notes) ? el("div", { class: "section-title", text: "Nguồn xác minh" }) : null,
+    str(item.source_notes) ? el("div", { class: "sources", text: str(item.source_notes) }) : null,
+    lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
+    lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
+    renderActions(item, c.level)));
+}
+
+function renderActions(item, level) {
+  const box = el("div", { class: "actions" });
+  const error = el("div", { class: "alert alert-error", role: "alert", hidden: true });
+  const showError = (msg) => { error.textContent = msg; error.hidden = false; };
+
+  if (item.status === "pending_approval" && canApprove()) {
+    const note = el("textarea", { id: "review-note", maxlength: "1000", placeholder: level === "WARNING" ? "Ví dụ: Đã xác nhận biểu phí SoftPOS với P.KHCN ngày 05/12; đã chèn logo chuẩn." : "Ghi chú cho người soạn (bắt buộc khi từ chối)." });
+    const approve = el("button", { class: "btn btn-approve", type: "button", "data-action": "approve", text: "Duyệt" });
+    const reject = el("button", { class: "btn btn-reject", type: "button", "data-action": "reject", text: "Từ chối" });
+    const hint = el("p", { class: "hint" });
+    const confirmBox = el("div", { class: "confirm", hidden: true });
+    const update = () => {
+      const len = note.value.trim().length;
+      if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
+      else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã xử lý điểm cảnh báo, và ghi chú xác nhận tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
+      else if (level === "NONE") { approve.disabled = true; hint.textContent = "Bài chưa có kết quả tuân thủ: chưa được duyệt. Nhờ Claude kiểm tra tuân thủ trước."; }
+      else { approve.disabled = false; hint.textContent = "Kiểm tra 6 điều trong hướng dẫn trước khi duyệt."; }
+      reject.disabled = len < MIN_REJECT_NOTE;
+      if (len < MIN_REJECT_NOTE) hint.textContent += ` Từ chối cần lý do tối thiểu ${MIN_REJECT_NOTE} ký tự.`;
+    };
+    note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
+    const ask = (decision) => {
+      error.hidden = true;
+      const label = decision === "approve" ? "Duyệt bài này? Sau khi duyệt, bài được phép hẹn giờ đăng lên fanpage." : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
+      const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
+      const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
+      yes.addEventListener("click", async () => {
+        yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
+        try {
+          const res = await api("review_content", { id: item.id, decision, note: note.value.trim() });
+          toast(decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
+          mergeItem(res.item);
+          await refresh();
+        } catch (err) {
+          if (err.status === 401) return;
+          confirmBox.hidden = true;
+          showError(err.message);
+          update();
+        }
+      });
+      confirmBox.replaceChildren(el("div", { text: label }), el("div", { class: "row" }, yes, no));
+      confirmBox.hidden = false;
+    };
+    approve.addEventListener("click", () => ask("approve"));
+    reject.addEventListener("click", () => ask("reject"));
+    update();
+    box.append(el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    return box;
+  }
+
+  if (SUBMITTABLE.includes(item.status) && canSubmit()) {
+    const send = el("button", { class: "btn btn-primary", type: "button", "data-action": "submit", text: "Gửi duyệt" });
+    const confirmBox = el("div", { class: "confirm", hidden: true });
+    send.addEventListener("click", () => {
+      error.hidden = true;
+      const yes = el("button", { class: "btn btn-primary", type: "button", "data-confirm": "submit", text: "Xác nhận gửi duyệt" });
+      const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
+      yes.addEventListener("click", async () => {
+        yes.disabled = true; no.disabled = true; send.disabled = true;
+        try {
+          const res = await api("submit_content", { id: item.id });
+          toast("Đã gửi duyệt. Người duyệt sẽ thấy bài ở mục Chờ duyệt.");
+          mergeItem(res.item);
+          await refresh();
+        } catch (err) {
+          if (err.status === 401) return;
+          confirmBox.hidden = true; send.disabled = false; showError(err.message);
+        }
+      });
+      confirmBox.replaceChildren(el("div", { text: "Gửi bài này cho người duyệt? Bạn sẽ không duyệt được chính bài mình đã gửi." }), el("div", { class: "row" }, yes, no));
+      confirmBox.hidden = false;
+    });
+    box.append(el("div", { class: "row" }, send), confirmBox, error,
+      el("p", { class: "hint", text: "Muốn sửa nội dung? Nhắn Claude trong cuộc trò chuyện, ví dụ: “Sửa bài …: viết ngắn lại”." }));
+    return box;
+  }
+
+  const why = item.status === "pending_approval"
+    ? "Bài đang chờ người duyệt. Tài khoản của bạn không có quyền duyệt."
+    : item.status === "approved" ? "Bài đã được duyệt. Claude sẽ hẹn giờ đăng trên Meta Business Suite khi đã đăng nhập Facebook."
+    : item.status === "published" ? "Bài đã đăng trên fanpage."
+    : "Không có thao tác nào cho bài này với quyền hiện tại.";
+  box.append(el("p", { class: "hint", text: why }));
+  return box;
+}
+
+function mergeItem(updated) {
+  if (!updated?.id) return;
+  const i = state.items.findIndex((x) => x.id === updated.id);
+  if (i >= 0) state.items[i] = { ...state.items[i], ...updated };
+}
+
+/* ---------- Khởi động ---------- */
+function watchActivity() {
+  let last = 0;
+  const touch = () => {
+    // Kiểm tra quá hạn TRƯỚC khi ghi nhận hoạt động: mở lại ứng dụng sau thời gian dài phải đăng nhập lại.
+    if (state.session && idleExpired()) { signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`); return; }
+    const now = Date.now();
+    if (now - last > 30000) { last = now; markActive(); }
+  };
+  ["pointerdown", "keydown", "visibilitychange"].forEach((ev) => document.addEventListener(ev, touch, { passive: true }));
+  setInterval(() => { if (state.session && idleExpired()) signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`); }, 60000);
+}
+function watchNetwork() {
+  const banner = document.getElementById("offline");
+  const set = () => { banner.hidden = navigator.onLine; };
+  window.addEventListener("online", set); window.addEventListener("offline", set); set();
+}
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  state.installEvent = event;
+  const btn = document.getElementById("install-btn");
+  if (btn) btn.hidden = false;
+});
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => { /* ứng dụng vẫn chạy không cần SW */ }); });
+}
+
+watchNetwork();
+watchActivity();
+state.session = loadSession();
+if (state.session && idleExpired()) {
+  signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
+} else if (state.session) {
+  markActive();
+  startApp();
+} else {
+  renderLogin();
+}

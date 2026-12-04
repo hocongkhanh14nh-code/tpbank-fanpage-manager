@@ -1,0 +1,53 @@
+// Service worker của Fanpage Manager.
+// Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
+// KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
+const CACHE = "fm-shell-v1";
+const SHELL = [
+  "./",
+  "./index.html",
+  "./styles.css",
+  "./app.js",
+  "./config.js",
+  "./manifest.webmanifest",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png",
+  "./icons/apple-touch-icon.png",
+  "./icons/favicon-32.png",
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("fm-shell-") && k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;               // POST (đăng nhập, duyệt) luôn đi thẳng ra mạng
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;     // Supabase và mọi máy chủ khác: không can thiệp, không lưu
+  const scopePath = new URL(self.registration.scope).pathname;
+  if (!url.pathname.startsWith(scopePath)) return;
+  const rel = "./" + url.pathname.slice(scopePath.length);
+  const isShell = request.mode === "navigate" || SHELL.includes(rel);
+  if (!isShell) return;
+  // Mạng trước để luôn có bản mới; mất mạng thì dùng bản đã lưu.
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response.ok && response.type === "basic") {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request.mode === "navigate" ? "./index.html" : request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request.mode === "navigate" ? "./index.html" : request).then((hit) => hit || caches.match("./index.html"))),
+  );
+});
