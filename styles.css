@@ -155,3 +155,6 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .counts { grid-template-columns: repeat(2, 1fr); }
   .who { display: none; }
 }
+
+.actions label.ack { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; background: #fff8e1; border: 1px solid #f0c36d; border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+.actions label.ack input { margin-top: 3px; width: 18px; height: 18px; flex: none; }

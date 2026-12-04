@@ -400,10 +400,10 @@ function renderDetail() {
     str(item.source_notes) ? el("div", { class: "sources", text: str(item.source_notes) }) : null,
     lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
     lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
-    renderActions(item, c.level)));
+    renderActions(item, c.level, str(c.data?.notes))));
 }
 
-function renderActions(item, level) {
+function renderActions(item, level, warningText = "") {
   const box = el("div", { class: "actions" });
   const error = el("div", { class: "alert alert-error", role: "alert", hidden: true });
   const showError = (msg) => { error.textContent = msg; error.hidden = false; };
@@ -413,17 +413,21 @@ function renderActions(item, level) {
     const approve = el("button", { class: "btn btn-approve", type: "button", "data-action": "approve", text: "Duyệt" });
     const reject = el("button", { class: "btn btn-reject", type: "button", "data-action": "reject", text: "Từ chối" });
     const hint = el("p", { class: "hint" });
+    // v2: bài WARNING phải tick xác nhận đã xử lý đúng điểm cảnh báo trước khi duyệt.
+    const ackBox = level === "WARNING" ? el("input", { type: "checkbox", id: "warning-ack", "data-role": "warning-ack" }) : null;
+    const ackRow = ackBox ? el("label", { class: "ack", for: "warning-ack" }, ackBox, ` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`) : null;
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
       if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
-      else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã xử lý điểm cảnh báo, và ghi chú xác nhận tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
+      else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE || !ackBox.checked; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã tick xác nhận xử lý cảnh báo và ghi chú tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
       else if (level === "NONE") { approve.disabled = true; hint.textContent = "Bài chưa có kết quả tuân thủ: chưa được duyệt. Nhờ Claude kiểm tra tuân thủ trước."; }
       else { approve.disabled = false; hint.textContent = "Kiểm tra 6 điều trong hướng dẫn trước khi duyệt."; }
       reject.disabled = len < MIN_REJECT_NOTE;
       if (len < MIN_REJECT_NOTE) hint.textContent += ` Từ chối cần lý do tối thiểu ${MIN_REJECT_NOTE} ký tự.`;
     };
     note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
+    if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
     const ask = (decision) => {
       error.hidden = true;
       const label = decision === "approve" ? "Duyệt bài này? Sau khi duyệt, bài được phép hẹn giờ đăng lên fanpage." : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
@@ -449,7 +453,7 @@ function renderActions(item, level) {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    box.append(el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    box.append(ackRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
