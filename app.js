@@ -338,6 +338,9 @@ const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
   complianceOf, str, statusLabels: STATUS, canEdit: () => canSubmit(),
   openInReview: (id) => openInReview(id),
+  renderCalendarImages: (item) => renderImagePreview(item,parseMeta(item.metadata)),
+  calendarImageCount: (item) => mediaAssets(item).filter(a=>validAsset(item.id,a)).length,
+  calendarMediaEditor: (item,onItem,onFinish) => batchMediaPanel({el,items:[item],selectedId:item.id,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:updated=>{mergeItem(updated);onItem(updated);},onFinish}),
 });
 
 const facebook = createFacebookPanel({
