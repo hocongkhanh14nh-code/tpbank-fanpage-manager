@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {effectiveCompliance,ownerApprovalPolicy} from "./policy.js";
 // Preview only. Authorization is verified against Auth and locked database membership.
-const originAllowed="https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app";
+const ALLOWED_ORIGINS = new Set(["https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app","https://tpbank-ai-fanpage-manager.netlify.app"]);
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
 const database=Deno.env.get("SUPABASE_DB_URL")||"";
@@ -12,9 +12,9 @@ function sql(){if(!database)throw Error("UNAVAILABLE");return db??=postgres(data
 const messages:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi xác nhận."],ACK_REQUIRED:[400,"Cần xác nhận tình trạng tuân thủ trước khi duyệt."],INVALID:[400,"Thông tin không hợp lệ."],AUTH_ACCOUNT_REQUIRED:[404,"Chưa tìm thấy tài khoản đăng nhập đã xác thực email. Hãy tạo tài khoản Auth trước."],ROLE_CONFLICT:[409,"Tài khoản đã có vai trò khác; không tự ghi đè quyền."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."]};
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"";
- const cors={"Access-Control-Allow-Origin":origin===originAllowed?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
+ const cors={"Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(origin)?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
- if(origin!==originAllowed)return reply(403,{error:"Chỉ cho phép Preview đã đăng ký."});
+ if(!ALLOWED_ORIGINS.has(origin))return reply(403,{error:"Tên miền không được phép."});
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
  if(req.method!=="POST")return reply(405,{error:"POST only"});
  const authorization=req.headers.get("authorization")||"";
