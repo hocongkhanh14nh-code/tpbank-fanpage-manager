@@ -1,0 +1,36 @@
+name: V3.4 Release regression
+on:
+  push:
+    branches: ["release/modern-workspace-v34"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-v34-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/release/modern-workspace-v34'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: JavaScript syntax
+        run: |
+          for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js sw.js; do
+            node --input-type=module --check < "$f"
+          done
+      - name: Browser setup
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Serve static app
+        run: |
+          python -m http.server 4173 --bind 127.0.0.1 > "$RUNNER_TEMP/v34-http.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Authenticated mock browser regression
+        run: python tests/workspace_v34_regression.py
