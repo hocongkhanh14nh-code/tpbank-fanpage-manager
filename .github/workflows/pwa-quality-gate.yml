@@ -1,0 +1,70 @@
+name: PWA Preview Quality Gate
+on:
+  push:
+    branches: ['qa/modern-workspace-quality-gate-20261205']
+    paths: ['qa/**', '.github/workflows/pwa-quality-gate.yml', 'preview-v33/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview-quality:
+    if: ${{ startsWith(github.ref, 'refs/heads/qa/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      EXPO_PUBLIC_SUPABASE_URL: http://127.0.0.1:49999
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned QA tools
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium webkit
+          npm install --prefix "$RUNNER_TEMP/qa-tools" --no-audit --no-fund lighthouse@12.8.2
+      - name: Serve local build only
+        run: |
+          python -m http.server 4173 --bind 127.0.0.1 --directory preview-v33 > "$RUNNER_TEMP/qa-http.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Playwright desktop and mobile regression
+        id: browser
+        continue-on-error: true
+        run: python qa/browser_regression.py
+      - name: Lighthouse mobile performance and accessibility
+        id: lighthouse
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        continue-on-error: true
+        run: |
+          set -e
+          for n in 1 2 3; do
+            "$RUNNER_TEMP/qa-tools/node_modules/.bin/lighthouse" http://127.0.0.1:4173/ --only-categories=performance,accessibility,best-practices,seo --output=json --output-path="$RUNNER_TEMP/lighthouse-$n.json" --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'" --quiet
+          done
+          python - <<'PY'
+          import json,os,statistics
+          reports=[json.load(open(os.path.join(os.environ['RUNNER_TEMP'],f'lighthouse-{n}.json'))) for n in (1,2,3)]
+          thresholds={'performance':.70,'accessibility':.85,'best-practices':.80}
+          for r in reports:
+              assert not r.get('runtimeError'), r.get('runtimeError')
+          scores={k:statistics.median(r['categories'][k]['score'] or 0 for r in reports) for k in thresholds}
+          print('Median scores:',scores)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('## Lighthouse: local unauthenticated shell (median of 3)\n')
+              for k,v in scores.items(): f.write(f'- {k}: {v*100:.0f}/100 (minimum {thresholds[k]*100:.0f})\n')
+          assert all(scores[k]>=v for k,v in thresholds.items()), 'Performance or accessibility gate failed'
+          PY
+      - name: Fail closed if any quality check failed
+        if: ${{ always() }}
+        run: |
+          echo "Playwright: ${{ steps.browser.outcome }}; Lighthouse: ${{ steps.lighthouse.outcome }}"
+          test "${{ steps.browser.outcome }}" = success
+          test "${{ steps.lighthouse.outcome }}" = success
