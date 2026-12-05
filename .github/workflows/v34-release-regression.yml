@@ -23,6 +23,10 @@ jobs:
           for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js care-policy.js care-center.js media-v39.js media-v39-policy.js auto-control.js sw.js; do
             node --input-type=module --check < "$f"
           done
+      - name: Backend TypeScript syntax
+        run: |
+          node --experimental-strip-types --check supabase/functions/fanpage-webhook-v38/index.ts
+          node --experimental-strip-types --check supabase/functions/fanpage-care-control-v40/index.ts
       - name: Owner policy tests
         run: node tests/owner_v36_policy.mjs
       - name: Care policy tests
