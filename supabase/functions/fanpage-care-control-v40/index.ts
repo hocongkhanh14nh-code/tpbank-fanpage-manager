@@ -41,7 +41,7 @@ try{
  }
  if(b.action==="set"){
  if(!["master_enabled","messenger_enabled","comment_enabled"].includes(b.field)||typeof b.value!=="boolean"||b.confirm!==true||!Number.isInteger(b.expected_revision))throw Error("INVALID");
- if(c.revision!==b.expected_revision)throw Error("STALE");
+ if(c.revision!==b.expected_revision&&b.value!==false)throw Error("STALE");
  const next={...snapshot(c),[b.field]:b.value};
  if(b.value&&(!a||!secret||!check||(next.master_enabled&&next.messenger_enabled&&!ready.messenger)||(next.master_enabled&&next.comment_enabled&&!ready.comment)))throw Error("NOT_READY");
  if(c[b.field]===b.value)return {settings:snapshot(c),unchanged:true};
