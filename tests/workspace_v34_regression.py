@@ -76,6 +76,7 @@ class TestWorkspace(unittest.TestCase):
             if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
         if url.endswith("/fanpage-care-v37"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
+            if a=="schedule_diagnostics":return ok({"verified":True,"has_more":False,"items":[],"read_only":True})
             if a=="care_status":return ok({"connected":True,"missing_scopes":["pages_messaging"],"auto_reply":False,"stats":{"total":len(self.care_history),"template":0,"handoff":len(self.care_history)},"knowledge":{"effective":len(self.knowledge)}})
             if a=="knowledge_list":return ok({"items":self.knowledge})
             if a=="knowledge_save":
@@ -337,4 +338,12 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#ed-title")).to_have_value("QA sửa chưa lưu")
         self.assertEqual(len(self.items[-1]["media_assets"]),1)
         self.assertFalse(any(a in ["publish","save_content","submit_content"] for _,a,_ in self.calls))
+    def test_publishing_truthful_and_read_only(self):
+        self.items.append({"id":"7","title":"QA approved","body":"Synthetic approved","status":"approved","metadata":{},"media_assets":[],"scheduled_at":"2027-01-01T12:30:00Z","updated_at":"2026-12-06T00:00:00Z","tags":[]})
+        self.login();self.tab("review");self.page.get_by_role("button",name="Đã duyệt",exact=True).first.click();self.select("7")
+        expect(self.page.locator("#publishing-v43")).to_contain_text("Đã duyệt ≠ đã hẹn giờ")
+        self.page.get_by_role("button",name="Đối soát lịch Facebook",exact=True).click()
+        expect(self.page.locator("#publishing-v43")).to_contain_text("Không tìm thấy bài cùng giờ")
+        self.assertEqual(self.items[-1]["status"],"approved")
+        self.assertFalse(any(a in ["publish","schedule","schedule_content","review_content","save_content"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)
