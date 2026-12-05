@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {CHANNELS,enabled,scopeReady,ID} from "./automation.js";
-const originAllowed="https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app";
+const ALLOWED_ORIGINS = new Set(["https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app","https://tpbank-ai-fanpage-manager.netlify.app"]);
 const url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",secret=Deno.env.get("META_APP_SECRET")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
 const appId=Deno.env.get("META_APP_ID")||"1563133192319503",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
@@ -14,9 +14,9 @@ async function account(tx:any){const a=await tx`SELECT external_page_id,granted_
 async function verified(tx:any){return (await tx`SELECT 1 FROM fanpage_preview_v37.webhook_checks WHERE id=true`).length===1;}
 const errors:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner hoặc Admin được điều hành AI."],INVALID:[400,"Thông tin không hợp lệ."],STALE:[409,"Cài đặt vừa thay đổi. Hãy tải lại."],NOT_READY:[409,"Chưa đủ quyền Meta hoặc chưa xác minh Webhook."],DISABLED:[409,"Hãy bật AI và kênh thử nghiệm trước."],UNAVAILABLE:[503,"Backend điều hành chưa sẵn sàng."]};
 Deno.serve(async(req:Request)=>{
-const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===originAllowed?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
+const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(origin)?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
 const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
-if(origin!==originAllowed)return reply(403,{error:"Chỉ cho phép Preview."});
+if(!ALLOWED_ORIGINS.has(origin))return reply(403,{error:"Tên miền không được phép."});
 if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
 if(req.method!=="POST")return reply(405,{error:"POST only"});
 const authorization=req.headers.get("authorization")||"";
