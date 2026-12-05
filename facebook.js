@@ -24,6 +24,7 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
   let busy = false;
   let notice = "";
   let diagnostics = null;
+  let report90 = null;
 
   const call = (action, payload = {}) => api(action, payload);
 
@@ -85,6 +86,13 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
     });
   }
 
+  function read90Days() {
+    run(async () => {
+      report90 = await call("insights_90d");
+      render();
+    });
+  }
+
   function readDiagnostics() {
     run(async () => {
       diagnostics = await call("read_diagnostics");
@@ -121,6 +129,7 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
       el("div", { class: "row" },
         el("button", { class: "btn btn-ghost", type: "button", disabled: busy || !acc.has_token || undefined, onclick: () => check(acc), text: "Kiểm tra kết nối" }),
         el("button", { class: "btn btn-ghost", type: "button", disabled: busy || !acc.has_token || undefined, onclick: readDiagnostics, text: "Kiểm tra dữ liệu Facebook" }),
+        el("button", { class: "btn btn-ghost", type: "button", disabled: busy || !acc.has_token || undefined, onclick: read90Days, text: "Báo cáo 90 ngày" }),
         data.can_manage ? el("button", { class: "btn btn-primary", type: "button", disabled: busy || undefined, onclick: () => connect(true), text: acc.has_token ? "Làm mới kết nối" : "Kết nối lại" }) : null,
         data.can_manage && acc.has_token ? el("button", { class: "btn btn-reject", type: "button", disabled: busy || undefined, onclick: () => disconnect(acc), text: "Ngắt kết nối" }) : null));
   }
@@ -153,6 +162,15 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
       !cfg.server_secret_configured ? el("div", { class: "alert alert-error", role: "alert",
         text: "Máy chủ chưa được cấu hình App Secret của Meta (META_APP_SECRET). Chủ dự án thêm secret này trong Supabase → Edge Functions → Secrets; không gửi qua tin nhắn." }) : null,
       pagePicker(),
+      report90 ? el("div", { class: "detail fb-card" },
+        el("h2", { text: "Báo cáo Facebook 90 ngày (chỉ đọc)" }),
+        el("p", { text: `Từ ${report90.period?.since?.slice(0,10) ?? "—"} đến ${report90.period?.until?.slice(0,10) ?? "—"}` }),
+        el("p", { text: `Bài đăng đọc được: ${report90.posts?.records?.length ?? 0}${report90.posts?.has_more ? " (chưa đầy đủ, còn trang tiếp theo)" : ""}` }),
+        el("p", { text: `Thống kê tương tác theo ngày: ${report90.page_insights?.ok ? "Đã lấy dữ liệu" : "Chưa có dữ liệu"}` }),
+        report90.posts?.error ? el("p", { class: "alert alert-error", text: "Bài đăng: " + report90.posts.error.message }) : null,
+        report90.page_insights?.error ? el("p", { class: "note note-WARNING", text: "Insights: " + report90.page_insights.error.message }) : null,
+        el("p", { class: "hint", text: "Không tính giờ vàng, reach hay lượt xem khi Meta chưa cung cấp đủ số liệu." })
+      ) : null,
       diagnostics ? el("div", { class: "detail fb-card" },
         el("h2", { text: "Kiểm tra dữ liệu Facebook (chỉ đọc)" }),
         el("p", { text: `Thông tin trang: ${diagnostics.page_read?.ok ? "Thành công" : "Lỗi"} · Bài đăng: ${diagnostics.posts_read?.ok ? "Thành công" : "Lỗi"}` }),
@@ -184,7 +202,7 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
     mount(node) { root = node; },
     load,
     setNotice(text) { notice = text; },
-    reset() { data = null; pages = null; pagesInfo = null; diagnostics = null; if (root) root.replaceChildren(); },
+    reset() { data = null; pages = null; pagesInfo = null; diagnostics = null; report90 = null; if (root) root.replaceChildren(); },
     messageFor(code) { return CALLBACK_MESSAGES[code] ?? "Kết nối Facebook chưa hoàn tất. Hãy thử lại."; },
   };
 }
