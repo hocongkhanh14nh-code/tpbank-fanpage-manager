@@ -8,6 +8,7 @@ import { createRelaunchPanel } from "./relaunch.js";
 import { BRAND_LOGO } from "./brand-logo.js";
 import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 import {automationPanel} from "./auto-control.js";
+import {schedulePanel} from "./publishing-v43.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets,validAsset} from "./media-v39-policy.js";
 
@@ -754,6 +755,7 @@ function renderDetail() {
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
+    role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL)}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
@@ -892,8 +894,8 @@ function renderActions(item, level, warningText = "") {
 
   const why = item.status === "pending_approval"
     ? "Bài đang chờ người duyệt. Tài khoản của bạn không có quyền duyệt."
-    : item.status === "approved" ? "Bài đã được duyệt. Claude sẽ hẹn giờ đăng trên Meta Business Suite khi đã đăng nhập Facebook."
-    : item.status === "published" ? "Bài đã đăng trên fanpage."
+    : item.status === "approved" ? "Bài đã duyệt nội bộ. Chưa có xác nhận đã hẹn giờ trên Facebook. Hãy đối soát lịch Meta."
+    : item.status === "scheduled" ? "Trạng thái nội bộ: Đã hẹn giờ. Cần đối soát Meta." : item.status === "published" ? "Trạng thái nội bộ: Đã đăng. Cần đối soát Meta."
     : "Không có thao tác nào cho bài này với quyền hiện tại.";
   box.append(el("p", { class: "hint", text: why }));
   return box;
