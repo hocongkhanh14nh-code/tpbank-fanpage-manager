@@ -174,7 +174,9 @@ async function getToken() {
 }
 
 async function rawApi(action, payload = {}, url = FN_URL) {
+  const requestSession = sessionEpoch;
   const token = await getToken();
+  if (requestSession !== sessionEpoch) throw new ApiError("Phiên đăng nhập đã thay đổi.",401);
   let res;
   try {
     res = await fetch(url, {
@@ -188,6 +190,7 @@ async function rawApi(action, payload = {}, url = FN_URL) {
   }
   let data = null;
   try { data = await res.json(); } catch { /* không có nội dung */ }
+  if (requestSession !== sessionEpoch) throw new ApiError("Phiên đăng nhập đã thay đổi.",401);
   if (res.status === 401) {
     signOutLocal("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
     throw new ApiError("Phiên đăng nhập đã hết hạn.", 401);
@@ -410,7 +413,7 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="settings")return renderWorkspaceSettings();
 }
 async function openInReview(id) {
-  state.filter="";state.selectedId=id;state.search="";
+  state.filter="";state.selectedId=id;state.search="";const input=document.getElementById("search-content");if(input)input.value="";
   await showView("review",{keepFilter:true});
   if(state.selectedId===id)document.getElementById("layout")?.classList.add("show-detail");
 }
@@ -424,7 +427,7 @@ async function renderOverview(){
     const [dash,list]=await Promise.all([api("dashboard"),api("list_content")]);
     if(epoch!==sessionEpoch||state.view!=="dashboard"||!target.isConnected)return;
     const items=Array.isArray(list.items)?list.items:[],c=dash.counts||{};
-    const metric=(label,value,filter)=>el("button",{class:"workspace-metric",type:"button",onclick:()=>{state.filter=filter;showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),el("small",{text:"Dữ liệu hệ thống"}));
+    const metric=(label,value,filter)=>el("button",{class:"workspace-metric",type:"button",onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),el("small",{text:"Dữ liệu hệ thống"}));
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
     target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")})),
       el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Tập trung vào bản nháp, hình ảnh và phê duyệt trước khi chuyển sang lịch đăng."})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
