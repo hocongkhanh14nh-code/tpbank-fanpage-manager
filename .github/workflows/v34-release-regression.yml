@@ -27,6 +27,7 @@ jobs:
         run: |
           node --experimental-strip-types --check supabase/functions/fanpage-webhook-v38/index.ts
           node --experimental-strip-types --check supabase/functions/fanpage-care-control-v40/index.ts
+          node --experimental-strip-types --check supabase/functions/fanpage-publish-v43/index.ts
       - name: Five API origin checks
         run: |
           node tests/cors_v41.mjs
