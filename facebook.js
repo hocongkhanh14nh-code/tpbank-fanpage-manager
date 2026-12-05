@@ -166,7 +166,11 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
         el("h2", { text: "Báo cáo Facebook 90 ngày (chỉ đọc)" }),
         el("p", { text: `Từ ${report90.period?.since?.slice(0,10) ?? "—"} đến ${report90.period?.until?.slice(0,10) ?? "—"}` }),
         el("p", { text: `Bài đăng đọc được: ${report90.posts?.records?.length ?? 0}${report90.posts?.has_more ? " (chưa đầy đủ, còn trang tiếp theo)" : ""}` }),
-        el("p", { text: `Thống kê tương tác theo ngày: ${report90.page_insights?.ok ? "Đã lấy dữ liệu" : "Chưa có dữ liệu"}` }),
+        el("p", { text: `Thống kê tương tác theo ngày: ${report90.page_insights?.ok ? "API phản hồi" : "Chưa có dữ liệu"} · Số điểm dữ liệu: ${report90.diagnostics?.insights_values_count ?? 0}` }),
+        el("p", { text: `5 bài gần nhất (không giới hạn ngày): ${report90.diagnostics?.latest_posts?.count ?? "Không đọc được"} · Bài gần nhất: ${report90.diagnostics?.latest_posts?.latest_date?.slice(0,10) ?? "Chưa rõ"}` }),
+        el("p", { text: `Bài trên feed trong 90 ngày: ${report90.diagnostics?.feed_90d?.count ?? "Không đọc được"}${report90.diagnostics?.feed_90d?.has_more ? " (còn trang tiếp theo)" : ""}` }),
+        report90.diagnostics?.feed_90d?.error ? el("p", { class: "alert alert-error", text: "Feed: " + report90.diagnostics.feed_90d.error.message }) : null,
+        report90.diagnostics?.latest_posts?.error ? el("p", { class: "alert alert-error", text: "Bài gần nhất: " + report90.diagnostics.latest_posts.error.message }) : null,
         report90.posts?.error ? el("p", { class: "alert alert-error", text: "Bài đăng: " + report90.posts.error.message }) : null,
         report90.page_insights?.error ? el("p", { class: "note note-WARNING", text: "Insights: " + report90.page_insights.error.message }) : null,
         el("p", { class: "hint", text: "Không tính giờ vàng, reach hay lượt xem khi Meta chưa cung cấp đủ số liệu." })
