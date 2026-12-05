@@ -344,6 +344,7 @@ function renderShell() {
     el("button", { class: "tab", type: "button", role: "tab", id: "tab-relaunch", "data-view": "relaunch", onclick: () => showView("relaunch"), text: "Kế hoạch 30 ngày" }));
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
     el("div", { class: "counts", id: "counts" }),
+    renderMediaImport(),
     el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
     el("div", { class: "layout", id: "layout" },
       el("div", { class: "list-col" }, el("div", { class: "list", id: "list" })),
@@ -450,11 +451,54 @@ function fact(label, value) {
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
 }
 
+const MEDIA_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media`;
+function renderMediaImport() {
+  if (!["owner","admin"].includes(state.me?.member?.role)) return null;
+  const status = el("p", { class: "hint", role: "status", text: "Nhập đúng tệp JSON bộ 6 ảnh chất lượng cao; không đăng bài hoặc hẹn giờ." });
+  const input = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+  const button = el("button", { class: "btn btn-ghost", type: "button", text: "Đồng bộ bộ 6 ảnh", onclick: () => input.click() });
+  input.addEventListener("change", async () => {
+    const file = input.files?.[0]; if (!file) return;
+    button.disabled = true;
+    let succeeded = 0; const errors = [];
+    try {
+      if (file.size > 10000000) throw new Error("Tệp nhập quá lớn.");
+      const bundle = JSON.parse(await file.text());
+      if (bundle.version !== 1 || !Array.isArray(bundle.files) || bundle.files.length !== 6 ||
+          new Set(bundle.files.map(x=>x.index)).size !== 6 ||
+          !bundle.files.every(x=>Number.isInteger(x.index)&&x.index>=1&&x.index<=6&&typeof x.name==="string"&&typeof x.base64==="string")) throw new Error("Tệp không đúng định dạng bộ 6 ảnh.");
+      for (const image of bundle.files) {
+        status.textContent = `Đang đồng bộ ${image.index}/6 — ${image.name}`;
+        try { await api("upload", {index:image.index,name:image.name,base64:image.base64},MEDIA_FN_URL); succeeded++; }
+        catch(err){ errors.push(image.name+": "+err.message); if(err.status===401) break; }
+      }
+      status.textContent = `Đã lưu ${succeeded}/6 ảnh. ${errors.join(" · ")}`;
+      state.filter = "draft"; renderFilters(); await refresh();
+      toast(`Đã lưu ${succeeded}/6 ảnh; chưa đăng bài.`);
+    } catch(err) { status.textContent=err.message; }
+    finally { input.value=""; button.disabled=false; }
+  });
+  return el("div", {class:"card"},button,input,status);
+}
+function renderPrivateImage(item, asset) {
+  const box=el("figure",{class:"draft-media-item"});
+  const caption=el("figcaption",{text:"Đang tải ảnh chất lượng cao…"});
+  box.append(caption);
+  api("sign",{id:item.id},MEDIA_FN_URL).then(result=>{
+    if(!result.url) {caption.textContent="Không tìm thấy tệp ảnh.";return;}
+    const u=new URL(result.url); if(u.protocol!=="https:"||u.origin!==new URL(CONFIG.supabaseUrl).origin) throw new Error("Sai máy chủ ảnh.");
+    const img=el("img",{src:u.href,alt:asset.label||"Ảnh bài đăng",loading:"lazy",style:"width:100%;max-height:640px;object-fit:contain;display:block",referrerpolicy:"no-referrer",onerror:()=>{caption.textContent="Không tải được ảnh. Mở lại bài để thử lại.";}});
+    caption.textContent=asset.label||"Ảnh bài đăng";
+    box.replaceChildren(img,caption,el("a",{href:u.href,target:"_blank",rel:"noopener noreferrer",text:"Mở ảnh chất lượng cao"}));
+  }).catch(err=>{caption.textContent=err.message||"Không tải được ảnh.";});
+  return box;
+}
 function renderImagePreview(item, meta) {
   let assets = item.media_assets;
   if (typeof assets === "string") { try { assets = JSON.parse(assets); } catch { assets = []; } }
+  const privateAssets = Array.isArray(assets) ? assets.filter(x=>x?.bucket==="fanpage-draft-media"&&x?.path) : [];
   const candidates = [
-    ...(Array.isArray(assets) ? assets : []),
+    ...(Array.isArray(assets) ? assets.filter(x=>!privateAssets.includes(x)) : []),
     item.image_url, item.media_url, item.cover_url, meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
     ...(Array.isArray(meta.images) ? meta.images : []),
     ...(Array.isArray(meta.media) ? meta.media : []),
@@ -469,8 +513,8 @@ function renderImagePreview(item, meta) {
       entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
     } catch { /* URL không hợp lệ */ }
   }
-  if (!entries.size) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
-  return el("div", { class: "draft-media" }, ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
+  if (!entries.size && !privateAssets.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
+  return el("div", { class: "draft-media" }, ...privateAssets.map(asset=>renderPrivateImage(item,asset)), ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
     const link = el("a", { href: asset.url, target: "_blank", rel: "noopener noreferrer", text: asset.isLink ? "Mở thiết kế Canva" : "Mở ảnh gốc" });
     const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
     const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), style: "width:100%;max-height:640px;object-fit:contain;display:block", loading: "lazy", referrerpolicy: "no-referrer",
