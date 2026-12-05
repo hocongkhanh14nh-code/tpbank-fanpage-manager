@@ -11,6 +11,7 @@ class TestWorkspace(unittest.TestCase):
         self.browser=self.p.chromium.launch()
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
+        self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
         self.calls=[];self.errors=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
