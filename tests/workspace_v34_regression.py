@@ -38,8 +38,8 @@ class TestWorkspace(unittest.TestCase):
                 i["status"]="approved";return ok({"item":i,"override":True})
             if a=="list_reviewers":return ok({"items":self.reviewers})
             if a=="grant_reviewer":
-                r={"user_id":"qa-approver","display_name":b["display_name"],"email":b["email"],"is_active":True}
-                self.reviewers=[r];return ok({"member":r})
+                reviewer={"user_id":"qa-approver","display_name":b["display_name"],"email":b["email"],"is_active":True}
+                self.reviewers=[reviewer];return ok({"member":reviewer})
             if a=="revoke_reviewer":
                 self.reviewers[0]["is_active"]=False;return ok({"revoked":True})
         if url.endswith("/fanpage-ai"):
