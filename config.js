@@ -6,6 +6,8 @@ export const CONFIG = Object.freeze({
   supabaseUrl: "https://dxoxpgudpuespexthacv.supabase.co",
   publishableKey: "sb_publishable_enRGwpBkDHsGnWuizxTb0w_Tpw0g52m",
   functionName: "fanpage-ai",
+  // Kết nối Facebook Page (Meta OAuth). App Secret và token chỉ nằm ở máy chủ.
+  metaFunctionName: "meta-connect",
   // Tự đăng xuất khi không dùng quá số phút này (giả định, có thể đổi).
   idleMinutes: 60,
   timeZone: "Asia/Ho_Chi_Minh",

@@ -258,3 +258,14 @@ body.has-drawer { overflow: hidden; }
   .tpbank-official-logo { width: min(142px, 34vw); }
   .brand-lockup h1 { font-size: 15px; }
 }
+
+/* ---------- Màn Facebook (kết nối Fanpage) ---------- */
+.fb-view { max-width: 760px; }
+.fb-view > * + * { margin-top: 14px; }
+.fb-card h2 { margin-bottom: 8px; }
+.fb-card .note { margin-top: 10px; }
+.fb-card .item[disabled] { opacity: .6; cursor: not-allowed; }
+.fb-tech { font-size: 13.5px; color: var(--muted); }
+.fb-tech summary { cursor: pointer; padding: 6px 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.fb-card .lead { color: var(--muted); font-size: 14.5px; line-height: 1.45; }

@@ -3,8 +3,11 @@
 // kiểm tra ở giao diện chỉ để hướng dẫn người dùng sớm hơn.
 import { CONFIG } from "./config.js";
 import { createCalendar } from "./calendar.js";
+import { createFacebookPanel } from "./facebook.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
+const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
+const VIEWS = ["review", "calendar", "facebook"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -167,11 +170,11 @@ async function getToken() {
   return state.session.access_token;
 }
 
-async function api(action, payload = {}) {
+async function api(action, payload = {}, url = FN_URL) {
   const token = await getToken();
   let res;
   try {
-    res = await fetch(FN_URL, {
+    res = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, action }),
@@ -193,6 +196,7 @@ function signOutLocal(message) {
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
+  facebook.reset();
   clearSession();
   if (token) authRequest("logout", {}, token); // thu hồi phiên trên máy chủ, không chờ kết quả
   renderLogin(message);
@@ -262,9 +266,17 @@ async function startApp() {
   }
   state.filter = "pending_approval";
   renderShell();
+  // Quay về từ Facebook (OAuth callback): ?meta=<kết quả>. Xoá tham số khỏi thanh địa chỉ rồi mở màn Facebook.
+  const metaResult = new URLSearchParams(location.search).get("meta");
+  if (metaResult !== null) {
+    try { history.replaceState(null, "", location.pathname); } catch { /* bỏ qua */ }
+    facebook.setNotice(facebook.messageFor(metaResult.replace(/[^a-z_]/g, "")));
+    showView("facebook");
+    return;
+  }
   let saved = "review";
-  try { saved = localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "review"; } catch { /* bỏ qua */ }
-  if (saved === "calendar") { showView("calendar"); return; }
+  try { const v = localStorage.getItem(VIEW_KEY); saved = VIEWS.includes(v) ? v : "review"; } catch { /* bỏ qua */ }
+  if (saved !== "review") { showView(saved); return; }
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === "review")));
   await refresh();
 }
@@ -277,6 +289,11 @@ const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
   complianceOf, str, statusLabels: STATUS, canEdit: () => canSubmit(),
   openInReview: (id) => openInReview(id),
+});
+
+const facebook = createFacebookPanel({
+  el, toast: (m) => toast(m), fmtDate,
+  api: (action, payload) => api(action, payload, META_FN_URL),
 });
 
 function renderShell() {
@@ -311,7 +328,8 @@ function renderShell() {
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
   const tabs = el("nav", { class: "tabs", role: "tablist", "aria-label": "Màn hình" },
     el("button", { class: "tab", type: "button", role: "tab", id: "tab-review", "data-view": "review", onclick: () => showView("review"), text: "Duyệt bài" }),
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }));
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }),
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-facebook", "data-view": "facebook", onclick: () => showView("facebook"), text: "Facebook" }));
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
     el("div", { class: "counts", id: "counts" }),
     el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
@@ -319,21 +337,23 @@ function renderShell() {
       el("div", { class: "list-col" }, el("div", { class: "list", id: "list" })),
       el("div", { class: "detail-col", id: "detail" })));
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView);
+  const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
+  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView, facebookView);
   mount(header, wrap);
   calendar.mount(calendarView);
+  facebook.mount(facebookView);
   renderFilters();
 }
 
 function showView(name) {
-  state.view = name === "calendar" ? "calendar" : "review";
+  state.view = VIEWS.includes(name) ? name : "review";
   try { localStorage.setItem(VIEW_KEY, state.view); } catch { /* bỏ qua */ }
-  const cal = state.view === "calendar";
-  document.getElementById("view-review")?.toggleAttribute("hidden", cal);
-  document.getElementById("view-calendar")?.toggleAttribute("hidden", !cal);
-  document.getElementById("wrap")?.classList.toggle("wrap-wide", cal);
+  for (const v of VIEWS) document.getElementById(`view-${v}`)?.toggleAttribute("hidden", v !== state.view);
+  document.getElementById("wrap")?.classList.toggle("wrap-wide", state.view === "calendar");
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === state.view)));
-  if (cal) calendar.load(); else refresh();
+  if (state.view === "calendar") calendar.load();
+  else if (state.view === "facebook") facebook.load();
+  else refresh();
 }
 
 async function openInReview(id) {

@@ -72,3 +72,28 @@ Trong bước rà soát sau khi người dùng xác nhận luồng duyệt hoạ
 - Không thay đổi Production, schema hoặc dữ liệu bài viết.
 
 Cập nhật nhánh PR để đồng bộ giao diện; cần đợi Netlify tạo lại Deploy Preview và kiểm thử lại các tình huống PASS/WARNING/FAIL/NONE. Chưa coi kiểm thử hồi quy tuân thủ hoàn tất cho tới khi có xác nhận từ Preview.
+
+## 7. Kết nối Meta (Facebook Page) – STAGING, 05/12/2026
+
+**Đã triển khai trên Supabase STAGING (chưa đụng Production):**
+- Migration `supabase/migrations/20261205010000_meta_connect.sql`: bảng `fanpage.meta_oauth_states` (state chống CSRF, chỉ lưu băm SHA-256, dùng một lần, hết hạn 10 phút), bổ sung cột cho `fanpage.publishing_accounts`, hàm `fanpage.vault_put/get/del` (security definer, đã thu hồi quyền với anon/authenticated).
+- Edge Function `meta-connect` v1 (`supabase/functions/meta-connect/index.ts`): bắt đầu OAuth → callback đổi code lấy token bằng App Secret ở máy chủ → token dài hạn → danh sách Page → chọn Page → lưu Page token trong Supabase Vault (mã hoá) → kiểm tra / làm mới / ngắt kết nối (xoá token). Có Deauthorize và Data Deletion callback xác thực `signed_request`.
+- PWA: tab **Facebook** (`facebook.js`). Trình duyệt không bao giờ nhận token; không lưu gì về Meta trong localStorage.
+- `fanpage-ai` không thay đổi (vẫn v11).
+
+**Quyền Meta yêu cầu (tối thiểu):** `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`. Chưa xin `pages_read_user_content`, `pages_manage_engagement` (quản lý bình luận), `read_insights` (thống kê) và **không** xin `business_management` cho tới khi có yêu cầu nghiệp vụ. Có thể đổi qua secret `META_SCOPES` mà không cần sửa code.
+
+**Ba URL cấu hình trong Meta App – không được nhầm lẫn:**
+| Mục trong Meta App | URL |
+|---|---|
+| Facebook Login → Valid OAuth Redirect URIs | `https://dxoxpgudpuespexthacv.supabase.co/functions/v1/meta-connect/callback` |
+| Deauthorize Callback URL | `https://dxoxpgudpuespexthacv.supabase.co/functions/v1/meta-connect/deauthorize` |
+| Data Deletion Request URL | `https://dxoxpgudpuespexthacv.supabase.co/functions/v1/meta-connect/data-deletion` |
+
+**Secrets cần trong Supabase STAGING → Edge Functions → Secrets:** `META_APP_SECRET` (bắt buộc, chủ dự án tự nhập, không gửi qua chat). Tuỳ chọn: `META_GRAPH_VERSION` (mặc định `v26.0`), `META_LOGIN_CONFIG_ID` (nếu App dùng Facebook Login for Business), `META_SCOPES`.
+
+**Điều kiện để tài khoản kết nối được khi App ở chế độ Development:** người đăng nhập phải có vai trò trong App (Admin/Developer/Tester) và có quyền quản lý Fanpage (task CREATE_CONTENT hoặc MANAGE). Khi đó không cần App Review cho dùng nội bộ.
+
+**Kiểm thử:** `tests/meta_connect_server_test.mjs` (13/13 PASS – CORS, xác thực, callback state giả, chữ ký signed_request), `tests/ui_meta_connect_test.py` (24/24 PASS trên khung iPhone 390px và desktop, gồm hồi quy Duyệt bài/Lịch đăng). Chưa kiểm thử với Meta thật vì chưa có `META_APP_SECRET` và chưa khai báo Redirect URI.
+
+**Chưa làm (giai đoạn sau khi kết nối thật thành công):** đăng bài đã duyệt qua API, đọc Insights, quản lý bình luận, báo cáo.
