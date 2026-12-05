@@ -1,0 +1,49 @@
+export function automationPanel({el,call}){
+ const root=el("section",{class:"workspace-card hybrid-import",id:"automation-control"});
+ const status=el("p",{id:"auto-status",role:"status",class:"hint",text:"Đang đọc cài đặt…"}),switches=el("div",{id:"auto-switches"}),testBox=el("div",{id:"auto-test-box"}),history=el("div",{id:"auto-history"}),diagnostics=el("div",{id:"auto-diagnostics"});
+ let data=null,busy=false;
+ const labels={master_enabled:"AI tự động — công tắc tổng",messenger_enabled:"Tin nhắn Messenger",comment_enabled:"Bình luận Facebook"};
+ const states={sent:"Meta xác nhận đã gửi",failed:"Meta từ chối / lỗi",uncertain:"Chưa xác định — không tự gửi lại",disabled:"AI đang tắt",handoff:"Chuyển người phụ trách",test_required:"Ngoài phạm vi thử nghiệm",reserved:"Đang xử lý",cancelled:"Đã dừng trước gửi",rate_limited:"Giới hạn thử nghiệm"};
+ const channel=x=>x==="messenger"?"Messenger":"Bình luận";
+ const time=x=>new Date(x).toLocaleString("vi-VN");
+ const alive=()=>root.isConnected;
+ function render(){
+ if(!data?.settings){switches.replaceChildren();return;}
+ const s=data.settings;
+ status.textContent="Chế độ thử có kiểm soát · AI "+(s.master_enabled?"BẬT":"TẮT")+" · Khách hàng thật ngoài phiên thử: TẮT · FAQ còn hiệu lực: "+data.faq;
+ switches.replaceChildren(...Object.entries(labels).map(([key,label])=>{
+ const on=s[key]===true;
+ const btn=el("button",{id:"auto-"+key,class:on?"btn btn-primary":"btn btn-ghost",type:"button",disabled:busy,"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{
+ if(busy)return;if(!on&&!confirm("Bật "+label+" trong chế độ thử có mã riêng? Không bật phản hồi đại trà."))return;
+ busy=true;render();testBox.replaceChildren();
+ try{const r=await call("set",{field:key,value:!on,expected_revision:s.revision,confirm:true});data={...data,settings:r.settings};}
+ catch(e){status.textContent=e.message;try{data=await call("status")}catch{data=null;}const error=el("p",{class:"alert alert-error",text:e.message});testBox.replaceChildren(error);}
+ finally{busy=false;if(alive())render();}
+ }});
+ return el("div",{class:"workspace-row"},el("div",{class:"workspace-grow"},el("strong",{text:label}),el("small",{text:key==="master_enabled"?"Tắt tổng dừng cả hai kênh":(!s.master_enabled?"Tạm dừng do công tắc tổng đang tắt":(on?"Đang cho phép thử có mã":"Đang tắt"))})),btn);
+ }));
+ }
+ async function load(){if(busy)return;busy=true;render();try{data=await call("status");if(alive()){busy=false;render();}}catch(e){data=null;status.textContent=e.message;}finally{busy=false;if(alive())render();}}
+ async function createTest(ch){
+ if(busy||!data?.settings)return;
+ if(!confirm("Tạo mã thử một lần cho "+channel(ch)+"? Chỉ gửi mã bằng tài khoản Facebook dùng để kiểm thử. Không nhập dữ liệu khách hàng."))return;
+ busy=true;render();testBox.textContent="Đang tạo mã…";
+ try{const r=await call("create_test",{channel:ch,confirm:true});if(!alive())return;
+ const code=el("input",{id:"auto-test-code",readonly:true,type:"text",value:r.code});
+ testBox.replaceChildren(el("p",{class:"hint",text:"Dùng tài khoản Meta có vai trò thử nghiệm, "+(ch==="messenger"?"gửi tin nhắn":"bình luận vào bài của Trang")+" đúng nguyên mã sau. Mã dùng một lần, hết hạn "+time(r.expires_at)+". Không chia sẻ mã cho khách hàng."}),code,el("button",{class:"btn btn-ghost",type:"button",text:"Sao chép mã thử",onclick:async()=>{try{await navigator.clipboard.writeText(code.value);}catch{code.select();}}}),el("p",{class:"hint",text:"Phản hồi đã được Meta xác nhận sẽ mở phiên thử FAQ 30 phút cho người dùng này. Tắt công tắc sẽ kết thúc phiên."}));
+ }catch(e){if(alive())testBox.textContent=e.message;}finally{busy=false;if(alive())render();}
+ }
+ async function log(){
+ try{const r=await call("history");if(!alive())return;
+ history.replaceChildren(el("h4",{text:"Lịch sử bật/tắt"}),...((r.settings||[]).length?r.settings.map(x=>el("p",{class:"hint",text:time(x.created_at)+" · "+Object.keys(labels).filter(k=>x.previous[k]!==x.next[k]).map(k=>labels[k]+": "+(x.next[k]?"BẬT":"TẮT")).join(" · ")):[el("p",{class:"hint",text:"Chưa thay đổi cài đặt."})]),el("h4",{text:"Nhật ký phản hồi (7 ngày)"}),...((r.replies||[]).length?r.replies.map(x=>el("p",{class:"hint",text:time(x.created_at)+" · "+channel(x.channel)+" · "+(states[x.state]||x.state)+" · "+x.reason+(x.meta_code?" · Meta "+x.meta_code:"")})):[el("p",{class:"hint",text:"Chưa có sự kiện V4.0."})]));
+ }catch(e){if(alive())history.textContent=e.message;}
+ }
+ async function inspect(){
+ diagnostics.textContent="Đang đọc đăng ký Meta và bộ đếm Webhook…";
+ try{const [m,d]=await Promise.all([call("meta_diagnostics"),call("diagnostics")]);if(!alive())return;
+ diagnostics.replaceChildren(el("p",{class:"hint",text:m.verified?"Meta xác nhận app "+(m.app_subscribed?"đã đăng ký":"chưa thấy đăng ký")+" · "+(m.fields||[]).join(", "):"Chưa đọc được đăng ký từ Meta"+(m.meta_code?" (mã "+m.meta_code+")":"")}),...((d.items||[]).map(x=>el("p",{class:"hint",text:x.kind+": "+x.total}))));
+ }catch(e){if(alive())diagnostics.textContent=e.message;}
+ }
+ root.replaceChildren(el("h3",{text:"Điều khiển AI tự động V4.0"}),status,el("p",{class:"hint",text:"Preview: không gửi cho khách hàng thật ngoài phiên thử có mã. Chỉ dùng FAQ đúng câu hỏi, còn hiệu lực; không gửi thông tin nhạy cảm, khiếu nại hoặc hồ sơ. Không dùng Groq. Trả lời thủ công không đổi."}),switches,el("div",{class:"row"},el("button",{class:"btn btn-ghost",id:"auto-refresh",type:"button",text:"Đọc lại cài đặt",onclick:load}),el("button",{class:"btn btn-primary",id:"auto-test-messenger",type:"button",text:"Tạo mã thử Messenger",onclick:()=>createTest("messenger")}),el("button",{class:"btn btn-primary",id:"auto-test-comment",type:"button",text:"Tạo mã thử bình luận",onclick:()=>createTest("comment")})),testBox,el("div",{class:"row"},el("button",{class:"btn btn-ghost",id:"auto-read-history",type:"button",text:"Xem nhật ký AI",onclick:log}),el("button",{class:"btn btn-ghost",id:"auto-diagnose",type:"button",text:"Kiểm tra đăng ký Webhook",onclick:inspect}),el("a",{href:"https://business.facebook.com/latest/inbox/",target:"_blank",rel:"noopener noreferrer",text:"Trả lời thủ công tại Meta"})),history,diagnostics);
+ queueMicrotask(load);return root;
+}
