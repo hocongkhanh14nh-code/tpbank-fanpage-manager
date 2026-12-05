@@ -155,22 +155,27 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 }
 @media(prefers-reduced-motion:reduce){#app>.tabs{scroll-snap-type:none}}
 
-/* V4.3 Premium Banking mobile touch fix — keep native horizontal scrolling.
-   No snap, no shrinking of tabs; touch gestures remain with the scroll container. */
+/* Premium Banking: native momentum scrolling, isolated mobile nav layer.
+   Leave gesture recognition to the browser, no custom touch handlers or snap. */
 @media(max-width:760px){
   #app>.tabs{
     width:auto;max-width:100%;box-sizing:border-box;
     display:flex;flex-flow:row nowrap;justify-content:flex-start;
-    overflow-x:scroll;overflow-y:hidden;
-    -webkit-overflow-scrolling:touch;touch-action:pan-x;
-    overscroll-behavior-x:contain;scroll-snap-type:none;scroll-behavior:auto;
+    overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;touch-action:auto;
+    overscroll-behavior-x:auto;scroll-snap-type:none;scroll-behavior:auto;
     padding-left:max(5px,env(safe-area-inset-left));
     padding-right:max(5px,env(safe-area-inset-right));
-    scrollbar-width:thin;
+    scrollbar-width:none;transform:translateZ(0);
   }
+  #app>.tabs::-webkit-scrollbar{display:none}
   #app>.tabs .tab{
-    flex:0 0 auto;touch-action:pan-x;scroll-snap-align:none;
+    flex:0 0 auto;touch-action:auto;scroll-snap-align:none;
     -webkit-user-select:none;user-select:none;
+    transition:none;animation:none;
   }
   #app>.tabs .tab::before{pointer-events:none}
+}
+@media(max-width:760px) and (hover:none){
+  #app>.tabs .tab:not([aria-selected="true"]):hover{background:transparent;color:var(--pb-nav-text)}
 }
