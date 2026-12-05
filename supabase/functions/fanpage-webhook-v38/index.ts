@@ -1,47 +1,125 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {verifySignature,verificationToken,safeEqual,hmacHex,incomingEvents} from "./signature.js";
+import {verifySignature,verificationToken,safeEqual,hmacHex} from "./signature.js";
 import {classify} from "./policy.js";
-const secret=Deno.env.get("META_APP_SECRET")||"";
-const dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
+import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
+const secret=Deno.env.get("META_APP_SECRET")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
 let db:any;
-function sql(){if(!dbUrl)throw Error("UNAVAILABLE");return db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:20});}
+function sql(){if(!dbUrl)throw Error("UNAVAILABLE");return db??=postgres(dbUrl,{ssl:"require",max:2,prepare:false,connect_timeout:8,idle_timeout:20});}
 function response(body:string,status=200){return new Response(body,{status,headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
+async function account(tx:any){
+ const rows=await tx`SELECT external_page_id,granted_scopes,token_vault_id FROM fanpage.publishing_accounts WHERE platform='facebook' AND connection_status='connected' AND token_vault_id IS NOT NULL`;
+ return rows.length===1&&ID.test(String(rows[0].external_page_id))?rows[0]:null;
+}
+async function diag(tx:any,kind:string,count=1){await tx`INSERT INTO fanpage_preview_v40.diagnostics(hour_at,kind,count) VALUES(date_trunc('hour',now()),${kind},${count}) ON CONFLICT(hour_at,kind) DO UPDATE SET count=fanpage_preview_v40.diagnostics.count+excluded.count`;}
+async function entries(tx:any){return tx`SELECT id,question,answer,source_url,active FROM fanpage_preview_v37.knowledge WHERE active AND valid_from<=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AND valid_until>=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date ORDER BY created_at DESC LIMIT 200`;}
+async function token(tx:any,a:any){const [v]=await tx`SELECT fanpage.vault_get(${a.token_vault_id}::uuid) AS token`;return typeof v?.token==="string"?v.token:null;}
+async function actorHash(page:string,e:any){return hmacHex(secret,"tester-v40:"+page+":"+e.channel+":"+e.sender);}
+async function resolveMissingSender(a:any,e:any){
+ // Never guess an author's ID; read only for a deliberate QA challenge.
+ if(e.channel!=="comment"||e.sender||!TEST_RE.test(e.text)||!fresh(e.timestamp)||!COMMENT_ID.test(e.target)||!scopeReady(a.granted_scopes,"comment")||!/^v\d+\.\d+$/.test(version))return;
+ try{
+ const tok=await token(sql(),a);if(!tok)return;
+ const u=new URL("https://graph.facebook.com/"+version+"/"+e.target);u.searchParams.set("fields","id,from{id},message");
+ const r=await fetch(u,{headers:{Authorization:"Bearer "+tok},signal:AbortSignal.timeout(4000)});const d=await r.json();
+ if(r.ok&&!d.error&&String(d.id)===e.target&&d.message===e.text&&ID.test(String(d.from?.id||""))&&String(d.from.id)!==String(a.external_page_id))e.sender=String(d.from.id);
+ }catch{/* fail closed */}
+}
+async function reserve(a:any,e:any,permit:boolean){
+ const page=String(a.external_page_id),eventKey=await hmacHex(secret,"receipt-v38:"+page+":"+e.key);
+ return sql().begin(async(tx:any)=>{
+ const [c]=await tx`SELECT * FROM fanpage_preview_v40.controls WHERE id=true FOR UPDATE`;
+ if(!c)throw Error("NO_CONTROL");
+ const current=await account(tx);
+ if(!current||String(current.external_page_id)!==page)return null;
+ const inboundScopes=Array.isArray(current.granted_scopes)?current.granted_scopes:[];
+ if(!inboundScopes.includes("pages_manage_metadata")||(e.channel==="messenger"?!inboundScopes.includes("pages_messaging"):!inboundScopes.includes("pages_read_engagement")||!inboundScopes.includes("pages_read_user_content"))){await diag(tx,"missing_inbound_scope");return null;}
+ const list=await entries(tx),test=TEST_RE.test(e.text),result=test?{category:"qa_test",outcome:"handoff"}:classify(e.text,e.channel,list);
+ const inserted=await tx`INSERT INTO fanpage_preview_v37.webhook_receipts(event_key,channel,category,outcome) VALUES(${eventKey},${e.channel},${result.category},${result.outcome}) ON CONFLICT(event_key) DO NOTHING RETURNING event_key`;
+ if(!inserted.length){await diag(tx,"duplicate_event");return null;}
+ let state="handoff",reason="no_verified_answer",knowledgeId:any=null,answer="",actor:any=null;
+ if(!enabled(c,e.channel)){state="disabled";reason="switch_off";}
+ else if(!scopeReady(current.granted_scopes,e.channel)){state="handoff";reason="missing_send_scope";}
+ else if(!fresh(e.timestamp)){state="handoff";reason="stale_or_missing_timestamp";}
+ else if(!e.sender||!ID.test(e.sender)||e.sender===page){state="handoff";reason="missing_verified_sender";}
+ else if(!test&&sensitive(e.text)){state="handoff";reason="sensitive_or_uncertain";}
+ else{
+ actor=await actorHash(page,e);
+ const [count]=await tx`SELECT count(*)::int AS n FROM fanpage_preview_v40.dispatches WHERE state IN ('reserved','sent','failed','uncertain') AND created_at>=now()-interval '1 hour'`;
+ if(!permit||count.n>=20){state="rate_limited";reason="preview_rate_limit";}
+ else if(test){
+ const h=await hmacHex(secret,"test:"+e.text),ph=await hmacHex(secret,"page:"+page);
+ const used=await tx`UPDATE fanpage_preview_v40.challenges SET used_at=now() WHERE channel=${e.channel} AND code_hash=${h} AND page_hash=${ph} AND revision=${c.revision} AND used_at IS NULL AND expires_at>now() RETURNING channel`;
+ if(used.length){state="reserved";reason="explicit_test";answer=TEST_REPLY;}
+ else{state="test_required";reason="invalid_or_expired_test";}
+ }else{
+ const [tester]=await tx`SELECT 1 FROM fanpage_preview_v40.testers WHERE channel=${e.channel} AND actor_hash=${actor} AND revision=${c.revision} AND expires_at>now()`;
+ const faq=exactFAQ(e.text,e.channel,list);
+ if(!tester){state="test_required";reason="not_enrolled_preview";}
+ else if(faq){state="reserved";reason="approved_exact_faq";knowledgeId=faq.id;answer=faq.answer;}
+ }
+ }
+ await tx`INSERT INTO fanpage_preview_v40.dispatches(event_key,channel,category,state,reason,knowledge_id,revision) VALUES(${eventKey},${e.channel},${result.category},${state},${reason},${knowledgeId}::uuid,${c.revision}) ON CONFLICT(event_key) DO NOTHING`;
+ return state==="reserved"?{eventKey,revision:c.revision,knowledgeId,answer,actor,test,reason}:null;
+ });
+}
+async function dispatch(a:any,e:any,r:any){
+ const page=String(a.external_page_id);
+ // The reservation is already committed. If delivery is ambiguous, never resend automatically.
+ await sql().begin(async(tx:any)=>{
+ const [c]=await tx`SELECT * FROM fanpage_preview_v40.controls WHERE id=true FOR UPDATE`;
+ const [job]=await tx`SELECT state FROM fanpage_preview_v40.dispatches WHERE event_key=${r.eventKey} FOR UPDATE`;
+ if(job?.state!=="reserved")return;
+ const finish=async(state:string,reason:string,code:number|null=null)=>tx`UPDATE fanpage_preview_v40.dispatches SET state=${state},reason=${reason},meta_code=${code},updated_at=now() WHERE event_key=${r.eventKey}`;
+ if(!c||c.revision!==r.revision||!enabled(c,e.channel)||!fresh(e.timestamp)){await finish("cancelled","switch_changed_or_stale");return;}
+ const current=await account(tx);
+ if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("cancelled","connection_changed");return;}
+ let answer=r.answer;
+ if(!r.test){
+ const [tester]=await tx`SELECT 1 FROM fanpage_preview_v40.testers WHERE channel=${e.channel} AND actor_hash=${r.actor} AND revision=${r.revision} AND expires_at>now()`;
+ const faq=exactFAQ(e.text,e.channel,await entries(tx));
+ if(!tester||!faq||faq.id!==r.knowledgeId){await finish("cancelled","approval_or_test_expired");return;}answer=faq.answer;
+ }
+ const tok=await token(tx,current);if(!tok){await finish("failed","missing_page_token");return;}
+ const sent=await sendOnce({version,page,event:e,answer,token:tok});
+ await finish(sent.state,sent.reason,sent.code??null);
+ if(sent.state==="sent"&&r.test){
+ await tx`INSERT INTO fanpage_preview_v40.testers(channel,actor_hash,revision,expires_at) VALUES(${e.channel},${r.actor},${r.revision},now()+interval '30 minutes') ON CONFLICT(channel,actor_hash) DO UPDATE SET revision=excluded.revision,expires_at=excluded.expires_at`;
+ }
+ });
+}
 Deno.serve(async(req:Request)=>{
  try{
  if(!secret||!dbUrl)return response("NOT_CONFIGURED",503);
  if(req.method==="GET"){
  const u=new URL(req.url),challenge=u.searchParams.get("hub.challenge")||"";
  if(u.searchParams.get("hub.mode")!=="subscribe"||!challenge||challenge.length>128||!safeEqual(u.searchParams.get("hub.verify_token"),await verificationToken(secret)))return response("FORBIDDEN",403);
- await sql()`INSERT INTO fanpage_preview_v37.webhook_checks(id,verified_at) VALUES(true,now()) ON CONFLICT(id) DO UPDATE SET verified_at=now()`;
- return response(challenge);
+ await sql()`INSERT INTO fanpage_preview_v37.webhook_checks(id,verified_at) VALUES(true,now()) ON CONFLICT(id) DO UPDATE SET verified_at=now()`;return response(challenge);
  }
  if(req.method!=="POST")return response("METHOD_NOT_ALLOWED",405);
- const declared=Number(req.headers.get("content-length")||0);
- if(declared>262144)return response("TOO_LARGE",413);
+ if(Number(req.headers.get("content-length")||0)>262144)return response("TOO_LARGE",413);
  const reader=req.body?.getReader();if(!reader)return response("INVALID",400);
  const chunks:Uint8Array[]=[];let total=0;
  for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>262144){await reader.cancel();return response("TOO_LARGE",413);}chunks.push(value);}
- const raw=new Uint8Array(total);let offset=0;for(const c of chunks){raw.set(c,offset);offset+=c.length;}
+ const raw=new Uint8Array(total);let offset=0;for(const ch of chunks){raw.set(ch,offset);offset+=ch.length;}
  if(!await verifySignature(secret,raw,req.headers.get("x-hub-signature-256")))return response("FORBIDDEN",403);
  let payload:any;try{payload=JSON.parse(new TextDecoder().decode(raw));}catch{return response("INVALID",400);}
- await sql().begin(async(tx:any)=>{
- const checked=await tx`SELECT verified_at FROM fanpage_preview_v37.webhook_checks WHERE id=true`;
- if(!checked.length)return;
- const rows=await tx`SELECT external_page_id,granted_scopes FROM fanpage.publishing_accounts WHERE platform='facebook' AND connection_status='connected' AND token_vault_id IS NOT NULL`;
- if(rows.length!==1)return;
- const page=String(rows[0].external_page_id),scopes=rows[0].granted_scopes||[];
- if(!scopes.includes("pages_manage_metadata"))return;
- const events=incomingEvents(payload,page).filter(e=>e.channel==="messenger"?scopes.includes("pages_messaging"):scopes.includes("pages_read_engagement")&&scopes.includes("pages_read_user_content"));
- if(!events.length)return;
- const entries=await tx`SELECT id,question,answer,source_url,active FROM fanpage_preview_v37.knowledge WHERE active AND valid_from<=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AND valid_until>=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date ORDER BY created_at DESC LIMIT 200`;
- for(const e of events){
- const digest=await hmacHex(secret,"receipt-v38:"+page+":"+e.key);
- const result=classify(e.text,e.channel,entries);
- await tx`INSERT INTO fanpage_preview_v37.webhook_receipts(event_key,channel,category,outcome) VALUES(${digest},${e.channel},${result.category},${result.outcome}) ON CONFLICT(event_key) DO NOTHING`;
+ const checked=await sql()`SELECT verified_at FROM fanpage_preview_v37.webhook_checks WHERE id=true`;
+ const a=await account(sql());if(!a||!checked.length){await diag(sql(),"not_connected_or_verified");return response("EVENT_RECEIVED");}
+ const page=String(a.external_page_id),parsed=extractEvents(payload,page);
+ for(const [kind,count] of Object.entries(parsed.counts))await diag(sql(),kind,Number(count));
+ let attempted=0;
+ for(const e of parsed.events){
+ if(!e.sender&&TEST_RE.test(e.text))await resolveMissingSender(a,e);
+ const r=await reserve(a,e,attempted<2);
+ if(r){attempted++;await dispatch(a,e,r);}
  }
- await tx`DELETE FROM fanpage_preview_v37.webhook_receipts WHERE received_at<now()-interval '7 days'`;
- });
+ await sql()`UPDATE fanpage_preview_v40.dispatches SET state='uncertain',reason='interrupted_no_retry',updated_at=now() WHERE state='reserved' AND created_at<now()-interval '2 minutes'`;
+ await sql()`DELETE FROM fanpage_preview_v40.dispatches WHERE created_at<now()-interval '7 days'`;
+ await sql()`DELETE FROM fanpage_preview_v40.diagnostics WHERE hour_at<now()-interval '7 days'`;
+ await sql()`DELETE FROM fanpage_preview_v40.testers WHERE expires_at<=now()`;
+ await sql()`DELETE FROM fanpage_preview_v40.challenges WHERE expires_at<=now()`;
+ await sql()`DELETE FROM fanpage_preview_v37.webhook_receipts WHERE received_at<now()-interval '7 days'`;
  return response("EVENT_RECEIVED");
- }catch(e){console.error("fanpage-webhook-v38 failure",e instanceof Error?e.name:"unknown");return response("TEMPORARILY_UNAVAILABLE",503);}
+ }catch(e){console.error("fanpage-webhook-v40 failure",e instanceof Error?e.name:"unknown");return response("TEMPORARILY_UNAVAILABLE",503);}
 });
