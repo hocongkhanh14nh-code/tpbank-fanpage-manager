@@ -29,9 +29,10 @@ try{
  if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
  const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
  const result=await sql().begin(async(tx:any)=>{
- const [member]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR UPDATE`;
+ const write=["set","create_test"].includes(b.action);
+ const [member]=write?await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR UPDATE`:await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid`;
  if(!member?.is_active||!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
- const [c]=await tx`SELECT * FROM fanpage_preview_v40.controls WHERE id=true FOR UPDATE`;
+ const [c]=write?await tx`SELECT * FROM fanpage_preview_v40.controls WHERE id=true FOR UPDATE`:await tx`SELECT * FROM fanpage_preview_v40.controls WHERE id=true`;
  if(!c)throw Error("UNAVAILABLE");
  const a=await account(tx),check=await verified(tx),ready={messenger:!!secret&&check&&scopeReady(a?.granted_scopes,"messenger"),comment:!!secret&&check&&scopeReady(a?.granted_scopes,"comment")};
  if(b.action==="status"){
