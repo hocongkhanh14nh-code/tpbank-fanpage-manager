@@ -353,65 +353,45 @@ const facebook = createFacebookPanel({
 const relaunch = createRelaunchPanel({ el, toast });
 
 function enableNavSwipe(tabs) {
-  // iOS can consume a drag that begins on a native button or its masked icon.
-  // One gesture owner for the entire horizontal bar, preserving ordinary taps.
-  tabs.style.touchAction = "pan-y pinch-zoom";
-  let gesture = null, frame = 0, suppressUntil = 0;
-  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; };
-  const maxScroll = () => Math.max(0, tabs.scrollWidth - tabs.clientWidth);
-  const clamp = x => Math.max(0, Math.min(maxScroll(), x));
-  tabs.addEventListener("touchstart", e => {
-    stop();
-    gesture = null;
-    if (e.touches.length !== 1 || !window.matchMedia("(max-width: 1100px)").matches || maxScroll() === 0) return;
+  // Native scroller is the only touch hit target; icons/labels cannot capture drags.
+  const mobile = window.matchMedia('(max-width: 1100px) and (pointer: coarse)');
+  const buttons = [...tabs.querySelectorAll('.tab')];
+  const configure = () => {
+    const enabled = mobile.matches;
+    tabs.style.touchAction = enabled ? 'pan-x' : '';
+    tabs.style.cursor = enabled ? 'pointer' : '';
+    tabs.style.transform = enabled ? 'none' : '';
+    for (const button of buttons) {
+      button.style.pointerEvents = enabled ? 'none' : '';
+      button.style.webkitTouchCallout = enabled ? 'none' : '';
+    }
+  };
+  configure();
+  mobile.addEventListener('change', configure);
+  let touch = null, suppressUntil = 0;
+  tabs.addEventListener('touchstart', e => {
+    touch = null;
+    if (!mobile.matches || e.touches.length !== 1) return;
     const t = e.touches[0];
     suppressUntil = 0;
-    gesture = { id:t.identifier, x:t.clientX, y:t.clientY, lastX:t.clientX, lastT:e.timeStamp, start:tabs.scrollLeft, velocity:0, axis:null };
+    touch = {x:t.clientX,y:t.clientY,left:tabs.scrollLeft,moved:false};
   }, {passive:true});
-  tabs.addEventListener("touchmove", e => {
-    const g = gesture;
-    if (!g || e.touches.length !== 1) { gesture = null; return; }
-    const t = e.touches[0];
-    if (t.identifier !== g.id) return;
-    const dx = t.clientX - g.x, dy = t.clientY - g.y;
-    if (!g.axis) {
-      if (Math.max(Math.abs(dx),Math.abs(dy)) < 5) return;
-      g.axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
-    }
-    if (g.axis !== "x") return;
-    if (!e.cancelable) { gesture = null; return; }
-    e.preventDefault();
-    const dt = Math.max(1, e.timeStamp - g.lastT);
-    const v = Math.max(-3, Math.min(3, (g.lastX-t.clientX)/dt));
-    g.velocity = g.velocity*.25 + v*.75;
-    g.lastX = t.clientX; g.lastT = e.timeStamp;
-    tabs.scrollLeft = clamp(g.start-dx);
-    suppressUntil = Date.now()+450;
-  }, {passive:false,capture:true});
-  tabs.addEventListener("touchend", e => {
-    const g=gesture; gesture=null;
-    if (!g || g.axis!=="x") return;
-    if (e.cancelable) e.preventDefault();
-    suppressUntil=Date.now()+450;
-    if (e.timeStamp-g.lastT>100 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let speed=g.velocity, previous=0;
-    const coast=now=>{
-      if (!tabs.isConnected || Math.abs(speed)<.025) { frame=0; return; }
-      const dt=previous?Math.min(32,now-previous):16; previous=now;
-      const next=clamp(tabs.scrollLeft+speed*dt);
-      if (next===tabs.scrollLeft && (next===0 || next===maxScroll())) { frame=0; return; }
-      tabs.scrollLeft=next; speed*=Math.pow(.91,dt/16);
-      frame=requestAnimationFrame(coast);
-    };
-    if(Math.abs(speed)>.05) frame=requestAnimationFrame(coast);
-  }, {passive:false,capture:true});
-  tabs.addEventListener("touchcancel", () => {
-    if(gesture?.axis==="x") suppressUntil=Date.now()+450;
-    gesture=null;stop();
+  tabs.addEventListener('touchmove', e => {
+    if (!touch) return;
+    if (e.touches.length !== 1) {touch.moved=true;return;}
+    const t=e.touches[0];
+    if (Math.hypot(t.clientX-touch.x,t.clientY-touch.y)>7 || Math.abs(tabs.scrollLeft-touch.left)>4) touch.moved=true;
   }, {passive:true});
-  tabs.addEventListener("click", e=>{
-    if(e.detail!==0 && Date.now()<suppressUntil){e.preventDefault();e.stopImmediatePropagation();}
-  }, true);
+  tabs.addEventListener('touchend', () => {
+    if (touch && (touch.moved || Math.abs(tabs.scrollLeft-touch.left)>4)) suppressUntil=Date.now()+450;
+    touch=null;
+  }, {passive:true});
+  tabs.addEventListener('touchcancel', () => {touch=null;suppressUntil=Date.now()+450;}, {passive:true});
+  tabs.addEventListener('click', e => {
+    if (!mobile.matches || e.target!==tabs || Date.now()<suppressUntil) return;
+    const hit=buttons.find(b=>{const r=b.getBoundingClientRect();return e.clientX>=r.left && e.clientX<r.right && e.clientY>=r.top && e.clientY<r.bottom;});
+    if(hit && !hit.disabled) hit.click();
+  });
 }
 
 function renderShell() {
@@ -464,7 +444,7 @@ function renderShell() {
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
   const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
-  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V4.0 | Không gian biên tập"}), header, tabs, wrap);
+  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V4.3 | NAV 04"}), header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
   relaunch.mount(relaunchView);
