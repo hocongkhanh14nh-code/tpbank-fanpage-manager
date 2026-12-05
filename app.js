@@ -188,7 +188,14 @@ async function api(action, payload = {}, url = FN_URL) {
     signOutLocal("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
     throw new ApiError("Phiên đăng nhập đã hết hạn.", 401);
   }
-  if (!res.ok) throw new ApiError(str(data?.error) || `Máy chủ báo lỗi (${res.status}).`, res.status, str(data?.code));
+  if (!res.ok) {
+    const baseMessage = str(data?.error) || `Máy chủ báo lỗi (${res.status}).`;
+    const meta = data?.meta_error && typeof data.meta_error === "object" ? data.meta_error : null;
+    const metaDetails = meta
+      ? `\\nMeta code ${meta.code ?? "?"}${meta.subcode ? `/subcode ${meta.subcode}` : ""}${meta.type ? ` (${meta.type})` : ""}: ${str(meta.message).slice(0, 220)}${meta.fbtrace_id ? ` · Trace ${meta.fbtrace_id}` : ""}`
+      : "";
+    throw new ApiError(baseMessage + metaDetails, res.status, str(data?.code));
+  }
   return data ?? {};
 }
 
