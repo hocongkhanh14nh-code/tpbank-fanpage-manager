@@ -449,6 +449,35 @@ function fact(label, value) {
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
 }
 
+function previewImageUrls(item, meta) {
+  const candidates = [
+    item.image_url, item.media_url, item.cover_url,
+    meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
+    ...(Array.isArray(meta.images) ? meta.images : []),
+    ...(Array.isArray(meta.media) ? meta.media : []),
+    ...(Array.isArray(item.media) ? item.media : []),
+  ];
+  const urls = [];
+  for (const value of candidates) {
+    const raw = typeof value === "string" ? value : (value?.url || value?.src || "");
+    if (typeof raw !== "string" || !raw || urls.includes(raw)) continue;
+    try {
+      const url = new URL(raw);
+      if (url.protocol === "https:" && !url.username && !url.password) urls.push(url.href);
+    } catch { /* Bỏ qua URL không hợp lệ */ }
+  }
+  return urls.slice(0, 8);
+}
+function renderImagePreview(item, meta) {
+  const urls = previewImageUrls(item, meta);
+  if (!urls.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm. Cần bổ sung và duyệt ảnh trước khi đăng." });
+  return el("div", { class: "draft-media" }, ...urls.map((url, index) =>
+    el("figure", { class: "draft-media-item" },
+      el("img", { src: url, alt: "Ảnh đính kèm bài đăng " + (index + 1), loading: "lazy", referrerpolicy: "no-referrer",
+        onerror: (event) => { event.currentTarget.hidden = true; event.currentTarget.nextSibling.textContent = "Không tải được ảnh. Kiểm tra quyền truy cập hoặc đường dẫn."; } }),
+      el("figcaption", { text: "Ảnh " + (index + 1) }))));
+}
+
 function renderDetail() {
   const box = document.getElementById("detail");
   if (!box) return;
@@ -484,6 +513,8 @@ function renderDetail() {
       item.approved_at ? fact("Duyệt lúc", fmtDate(item.approved_at)) : []),
     el("div", { class: "section-title", text: "Nội dung bài" }),
     el("div", { class: "body", text: str(item.body) }),
+    el("div", { class: "section-title", text: "Hình ảnh trong bài đăng" }),
+    renderImagePreview(item, meta),
     tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
     el("div", { class: "section-title", text: "Kết quả tuân thủ" }),
