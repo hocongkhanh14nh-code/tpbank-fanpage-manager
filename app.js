@@ -3,8 +3,12 @@
 // kiểm tra ở giao diện chỉ để hướng dẫn người dùng sớm hơn.
 import { CONFIG } from "./config.js";
 import { createCalendar } from "./calendar.js";
+import { createFacebookPanel } from "./facebook.js";
+import { createRelaunchPanel } from "./relaunch.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
+const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
+const VIEWS = ["review", "calendar", "facebook", "relaunch"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -167,11 +171,11 @@ async function getToken() {
   return state.session.access_token;
 }
 
-async function api(action, payload = {}) {
+async function api(action, payload = {}, url = FN_URL) {
   const token = await getToken();
   let res;
   try {
-    res = await fetch(FN_URL, {
+    res = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, action }),
@@ -185,7 +189,14 @@ async function api(action, payload = {}) {
     signOutLocal("Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
     throw new ApiError("Phiên đăng nhập đã hết hạn.", 401);
   }
-  if (!res.ok) throw new ApiError(str(data?.error) || `Máy chủ báo lỗi (${res.status}).`, res.status, str(data?.code));
+  if (!res.ok) {
+    const baseMessage = str(data?.error) || `Máy chủ báo lỗi (${res.status}).`;
+    const meta = data?.meta_error && typeof data.meta_error === "object" ? data.meta_error : null;
+    const metaDetails = meta
+      ? `\nMeta code ${meta.code ?? "?"}${meta.subcode ? `/subcode ${meta.subcode}` : ""}${meta.type ? ` (${meta.type})` : ""}: ${str(meta.message).slice(0, 220)}${meta.fbtrace_id ? ` · Trace ${meta.fbtrace_id}` : ""}`
+      : "";
+    throw new ApiError(baseMessage + metaDetails, res.status, str(data?.code));
+  }
   return data ?? {};
 }
 
@@ -193,6 +204,7 @@ function signOutLocal(message) {
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
+  facebook.reset();
   clearSession();
   if (token) authRequest("logout", {}, token); // thu hồi phiên trên máy chủ, không chờ kết quả
   renderLogin(message);
@@ -262,9 +274,17 @@ async function startApp() {
   }
   state.filter = "pending_approval";
   renderShell();
+  // Quay về từ Facebook (OAuth callback): ?meta=<kết quả>. Xoá tham số khỏi thanh địa chỉ rồi mở màn Facebook.
+  const metaResult = new URLSearchParams(location.search).get("meta");
+  if (metaResult !== null) {
+    try { history.replaceState(null, "", location.pathname); } catch { /* bỏ qua */ }
+    facebook.setNotice(facebook.messageFor(metaResult.replace(/[^a-z_]/g, "")));
+    showView("facebook");
+    return;
+  }
   let saved = "review";
-  try { saved = localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "review"; } catch { /* bỏ qua */ }
-  if (saved === "calendar") { showView("calendar"); return; }
+  try { const v = localStorage.getItem(VIEW_KEY); saved = VIEWS.includes(v) ? v : "review"; } catch { /* bỏ qua */ }
+  if (saved !== "review") { showView(saved); return; }
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === "review")));
   await refresh();
 }
@@ -279,6 +299,13 @@ const calendar = createCalendar({
   openInReview: (id) => openInReview(id),
 });
 
+const facebook = createFacebookPanel({
+  el, toast: (m) => toast(m), fmtDate,
+  api: (action, payload) => api(action, payload, META_FN_URL),
+});
+
+const relaunch = createRelaunchPanel({ el, toast });
+
 function renderShell() {
   const member = state.me?.member ?? {};
   const install = el("button", {
@@ -292,7 +319,16 @@ function renderShell() {
     text: "Cài ứng dụng",
   });
   const header = el("header", { class: "topbar" },
-    el("div", {}, el("h1", { text: "Fanpage Manager" }), el("div", { class: "sub", text: "TPBank Phú Quốc" })),
+    el("div", { class: "brand-lockup" },
+      el("img", {
+        class: "tpbank-official-logo",
+        src: "https://tpb.vn/wps/wcm/connect/a85b875d-ad73-4591-8fd5-e8417a69c316/logo-tpb.png?CACHEID=ROOTWORKSPACE-a85b875d-ad73-4591-8fd5-e8417a69c316-pjudclH&MOD=AJPERES",
+        alt: "TPBank",
+        width: "190",
+        height: "40",
+        decoding: "async",
+      }),
+      el("div", {}, el("h1", { text: "Fanpage Manager" }), el("div", { class: "sub", text: "TPBank Phú Quốc" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
@@ -302,7 +338,9 @@ function renderShell() {
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
   const tabs = el("nav", { class: "tabs", role: "tablist", "aria-label": "Màn hình" },
     el("button", { class: "tab", type: "button", role: "tab", id: "tab-review", "data-view": "review", onclick: () => showView("review"), text: "Duyệt bài" }),
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }));
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }),
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-facebook", "data-view": "facebook", onclick: () => showView("facebook"), text: "Facebook" }),
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-relaunch", "data-view": "relaunch", onclick: () => showView("relaunch"), text: "Kế hoạch 30 ngày" }));
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
     el("div", { class: "counts", id: "counts" }),
     el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
@@ -310,21 +348,25 @@ function renderShell() {
       el("div", { class: "list-col" }, el("div", { class: "list", id: "list" })),
       el("div", { class: "detail-col", id: "detail" })));
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView);
+  const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
+  const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
+  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView, facebookView, relaunchView);
   mount(header, wrap);
   calendar.mount(calendarView);
+  facebook.mount(facebookView);
+  relaunch.mount(relaunchView);
   renderFilters();
 }
 
 function showView(name) {
-  state.view = name === "calendar" ? "calendar" : "review";
+  state.view = VIEWS.includes(name) ? name : "review";
   try { localStorage.setItem(VIEW_KEY, state.view); } catch { /* bỏ qua */ }
-  const cal = state.view === "calendar";
-  document.getElementById("view-review")?.toggleAttribute("hidden", cal);
-  document.getElementById("view-calendar")?.toggleAttribute("hidden", !cal);
-  document.getElementById("wrap")?.classList.toggle("wrap-wide", cal);
+  for (const v of VIEWS) document.getElementById(`view-${v}`)?.toggleAttribute("hidden", v !== state.view);
+  document.getElementById("wrap")?.classList.toggle("wrap-wide", state.view === "calendar");
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === state.view)));
-  if (cal) calendar.load(); else refresh();
+  if (state.view === "calendar") calendar.load();
+  else if (state.view === "facebook") facebook.load();
+  else if (state.view === "review") refresh();
 }
 
 async function openInReview(id) {
@@ -407,6 +449,35 @@ function fact(label, value) {
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
 }
 
+function renderImagePreview(item, meta) {
+  let assets = item.media_assets;
+  if (typeof assets === "string") { try { assets = JSON.parse(assets); } catch { assets = []; } }
+  const candidates = [
+    ...(Array.isArray(assets) ? assets : []),
+    item.image_url, item.media_url, item.cover_url, meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
+    ...(Array.isArray(meta.images) ? meta.images : []),
+    ...(Array.isArray(meta.media) ? meta.media : []),
+    ...(Array.isArray(item.media) ? item.media : []),
+  ];
+  const entries = new Map();
+  for (const value of candidates) {
+    const raw = typeof value === "string" ? value : (value?.url || value?.src || "");
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== "https:" || url.username || url.password) continue;
+      entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
+    } catch { /* URL không hợp lệ */ }
+  }
+  if (!entries.size) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
+  return el("div", { class: "draft-media" }, ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
+    const link = el("a", { href: asset.url, target: "_blank", rel: "noopener noreferrer", text: asset.isLink ? "Mở thiết kế Canva" : "Mở ảnh gốc" });
+    const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
+    const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), style: "width:100%;max-height:640px;object-fit:contain;display:block", loading: "lazy", referrerpolicy: "no-referrer",
+      onerror: (event) => { event.currentTarget.hidden = true; caption.textContent = "Không tải được ảnh. Hãy kiểm tra đường dẫn."; } });
+    return el("figure", { class: "draft-media-item" }, img, caption, link);
+  }));
+}
+
 function renderDetail() {
   const box = document.getElementById("detail");
   if (!box) return;
@@ -442,6 +513,8 @@ function renderDetail() {
       item.approved_at ? fact("Duyệt lúc", fmtDate(item.approved_at)) : []),
     el("div", { class: "section-title", text: "Nội dung bài" }),
     el("div", { class: "body", text: str(item.body) }),
+    el("div", { class: "section-title", text: "Hình ảnh trong bài đăng" }),
+    renderImagePreview(item, meta),
     tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
     el("div", { class: "section-title", text: "Kết quả tuân thủ" }),
@@ -486,7 +559,7 @@ function renderActions(item, level, warningText = "") {
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = await api("review_content", { id: item.id, decision, note: note.value.trim() });
+          const res = await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           toast(decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
