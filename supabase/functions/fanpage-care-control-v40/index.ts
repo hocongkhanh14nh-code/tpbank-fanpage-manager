@@ -49,7 +49,7 @@ try{
  await tx`INSERT INTO fanpage_preview_v40.setting_events(actor_id,previous,next) VALUES(${user.id}::uuid,${JSON.stringify(snapshot(c))}::jsonb,${JSON.stringify(snapshot(updated))}::jsonb)`;
  await tx`DELETE FROM fanpage_preview_v40.challenges`;
  await tx`DELETE FROM fanpage_preview_v40.testers`;
- await tx`UPDATE fanpage_preview_v40.dispatches SET state='cancelled',reason='settings_changed',updated_at=now() WHERE state='reserved'`;
+ await tx`UPDATE fanpage_preview_v40.dispatches SET state='uncertain',reason='settings_changed_no_retry',updated_at=now() WHERE state='reserved'`;
  return {settings:snapshot(updated)};
  }
  if(b.action==="create_test"){
