@@ -33,6 +33,8 @@ jobs:
           for f in fanpage-media fanpage-owner-v36 fanpage-care-v37 fanpage-media-v39 fanpage-care-control-v40; do
             node --experimental-strip-types --check supabase/functions/$f/index.ts
           done
+      - name: Live API CORS checks (no authenticated writes)
+        run: python tests/live_cors_v41.py
       - name: Owner policy tests
         run: node tests/owner_v36_policy.mjs
       - name: Care policy tests
