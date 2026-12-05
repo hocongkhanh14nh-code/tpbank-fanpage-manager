@@ -9,6 +9,7 @@ import { BRAND_LOGO } from "./brand-logo.js";
 import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 import {automationPanel} from "./auto-control.js";
 import {schedulePanel} from "./publishing-v43.js";
+import {publishingLab} from "./publish-qa-v44.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets,validAsset} from "./media-v39-policy.js";
 
@@ -16,6 +17,7 @@ const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
+const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v44`;
 const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
@@ -429,7 +431,7 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
-  if(state.view==="care"){const target=document.getElementById("view-care");if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}const controls=automationPanel({el,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});if(role()!=="owner"){target.replaceChildren(controls);return;}return renderCare({el,target,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});}
+  if(state.view==="care"){const target=document.getElementById("view-care");if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}const controls=automationPanel({el,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});if(role()!=="owner"){target.replaceChildren(controls);return;}await renderCare({el,target,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});if(state.view==="care"&&role()==="owner"&&["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin))target.prepend(publishingLab({el,call:(action,payload={})=>api(action,payload,PUBLISH_QA_URL)}));return;}
   if(state.view==="settings")return renderWorkspaceSettings();
 }
 async function openInReview(id) {
