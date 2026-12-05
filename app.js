@@ -543,7 +543,7 @@ function openNewDraft(prefill=null){
   if(prefill){title.value=prefill.title;body.value=prefill.body;}
   const save=el("button",{class:"btn btn-primary",type:"button",text:"Lưu nháp",onclick:async()=>{
     if(!title.value.trim()||!body.value.trim()){error.textContent="Nhập tiêu đề và nội dung.";return;}save.disabled=true;
-    try{const r=await mediaCall("create_draft",{title:title.value.trim(),body:body.value.trim(),content_type:"post",tags:prefill?.tags||[],source_notes:prefill?.source_notes||"",pillar:prefill?.pillar||"",format:prefill?.format||"",source_type:prefill?"ai_generated":"manual",image_required:imageRequired.checked});if(!r.item?.id)throw Error("Chưa xác nhận lưu bản nháp.");box.hidden=true;state.filter="draft";state.selectedId=r.item.id;renderFilters();await refresh();toast(r.duplicate?"Đã có nội dung trùng; mở bản hiện có, không tạo thêm.":"Đã lưu bản nháp; chưa gửi duyệt.");}catch(e){error.textContent=e.message;save.disabled=false;}
+    try{const r=await mediaCall("create_draft",{title:title.value.trim(),body:body.value.trim(),content_type:"post",tags:prefill?.tags||[],source_notes:prefill?.source_notes||"",pillar:prefill?.pillar||"",format:prefill?.format||"",source_type:prefill?"ai_generated":"manual",image_required:imageRequired.checked});if(!r.item?.id)throw Error("Chưa xác nhận lưu bản nháp.");box.hidden=true;state.filter=r.item.status||"draft";state.selectedId=r.item.id;renderFilters();await refresh();toast(r.duplicate?"Đã có nội dung trùng; mở bản hiện có, không tạo thêm.":"Đã lưu bản nháp; chưa gửi duyệt.");}catch(e){error.textContent=e.message;save.disabled=false;}
   }});
   box.replaceChildren(el("div",{class:"workspace-card"},el("label",{for:"new-draft-title",text:"Tiêu đề"}),title,el("label",{for:"new-draft-body",text:"Nội dung"}),body,el("label",{class:"ack",for:"new-draft-image-required"},imageRequired," Bắt buộc có ảnh khi gửi duyệt"),prefill?el("p",{class:"hint",text:"Nguồn: "+(prefill.source_notes||"Chưa có")+" · Hashtag: "+prefill.tags.join(", ")+" · Chưa kiểm tra tuân thủ."}):null,error,el("div",{class:"row"},save,el("button",{class:"btn btn-ghost",type:"button",text:"Huỷ",onclick:()=>{box.hidden=true;}}))));box.hidden=false;title.focus();
 }
@@ -626,6 +626,7 @@ function fact(label, value) {
 }
 
 const MEDIA_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media`;
+const LEGACY_MEDIA_MANIFEST = [{"index":1,"id":"b9b8443a-c15f-414a-a48b-62d15edfbccc","sha256":"ef1cb84c42ff328c6afad61bffa711d919cafd2fe5133d34b13e492a21fa47e4","name":"01-QR-Van-Nang.webp"},{"index":2,"id":"48d4edfd-0e71-4711-a2cf-b642b41f1133","sha256":"a95972a42f6771a149ec7fe9e10436fbf508567c99ec5c1f8652a09b52edf443","name":"02-May-POS.webp"},{"index":3,"id":"5c6a8a4a-ccc4-4a67-a828-89a7e4638109","sha256":"813f1e0a94c21df3a332d412c21b93c8f63a16ea30d4030bc020d66c0d61d333","name":"03-SoftPOS.webp"},{"index":4,"id":"f581101e-0855-4efb-9191-61b0164e16c7","sha256":"e222b10d70b31a1a1caccea55995e99d1aa33f71a12eda4c08c78f4a2907e713","name":"04-Tai-Khoan-Ho-Kinh-Doanh.webp"},{"index":5,"id":"1637b9c8-b263-43c8-9c5d-b61e170f1174","sha256":"33ecc1620e5c1e330b66f357eb58ae486d99192c879f745e557b01139d8f9743","name":"05-Chi-Luong.webp"},{"index":6,"id":"0020c2af-988c-4a13-8975-93f1c791c5e8","sha256":"aff6da19d65919c6e09fcaf7799f0a24256a6cc46319031548099df9d9d6f6e4","name":"06-Vay-Mua-O-To.webp"}];
 function mediaCall(action,payload={}){return api(action,payload,MEDIA_V39_URL);}
 function renderBatchImages(items,selectedId=null){return batchMediaPanel({el,items,selectedId,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:mergeItem,onFinish:({ok,failed})=>{toast("Đã kiểm tra "+ok+" ảnh"+(failed?"; còn "+failed+" ảnh lỗi":" hiển thị OK")+".");if(!failed&&selectedId)refresh();}});}
 function renderMediaImport() {
@@ -645,7 +646,7 @@ function renderMediaImport() {
           !bundle.files.every(x=>Number.isInteger(x.index)&&x.index>=1&&x.index<=6&&typeof x.name==="string"&&typeof x.base64==="string")) throw new Error("Tệp không đúng định dạng bộ 6 ảnh.");
       for (const image of bundle.files) {
         status.textContent = `Đang đồng bộ ${image.index}/6 — ${image.name}`;
-        try { await api("upload", {index:image.index,name:image.name,base64:image.base64},MEDIA_FN_URL); succeeded++; }
+        try { const entry=LEGACY_MEDIA_MANIFEST.find(x=>x.index===image.index&&x.name===image.name);if(!entry)throw Error("Ảnh không khớp bộ 6 ảnh gốc.");const r=await mediaCall("upload_original",{id:entry.id,name:entry.name,base64:image.base64,sha256:entry.sha256});if(r.item?.id!==entry.id||!r.verified)throw Error("Chưa xác nhận ảnh.");succeeded++; }
         catch(err){ errors.push(image.name+": "+err.message); if(err.status===401) break; }
       }
       status.textContent = `Đã lưu ${succeeded}/6 ảnh. ${errors.join(" · ")}`;
