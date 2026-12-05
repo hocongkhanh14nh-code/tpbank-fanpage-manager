@@ -4,10 +4,11 @@
 import { CONFIG } from "./config.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
+import { createRelaunchPanel } from "./relaunch.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
-const VIEWS = ["review", "calendar", "facebook"];
+const VIEWS = ["review", "calendar", "facebook", "relaunch"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -303,6 +304,8 @@ const facebook = createFacebookPanel({
   api: (action, payload) => api(action, payload, META_FN_URL),
 });
 
+const relaunch = createRelaunchPanel({ el, toast });
+
 function renderShell() {
   const member = state.me?.member ?? {};
   const install = el("button", {
@@ -336,7 +339,8 @@ function renderShell() {
   const tabs = el("nav", { class: "tabs", role: "tablist", "aria-label": "Màn hình" },
     el("button", { class: "tab", type: "button", role: "tab", id: "tab-review", "data-view": "review", onclick: () => showView("review"), text: "Duyệt bài" }),
     el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }),
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-facebook", "data-view": "facebook", onclick: () => showView("facebook"), text: "Facebook" }));
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-facebook", "data-view": "facebook", onclick: () => showView("facebook"), text: "Facebook" }),
+    el("button", { class: "tab", type: "button", role: "tab", id: "tab-relaunch", "data-view": "relaunch", onclick: () => showView("relaunch"), text: "Kế hoạch 30 ngày" }));
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
     el("div", { class: "counts", id: "counts" }),
     el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
@@ -345,10 +349,12 @@ function renderShell() {
       el("div", { class: "detail-col", id: "detail" })));
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView, facebookView);
+  const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
+  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView, facebookView, relaunchView);
   mount(header, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
+  relaunch.mount(relaunchView);
   renderFilters();
 }
 
@@ -360,7 +366,7 @@ function showView(name) {
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === state.view)));
   if (state.view === "calendar") calendar.load();
   else if (state.view === "facebook") facebook.load();
-  else refresh();
+  else if (state.view === "review") refresh();
 }
 
 async function openInReview(id) {
