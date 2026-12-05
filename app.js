@@ -449,33 +449,33 @@ function fact(label, value) {
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
 }
 
-function previewImageUrls(item, meta) {
+function renderImagePreview(item, meta) {
+  let assets = item.media_assets;
+  if (typeof assets === "string") { try { assets = JSON.parse(assets); } catch { assets = []; } }
   const candidates = [
-    item.image_url, item.media_url, item.cover_url,
-    meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
+    ...(Array.isArray(assets) ? assets : []),
+    item.image_url, item.media_url, item.cover_url, meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
     ...(Array.isArray(meta.images) ? meta.images : []),
     ...(Array.isArray(meta.media) ? meta.media : []),
     ...(Array.isArray(item.media) ? item.media : []),
   ];
-  const urls = [];
+  const entries = new Map();
   for (const value of candidates) {
     const raw = typeof value === "string" ? value : (value?.url || value?.src || "");
-    if (typeof raw !== "string" || !raw || urls.includes(raw)) continue;
     try {
       const url = new URL(raw);
-      if (url.protocol === "https:" && !url.username && !url.password) urls.push(url.href);
-    } catch { /* Bỏ qua URL không hợp lệ */ }
+      if (url.protocol !== "https:" || url.username || url.password) continue;
+      entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
+    } catch { /* URL không hợp lệ */ }
   }
-  return urls.slice(0, 8);
-}
-function renderImagePreview(item, meta) {
-  const urls = previewImageUrls(item, meta);
-  if (!urls.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm. Cần bổ sung và duyệt ảnh trước khi đăng." });
-  return el("div", { class: "draft-media" }, ...urls.map((url, index) =>
-    el("figure", { class: "draft-media-item" },
-      el("img", { src: url, alt: "Ảnh đính kèm bài đăng " + (index + 1), loading: "lazy", referrerpolicy: "no-referrer",
-        onerror: (event) => { event.currentTarget.hidden = true; event.currentTarget.nextSibling.textContent = "Không tải được ảnh. Kiểm tra quyền truy cập hoặc đường dẫn."; } }),
-      el("figcaption", { text: "Ảnh " + (index + 1) }))));
+  if (!entries.size) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
+  return el("div", { class: "draft-media" }, ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
+    const link = el("a", { href: asset.url, target: "_blank", rel: "noopener noreferrer", text: asset.isLink ? "Mở thiết kế Canva" : "Mở ảnh gốc" });
+    const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
+    const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), style: "width:100%;max-height:640px;object-fit:contain;display:block", loading: "lazy", referrerpolicy: "no-referrer",
+      onerror: (event) => { event.currentTarget.hidden = true; caption.textContent = "Không tải được ảnh. Hãy kiểm tra đường dẫn."; } });
+    return el("figure", { class: "draft-media-item" }, img, caption, link);
+  }));
 }
 
 function renderDetail() {
