@@ -8,6 +8,7 @@ import { createRelaunchPanel } from "./relaunch.js";
 import { BRAND_LOGO } from "./brand-logo.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
+const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
 const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","settings"];
 const SESSION_KEY = "fm.session.v1";
@@ -102,7 +103,7 @@ function parseMeta(value) {
 function complianceOf(item) {
   const metadata = parseMeta(item.metadata);
   const c = metadata.compliance;
-  const overall = metadata.requires_compliance_check === true || c?.stale_since ? "NONE" : String(c?.overall ?? "").toUpperCase();
+  const overall = (metadata.requires_compliance_check === true || metadata.requires_compliance_check === "true") || c?.stale_since ? "NONE" : String(c?.overall ?? "").toUpperCase();
   return { level: ["PASS", "WARNING", "FAIL"].includes(overall) ? overall : "NONE", data: c && typeof c === "object" ? c : null };
 }
 function str(value) { return typeof value === "string" ? value.trim() : (typeof value === "number" ? String(value) : ""); }
@@ -213,7 +214,7 @@ async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes)invalidateReads();
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes)invalidateReads();}
@@ -288,6 +289,9 @@ async function startApp() {
   try {
     const me = await api("me");
     state.me = me;
+    if(me.member?.role==="owner"){
+      try{me.owner_v36=await api("owner_permissions",{},OWNER_FN_URL);}catch(e){if(e.status===401)return;me.owner_v36=null;}
+    }
   } catch (err) {
     if (err.status === 401) return; // đã chuyển về màn hình đăng nhập
     const membership = err.code === "MEMBERSHIP_REQUIRED";
@@ -319,7 +323,9 @@ async function startApp() {
 function role() { return state.me?.member?.role ?? ""; }
 function canApprove() { return APPROVER_ROLES.includes(role()); }
 function canSubmit() { return EDITOR_ROLES.includes(role()); }
-function canSelfApprove() { return canApprove() && canSubmit() && state.me?.permissions?.self_approve === true; }
+function canSelfApprove() { return canApprove() && canSubmit() && (state.me?.permissions?.self_approve === true || canOwnerOverride()); }
+function canOwnerOverride(){return role()==="owner"&&state.me?.owner_v36?.owner_override===true;}
+function canManageReviewers(){return role()==="owner"&&state.me?.owner_v36?.manage_reviewers===true;}
 
 const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
@@ -355,7 +361,7 @@ function renderShell() {
         width: "104",
         decoding: "async",
       }),
-      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V3.5" }))),
+      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V3.6" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
@@ -382,7 +388,7 @@ function renderShell() {
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
   const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,settingsView,relaunchView);
-  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V3.5 | Không gian biên tập"}), header, tabs, wrap);
+  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V3.6 | Không gian biên tập"}), header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
   relaunch.mount(relaunchView);
@@ -485,7 +491,43 @@ function renderAiWorkspace(){
 }
 function renderWorkspaceSettings(){
   const target=document.getElementById("view-settings"),member=state.me?.member||{};
-  target.replaceChildren(viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("p",{class:"hint",id:"owner-self-approval",text:"Tự phê duyệt: "+(canSelfApprove()?"Được backend cấp quyền (vẫn phải đạt kiểm tra tuân thủ)":"Không được backend cấp quyền")}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
+  target.replaceChildren(viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("p",{class:"hint",id:"owner-self-approval",text:"Tự phê duyệt: "+(canSelfApprove()?"Được backend cấp quyền":"Không được backend cấp quyền")}),el("p",{class:"hint",id:"owner-override-status",text:canOwnerOverride()?"Owner: có thể duyệt WARNING, FAIL và chưa kiểm tra; xác nhận cảnh báo, ghi chú tùy chọn.":"Quyền duyệt ngoại lệ Owner: chưa được backend xác nhận."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
+  if(canManageReviewers())target.append(renderReviewerManagement());
+}
+function renderReviewerManagement(){
+  const epoch=sessionEpoch;
+  const email=el("input",{id:"reviewer-email",type:"email",maxlength:254,autocomplete:"off",placeholder:"email kiểm duyệt viên"});
+  const name=el("input",{id:"reviewer-name",type:"text",maxlength:120,autocomplete:"off",placeholder:"Tên hiển thị (tùy chọn)"});
+  const status=el("p",{id:"reviewer-status",role:"status",class:"hint"});
+  const list=el("div",{id:"reviewer-list"});
+  let busy=false,rows=[];
+  const add=el("button",{class:"btn btn-primary",id:"reviewer-add",type:"button",text:"+ Thêm kiểm duyệt viên"});
+  const reload=el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách"});
+  const panel=el("section",{class:"workspace-card hybrid-import",id:"reviewer-management"},el("h3",{text:"Quản lý kiểm duyệt viên"}),el("p",{class:"hint",text:"Chỉ Owner được cấp hoặc thu hồi quyền Kiểm duyệt viên. Email phải thuộc tài khoản đăng nhập đã xác thực. Không xóa tài khoản Auth dùng chung."}),el("div",{class:"field"},el("label",{for:"reviewer-email",text:"Email"}),email),el("div",{class:"field"},el("label",{for:"reviewer-name",text:"Tên hiển thị"}),name),el("div",{class:"row"},add,reload),status,list);
+  const valid=()=>epoch===sessionEpoch&&panel.isConnected&&canManageReviewers();
+  const lock=(value)=>{busy=value;add.disabled=value;reload.disabled=value;for(const b of list.querySelectorAll("button"))b.disabled=value;};
+  function draw(){
+    if(!valid())return;
+    list.replaceChildren(...(rows.length?rows.map(r=>el("div",{class:"workspace-row"},el("div",{class:"workspace-grow"},el("strong",{text:r.display_name||r.email}),el("small",{text:r.email}),el("small",{text:r.is_active?"Đang hoạt động":"Đã thu hồi quyền"})),r.is_active?el("button",{class:"btn btn-reject",type:"button","data-revoke-reviewer":r.user_id,disabled:busy||undefined,text:"Xóa quyền",onclick:()=>change("revoke_reviewer",{user_id:r.user_id},"Thu hồi quyền của "+r.email+"? Tài khoản đăng nhập và lịch sử duyệt được giữ nguyên.")}):null)): [el("p",{class:"hint",text:"Chưa có kiểm duyệt viên."})]));
+  }
+  async function load(){
+    if(!valid())return;lock(true);status.textContent="Đang tải…";
+    try{const r=await api("list_reviewers",{},OWNER_FN_URL);if(!valid())return;rows=Array.isArray(r.items)?r.items:[];status.textContent="";draw();}
+    catch(e){if(valid())status.textContent=e.message;}finally{if(valid())lock(false);}
+  }
+  async function change(action,payload,message){
+    if(busy||!valid()||!window.confirm(message))return;lock(true);status.textContent="Đang xử lý…";
+    try{const r=await api(action,payload,OWNER_FN_URL);if(!valid())return;
+      if(action==="grant_reviewer"&&!r.member?.user_id||action==="revoke_reviewer"&&r.revoked!==true)throw Error("Chưa xác nhận thay đổi quyền.");
+      if(action==="grant_reviewer"){email.value="";name.value="";}
+      toast(action==="grant_reviewer"?"Đã cấp quyền Kiểm duyệt viên.":"Đã thu hồi quyền Kiểm duyệt viên.");
+      await load();
+    }catch(e){if(valid())status.textContent=e.message;}finally{if(valid())lock(false);}
+  }
+  add.addEventListener("click",()=>{const value=email.value.trim().toLowerCase();if(!value||!email.checkValidity()){status.textContent="Nhập email hợp lệ.";return;}change("grant_reviewer",{email:value,display_name:name.value.trim()},"Cấp quyền Kiểm duyệt viên cho "+value+"?");});
+  reload.addEventListener("click",()=>{if(!busy)load();});
+  queueMicrotask(load);
+  return panel;
 }
 function openNewDraft(prefill=null){
   if(!canSubmit()||state.view!=="content")return;
@@ -686,7 +728,7 @@ function renderDetail() {
     tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
     el("div", { class: "section-title", text: "Kết quả tuân thủ" }),
-    el("div", { class: `note note-${c.level}`, text: complianceText || (c.level === "NONE" ? "Bài chưa có kết quả kiểm tra tuân thủ. Không duyệt khi chưa kiểm tra." : COMPLIANCE[c.level]) }),
+    el("div", { class: `note note-${c.level}`, text: complianceText || (c.level === "NONE" ? "Bài chưa có kết quả kiểm tra tuân thủ. Owner có thể duyệt ngoại lệ nếu được backend cấp quyền." : COMPLIANCE[c.level]) }),
     str(item.source_notes) ? el("div", { class: "section-title", text: "Nguồn xác minh" }) : null,
     str(item.source_notes) ? el("div", { class: "sources", text: str(item.source_notes) }) : null,
     lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
@@ -753,13 +795,14 @@ function renderActions(item, level, warningText = "") {
     const approve = el("button", { class: "btn btn-approve", type: "button", "data-action": "approve", text: "Duyệt" });
     const reject = el("button", { class: "btn btn-reject", type: "button", "data-action": "reject", text: "Từ chối" });
     const hint = el("p", { class: "hint" });
-    // v2: bài WARNING phải tick xác nhận đã xử lý đúng điểm cảnh báo trước khi duyệt.
-    const ackBox = level === "WARNING" ? el("input", { type: "checkbox", id: "warning-ack", "data-role": "warning-ack" }) : null;
-    const ackRow = ackBox ? el("label", { class: "ack", for: "warning-ack" }, ackBox, ` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`) : null;
+    const ownerOverride=canOwnerOverride();
+    const ackBox=(level==="WARNING"||(ownerOverride&&level!=="PASS"))?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
+    const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,ownerOverride?" Tôi đã xem tình trạng "+level+" và xác nhận quyết định duyệt. Ghi chú không bắt buộc.":` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
-      if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
+      if(ownerOverride&&level!=="PASS"){approve.disabled=!ackBox?.checked;hint.textContent="Owner được duyệt ngoại lệ sau khi xác nhận. Kết quả tuân thủ giữ nguyên; ghi chú tùy chọn.";}
+      else if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
       else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE || !ackBox.checked; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã tick xác nhận xử lý cảnh báo và ghi chú tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
       else if (level === "NONE") { approve.disabled = true; hint.textContent = "Bài chưa có kết quả tuân thủ: chưa được duyệt. Nhờ Claude kiểm tra tuân thủ trước."; }
       else { approve.disabled = false; hint.textContent = "Kiểm tra 6 điều trong hướng dẫn trước khi duyệt."; }
@@ -770,13 +813,13 @@ function renderActions(item, level, warningText = "") {
     if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
     const ask = (decision) => {
       error.hidden = true;
-      const label = decision === "approve" ? "Duyệt bài này? Sau khi duyệt, bài được phép hẹn giờ đăng lên fanpage." : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
+      const label = decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
       const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
       const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
+          const res = ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           toast(decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
