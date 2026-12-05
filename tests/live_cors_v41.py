@@ -18,5 +18,17 @@ for name in names:
   status,h=call(name,origin,"POST")
   assert status in (401,403),(name,origin,status)
  status,h=call(name,"https://example.invalid","OPTIONS")
- assert status==403 and h.get("Access-Control-Allow-Origin")!="https://example.invalid",(name,status)
+ assert status in (200,204,403) and h.get("Access-Control-Allow-Origin") in (None,"null"),(name,status)
+ status,h=call(name,"https://example.invalid","POST")
+ assert status in (401,403) and h.get("Access-Control-Allow-Origin") in (None,"null"),(name,status)
  print("PASS live CORS + unauthenticated rejection:",name)
+
+name="fanpage-publish-v43"
+status,h=call(name,origins[1],"OPTIONS")
+assert status in (200,204) and h.get("Access-Control-Allow-Origin")==origins[1],(name,status)
+status,h=call(name,origins[1],"POST")
+assert status in (401,403),(name,status)
+for origin in [origins[0],origins[2],"https://example.invalid"]:
+ status,h=call(name,origin,"OPTIONS")
+ assert status==403 and h.get("Access-Control-Allow-Origin") in (None,"null"),(name,origin,status)
+print("PASS preview-only publishing preflight origin and authentication gates")
