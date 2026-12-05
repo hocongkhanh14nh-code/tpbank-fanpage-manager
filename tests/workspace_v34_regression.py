@@ -318,4 +318,23 @@ class TestWorkspace(unittest.TestCase):
         self.role="admin";self.login();self.tab("care")
         expect(self.page.locator("#automation-control")).to_be_visible()
         expect(self.page.locator("#care-knowledge-add")).to_have_count(0)
+    def test_calendar_images_and_upload(self):
+        from datetime import datetime,timezone
+        now=datetime.now(timezone.utc).isoformat()
+        self.items[2]["scheduled_at"]=now
+        self.items.append({"id":NEW_ID,"title":"QA không ảnh","body":"Synthetic only","status":"draft","metadata":{"media_v39_required":True},"media_assets":[],"scheduled_at":now,"updated_at":now,"tags":[]})
+        self.login();self.page.set_viewport_size({"width":390,"height":844});self.tab("calendar")
+        self.page.locator('.cal-card[data-id="3"] button').first.click()
+        expect(self.page.locator("#ed-images img")).to_be_visible()
+        self.page.locator('[data-act="close"]').click()
+        self.page.locator('.cal-card[data-id="'+NEW_ID+'"] button').first.click()
+        expect(self.page.locator("#ed-images")).to_contain_text("Chưa có ảnh riêng tư hợp lệ")
+        self.page.fill("#ed-title","QA sửa chưa lưu")
+        self.page.locator("#ed-images").get_by_role("button",name="Thêm ảnh gốc",exact=True).click()
+        self.page.locator("#ed-images #media-batch-files").set_input_files({"name":"qa.png","mimeType":"image/png","buffer":PNG_A})
+        self.page.locator("#ed-images #media-batch-upload").click()
+        expect(self.page.locator("#ed-images img[data-media-verified=true]")).to_be_visible(timeout=15000)
+        expect(self.page.locator("#ed-title")).to_have_value("QA sửa chưa lưu")
+        self.assertEqual(len(self.items[-1]["media_assets"]),1)
+        self.assertFalse(any(a in ["publish","save_content","submit_content"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)
