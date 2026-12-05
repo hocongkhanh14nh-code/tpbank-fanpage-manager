@@ -1,7 +1,7 @@
-name: V4.0 AI care automation regression
+name: V4.1 production compatibility regression
 on:
   push:
-    branches: ["release/v40-care-automation"]
+    branches: ["release/v41-production-compat"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/v40-care-automation'
+    if: github.ref == 'refs/heads/release/v41-production-compat'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -27,6 +27,12 @@ jobs:
         run: |
           node --experimental-strip-types --check supabase/functions/fanpage-webhook-v38/index.ts
           node --experimental-strip-types --check supabase/functions/fanpage-care-control-v40/index.ts
+      - name: Five API origin checks
+        run: |
+          node tests/cors_v41.mjs
+          for f in fanpage-media fanpage-owner-v36 fanpage-care-v37 fanpage-media-v39 fanpage-care-control-v40; do
+            node --experimental-strip-types --check supabase/functions/$f/index.ts
+          done
       - name: Owner policy tests
         run: node tests/owner_v36_policy.mjs
       - name: Care policy tests
