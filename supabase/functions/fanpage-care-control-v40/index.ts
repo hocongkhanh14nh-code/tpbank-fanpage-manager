@@ -76,7 +76,19 @@ try{
  const u=new URL("https://graph.facebook.com/"+version+"/"+a.external_page_id+"/subscribed_apps");u.searchParams.set("fields","id,subscribed_fields");u.searchParams.set("limit","100");
  const r=await fetch(u,{headers:{Authorization:"Bearer "+t.token},signal:AbortSignal.timeout(6000)});const d=await r.json();
  if(!r.ok||d.error||!Array.isArray(d.data))return {verified:false,meta_code:Number.isInteger(d?.error?.code)?d.error.code:null};
- const found=d.data.find((x:any)=>String(x.id)===appId);return {verified:true,app_subscribed:!!found,fields:Array.isArray(found?.subscribed_fields)?found.subscribed_fields.filter((x:any)=>["feed","messages"].includes(x)):[],partial:!!d.paging?.next};
+ const found=d.data.find((x:any)=>String(x.id)===appId);
+ let app:any={verified:false};
+ if(secret){
+ try{
+ const q=await fetch("https://graph.facebook.com/"+version+"/"+appId+"/subscriptions",{headers:{Authorization:"Bearer "+appId+"|"+secret},signal:AbortSignal.timeout(4500)});const z=await q.json();
+ if(q.ok&&!z.error&&Array.isArray(z.data)){
+ const pageSub=z.data.find((x:any)=>x.object==="page"),userSub=z.data.find((x:any)=>x.object==="user");
+ const fieldsOf=(x:any)=>Array.isArray(x?.fields)?x.fields.map((v:any)=>typeof v==="string"?v:v?.name).filter((v:any)=>["feed","messages"].includes(v)):[];
+ app={verified:true,page_configured:!!pageSub,page_active:pageSub?.active===true,page_fields:fieldsOf(pageSub),user_fields:fieldsOf(userSub),callback_matches:pageSub?.callback_url===url+"/functions/v1/fanpage-webhook-v38"};
+ }else app={verified:false,meta_code:Number.isInteger(z?.error?.code)?z.error.code:null};
+ }catch{app={verified:false};}
+ }
+ return {verified:true,app_subscribed:!!found,fields:Array.isArray(found?.subscribed_fields)?found.subscribed_fields.filter((x:any)=>["feed","messages"].includes(x)):[],partial:!!d.paging?.next,app};
  }catch{return {verified:false};}
  }
  throw Error("INVALID");
