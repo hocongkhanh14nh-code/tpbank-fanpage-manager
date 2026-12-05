@@ -5,10 +5,11 @@ import { CONFIG } from "./config.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
+import { BRAND_LOGO } from "./brand-logo.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
-const VIEWS = ["review", "calendar", "facebook", "relaunch"];
+const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","settings"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -34,7 +35,7 @@ const MIN_REJECT_NOTE = 10;  // quy tắc của giao diện: từ chối phải 
 
 const state = {
   session: null, me: null, counts: null, filter: "pending_approval",
-  items: [], selectedId: null, loading: false, listError: "", installEvent: null, view: "review",
+  items: [], selectedId: null, loading: false, listError: "", installEvent: null, view: "dashboard", search: "",
 };
 const app = document.getElementById("app");
 
@@ -99,8 +100,9 @@ function parseMeta(value) {
   return {};
 }
 function complianceOf(item) {
-  const c = parseMeta(item.metadata).compliance;
-  const overall = String(c?.overall ?? "").toUpperCase();
+  const metadata = parseMeta(item.metadata);
+  const c = metadata.compliance;
+  const overall = metadata.requires_compliance_check === true || c?.stale_since ? "NONE" : String(c?.overall ?? "").toUpperCase();
   return { level: ["PASS", "WARNING", "FAIL"].includes(overall) ? overall : "NONE", data: c && typeof c === "object" ? c : null };
 }
 function str(value) { return typeof value === "string" ? value.trim() : (typeof value === "number" ? String(value) : ""); }
@@ -124,7 +126,7 @@ async function authRequest(path, body, token) {
   if (token) headers.Authorization = `Bearer ${token}`;
   let res;
   try {
-    res = await fetch(`${CONFIG.supabaseUrl}/auth/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body ?? {}) });
+    res = await fetch(`${CONFIG.supabaseUrl}/auth/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(12000), cache: "no-store" });
   } catch {
     return { ok: false, status: 0, data: null };
   }
@@ -171,7 +173,7 @@ async function getToken() {
   return state.session.access_token;
 }
 
-async function api(action, payload = {}, url = FN_URL) {
+async function rawApi(action, payload = {}, url = FN_URL) {
   const token = await getToken();
   let res;
   try {
@@ -179,6 +181,7 @@ async function api(action, payload = {}, url = FN_URL) {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, action }),
+      signal: AbortSignal.timeout(action === "upload" ? 60000 : 15000), cache: "no-store",
     });
   } catch {
     throw new ApiError("Không kết nối được máy chủ. Kiểm tra mạng và thử lại.");
@@ -200,7 +203,30 @@ async function api(action, payload = {}, url = FN_URL) {
   return data ?? {};
 }
 
+const readCache = new Map(), readPending = new Map();
+let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0;
+function invalidateReads() { dataEpoch++; readCache.clear(); readPending.clear(); }
+async function api(action,payload={},url=FN_URL) {
+  const epoch=sessionEpoch;
+  const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
+  if(!isRead){
+    const changes = (url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    if(changes)invalidateReads();
+    try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
+    finally {if(changes)invalidateReads();}
+  }
+  const key=action+":"+JSON.stringify(payload), cached=readCache.get(key), generation=dataEpoch;
+  if(cached&&Date.now()-cached.at<20000)return cached.result;
+  if(readPending.has(key))return readPending.get(key);
+  const task=rawApi(action,payload,url).then(result=>{
+    if(epoch!==sessionEpoch||generation!==dataEpoch)throw new ApiError("Dữ liệu vừa thay đổi. Hãy tải lại.");
+    readCache.set(key,{at:Date.now(),result});return result;
+  });
+  readPending.set(key,task);
+  try{return await task;}finally{if(readPending.get(key)===task)readPending.delete(key);}
+}
 function signOutLocal(message) {
+  sessionEpoch++; refreshSeq++; invalidateReads();
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
@@ -282,11 +308,9 @@ async function startApp() {
     showView("facebook");
     return;
   }
-  let saved = "review";
-  try { const v = localStorage.getItem(VIEW_KEY); saved = VIEWS.includes(v) ? v : "review"; } catch { /* bỏ qua */ }
-  if (saved !== "review") { showView(saved); return; }
-  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === "review")));
-  await refresh();
+  let saved = "dashboard";
+  try { const v = localStorage.getItem(VIEW_KEY); saved = VIEWS.includes(v) ? v : "dashboard"; } catch { /* bỏ qua */ }
+  await showView(saved);
 }
 
 function role() { return state.me?.member?.role ?? ""; }
@@ -323,13 +347,12 @@ function renderShell() {
     el("div", { class: "brand-lockup" },
       el("img", {
         class: "tpbank-official-logo",
-        src: "https://tpb.vn/wps/wcm/connect/a85b875d-ad73-4591-8fd5-e8417a69c316/logo-tpb.png?CACHEID=ROOTWORKSPACE-a85b875d-ad73-4591-8fd5-e8417a69c316-pjudclH&MOD=AJPERES",
+        src: BRAND_LOGO,
         alt: "TPBank",
-        width: "190",
-        height: "40",
+        width: "104",
         decoding: "async",
       }),
-      el("div", {}, el("h1", { text: "Fanpage Manager" }), el("div", { class: "sub", text: "TPBank Phú Quốc" }))),
+      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V3.4" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
@@ -337,14 +360,17 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const tabs = el("nav", { class: "tabs", role: "tablist", "aria-label": "Màn hình" },
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-review", "data-view": "review", onclick: () => showView("review"), text: "Duyệt bài" }),
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-calendar", "data-view": "calendar", onclick: () => showView("calendar"), text: "Lịch đăng" }),
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-facebook", "data-view": "facebook", onclick: () => showView("facebook"), text: "Facebook" }),
-    el("button", { class: "tab", type: "button", role: "tab", id: "tab-relaunch", "data-view": "relaunch", onclick: () => showView("relaunch"), text: "Kế hoạch 30 ngày" }));
+  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
+  const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
+  const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
+  const aiView=el("section",{id:"view-ai",role:"tabpanel","aria-labelledby":"tab-ai",hidden:true});
+  const settingsView=el("section",{id:"view-settings",role:"tabpanel","aria-labelledby":"tab-settings",hidden:true});
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
+    el("div",{id:"editor-head",class:"workspace-heading"}),
+    el("div",{id:"draft-create",hidden:true}),
     el("div", { class: "counts", id: "counts" }),
-    renderMediaImport(),
+    el("div",{class:"workspace-search"},el("input",{id:"search-content",type:"search",placeholder:"Tìm tiêu đề hoặc nội dung bài viết…","aria-label":"Tìm bài viết",oninput:e=>{state.search=e.target.value;renderList();}}),el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại",onclick:()=>{invalidateReads();refresh();}})),
     el("div", { class: "filters", id: "filters", role: "toolbar", "aria-label": "Lọc theo trạng thái" }),
     el("div", { class: "layout", id: "layout" },
       el("div", { class: "list-col" }, el("div", { class: "list", id: "list" })),
@@ -352,31 +378,88 @@ function renderShell() {
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, tabs, reviewView, calendarView, facebookView, relaunchView);
-  mount(header, wrap);
+  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,settingsView,relaunchView);
+  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V3.4 | Không gian biên tập"}), header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
   relaunch.mount(relaunchView);
   renderFilters();
 }
 
-function showView(name) {
-  state.view = VIEWS.includes(name) ? name : "review";
-  try { localStorage.setItem(VIEW_KEY, state.view); } catch { /* bỏ qua */ }
-  for (const v of VIEWS) document.getElementById(`view-${v}`)?.toggleAttribute("hidden", v !== state.view);
-  document.getElementById("wrap")?.classList.toggle("wrap-wide", state.view === "calendar");
-  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === state.view)));
-  if (state.view === "calendar") calendar.load();
-  else if (state.view === "facebook") facebook.load();
-  else if (state.view === "review") refresh();
+function sharedReview(name){return ["content","review","posts"].includes(name);}
+async function showView(name,{keepFilter=false}={}) {
+  state.view=VIEWS.includes(name)?name:"dashboard";
+  refreshSeq++;
+  try { localStorage.setItem(VIEW_KEY,state.view); } catch {}
+  const active=sharedReview(state.view)?"review":state.view;
+  for(const v of VIEWS)document.getElementById("view-"+v)?.toggleAttribute("hidden",v!==active);
+  document.getElementById("wrap")?.classList.toggle("wrap-wide",state.view==="calendar");
+  document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",String(t.dataset.view===state.view)));
+  if(sharedReview(state.view)){
+    if(!keepFilter){state.filter=state.view==="content"?"draft":state.view==="posts"?"published":"pending_approval";state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";}
+    const heading=document.getElementById("editor-head");
+    heading.replaceChildren(el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:state.view==="content"?"Content Studio":state.view==="posts"?"Bài đăng":"Phê duyệt nội dung"})),state.view==="content"&&canSubmit()?el("button",{class:"btn btn-primary",type:"button",text:"+ Tạo bản nháp",onclick:()=>openNewDraft()}):null);
+    document.getElementById("draft-create").hidden=true;
+    renderFilters();return refresh();
+  }
+  if(state.view==="calendar")return calendar.load();
+  if(state.view==="facebook")return facebook.load();
+  if(state.view==="dashboard")return renderOverview();
+  if(state.view==="media")return renderMediaWorkspace();
+  if(state.view==="ai")return renderAiWorkspace();
+  if(state.view==="settings")return renderWorkspaceSettings();
 }
-
 async function openInReview(id) {
-  state.filter = ""; state.selectedId = id;
-  showView("review");
-  renderFilters();
-  await refresh();
-  if (state.selectedId === id) document.getElementById("layout")?.classList.add("show-detail");
+  state.filter="";state.selectedId=id;state.search="";
+  await showView("review",{keepFilter:true});
+  if(state.selectedId===id)document.getElementById("layout")?.classList.add("show-detail");
+}
+function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:title}),el("p",{class:"hint",text:sub})),action);}
+function itemRow(item){return el("button",{class:"workspace-row",type:"button",onclick:()=>openInReview(item.id)},el("div",{class:"workspace-thumb",text:Array.isArray(item.media_assets)&&item.media_assets.length?"IMG":"TXT"}),el("div",{class:"workspace-grow"},el("strong",{text:str(item.title)||"(Chưa có tiêu đề)"}),el("small",{text:fmtDate(item.scheduled_at)})),el("span",{class:"badge st-"+item.status,text:STATUS[item.status]||item.status}));}
+function retryPanel(target,err,fn){target.replaceChildren(el("div",{class:"alert alert-error",role:"alert",text:err.message}),el("button",{class:"btn btn-ghost",type:"button",text:"Thử lại",onclick:()=>{invalidateReads();fn();}}));}
+async function renderOverview(){
+  const target=document.getElementById("view-dashboard");const epoch=sessionEpoch;
+  target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến"),el("p",{class:"empty",text:"Đang tải dữ liệu…"}));
+  try{
+    const [dash,list]=await Promise.all([api("dashboard"),api("list_content")]);
+    if(epoch!==sessionEpoch||state.view!=="dashboard"||!target.isConnected)return;
+    const items=Array.isArray(list.items)?list.items:[],c=dash.counts||{};
+    const metric=(label,value,filter)=>el("button",{class:"workspace-metric",type:"button",onclick:()=>{state.filter=filter;showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),el("small",{text:"Dữ liệu hệ thống"}));
+    const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
+    target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")})),
+      el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Tập trung vào bản nháp, hình ảnh và phê duyệt trước khi chuyển sang lịch đăng."})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
+      el("div",{class:"workspace-metrics"},metric("Chờ duyệt",c.pending_approval,"pending_approval"),metric("Bản nháp",c.drafts,"draft"),metric("Đã duyệt",c.approved,"approved"),metric("Đã đăng",c.published,"published")),
+      el("div",{class:"workspace-split"},el("div",{class:"workspace-card"},el("h3",{text:"Cần xử lý"}),pending.length?pending.map(itemRow):el("p",{class:"empty",text:"Không có bài chờ duyệt trong danh sách."})),el("div",{class:"workspace-card"},el("h3",{text:"Lịch dự kiến"}),upcoming.length?upcoming.map(itemRow):el("p",{class:"empty",text:"Chưa có lịch sắp tới trong danh sách."}))),
+      items.length>=200?el("p",{class:"hint",text:"Máy chủ hiện giới hạn danh sách 200 bài; số đếm tổng lấy từ dashboard."}):null);
+  }catch(e){if(epoch===sessionEpoch&&state.view==="dashboard"&&target.isConnected)retryPanel(target,e,renderOverview);}
+}
+async function renderMediaWorkspace(){
+  const target=document.getElementById("view-media"),epoch=sessionEpoch;
+  target.replaceChildren(viewHeading("Hình ảnh","Tài nguyên đã đính kèm bài viết"),el("p",{class:"empty",text:"Đang tải danh sách…"}));
+  try{
+    const list=await api("list_content");
+    if(epoch!==sessionEpoch||state.view!=="media"||!target.isConnected)return;
+    const rows=(Array.isArray(list.items)?list.items:[]).filter(i=>Array.isArray(i.media_assets)&&i.media_assets.length);
+    const cards=rows.map(i=>{const preview=el("div",{hidden:true});const btn=el("button",{class:"btn btn-ghost",type:"button",text:"Xem ảnh",onclick:()=>{preview.replaceChildren(renderImagePreview(i,parseMeta(i.metadata)));preview.hidden=false;btn.disabled=true;}});return el("article",{class:"workspace-card"},el("h3",{text:str(i.title)}),el("p",{class:"hint",text:i.media_assets.length+" tài nguyên"}),el("div",{class:"row"},btn,el("button",{class:"btn btn-ghost",type:"button",text:"Mở bài",onclick:()=>openInReview(i.id)})),preview);});
+    target.replaceChildren(viewHeading("Hình ảnh","Ảnh riêng tư được tải theo yêu cầu; không đưa URL ký vào bộ nhớ lưu trữ."),renderMediaImport(),el("div",{class:"workspace-media"},cards.length?cards:el("p",{class:"empty",text:"Chưa có tài nguyên ảnh."})));
+  }catch(e){if(epoch===sessionEpoch&&state.view==="media"&&target.isConnected)retryPanel(target,e,renderMediaWorkspace);}
+}
+function renderAiWorkspace(){
+  const target=document.getElementById("view-ai");
+  target.replaceChildren(viewHeading("AI Agent","Không gian hỗ trợ lên ý tưởng"),el("div",{class:"workspace-card"},el("h3",{text:"Quy trình biên tập an toàn"}),el("p",{text:"Tạo bản nháp và ghi nguồn chính thức trước khi gửi duyệt. AI bên ngoài không được gọi tự động và không tự xuất bản."}),el("div",{class:"row"},canSubmit()?el("button",{class:"btn btn-primary",type:"button",text:"Tạo bản nháp thủ công",onclick:async()=>{await showView("content");openNewDraft();}}):null,el("button",{class:"btn btn-ghost",type:"button",text:"Kế hoạch 30 ngày",onclick:()=>showView("relaunch")}))));
+}
+function renderWorkspaceSettings(){
+  const target=document.getElementById("view-settings"),member=state.me?.member||{};
+  target.replaceChildren(viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
+}
+function openNewDraft(){
+  if(!canSubmit()||state.view!=="content")return;
+  const box=document.getElementById("draft-create");const title=el("input",{maxlength:200,placeholder:"Tiêu đề",id:"new-draft-title"}),body=el("textarea",{maxlength:8000,rows:6,id:"new-draft-body",placeholder:"Nội dung cần kiểm tra tuân thủ"}),error=el("p",{role:"status",class:"hint"});
+  const save=el("button",{class:"btn btn-primary",type:"button",text:"Lưu nháp",onclick:async()=>{
+    if(!title.value.trim()||!body.value.trim()){error.textContent="Nhập tiêu đề và nội dung.";return;}save.disabled=true;
+    try{const r=await api("save_content",{title:title.value.trim(),body:body.value.trim(),content_type:"post",tags:[],submit:false});if(!r.item?.id)throw Error("Chưa xác nhận lưu bản nháp.");box.hidden=true;state.filter="draft";state.selectedId=r.item.id;renderFilters();await refresh();toast("Đã lưu bản nháp; chưa gửi duyệt.");}catch(e){error.textContent=e.message;save.disabled=false;}
+  }});
+  box.replaceChildren(el("div",{class:"workspace-card"},el("label",{for:"new-draft-title",text:"Tiêu đề"}),title,el("label",{for:"new-draft-body",text:"Nội dung"}),body,error,el("div",{class:"row"},save,el("button",{class:"btn btn-ghost",type:"button",text:"Huỷ",onclick:()=>{box.hidden=true;}}))));box.hidden=false;title.focus();
 }
 
 function renderCounts() {
@@ -398,17 +481,19 @@ function renderFilters() {
 }
 
 async function refresh() {
+  const seq=++refreshSeq, epoch=sessionEpoch, filter=state.filter;
   state.loading = true; state.listError = "";
   renderList();
   try {
     const [dash, list] = await Promise.all([
       api("dashboard").catch(() => null),
-      api("list_content", state.filter ? { status: state.filter } : {}),
+      api("list_content", filter ? { status: filter } : {}),
     ]);
+    if(seq!==refreshSeq||epoch!==sessionEpoch||!sharedReview(state.view))return;
     if (dash?.counts) state.counts = dash.counts;
     state.items = Array.isArray(list.items) ? list.items : [];
   } catch (err) {
-    if (err.status === 401) return;
+    if (err.status === 401||seq!==refreshSeq||epoch!==sessionEpoch||!sharedReview(state.view)) return;
     state.listError = err.message;
   }
   state.loading = false;
@@ -432,7 +517,10 @@ function renderList() {
     box.replaceChildren(el("p", { class: "empty", text: state.filter ? `Không có bài nào ở trạng thái “${label}”.` : "Chưa có bài nào." }));
     return;
   }
-  box.replaceChildren(...state.items.map((item) => {
+  const query=state.search.trim().toLocaleLowerCase("vi");
+  const visible=state.items.filter(i=>!query||(str(i.title)+" "+str(i.body)).toLocaleLowerCase("vi").includes(query));
+  if(!visible.length){box.replaceChildren(el("p",{class:"empty",text:"Không tìm thấy bài phù hợp."}));return;}
+  box.replaceChildren(...visible.map((item) => {
     const c = complianceOf(item);
     return el("button", {
       class: "item", type: "button", "data-id": item.id, "aria-current": String(item.id === state.selectedId),
@@ -473,7 +561,7 @@ function renderMediaImport() {
         catch(err){ errors.push(image.name+": "+err.message); if(err.status===401) break; }
       }
       status.textContent = `Đã lưu ${succeeded}/6 ảnh. ${errors.join(" · ")}`;
-      state.filter = "draft"; renderFilters(); await refresh();
+      if(state.view==="media")await renderMediaWorkspace();else{state.filter = "draft"; renderFilters(); await refresh();}
       toast(`Đã lưu ${succeeded}/6 ảnh; chưa đăng bài.`);
     } catch(err) { status.textContent=err.message; }
     finally { input.value=""; button.disabled=false; }
@@ -487,7 +575,7 @@ function renderPrivateImage(item, asset) {
   api("sign",{id:item.id},MEDIA_FN_URL).then(result=>{
     if(!result.url) {caption.textContent="Không tìm thấy tệp ảnh.";return;}
     const u=new URL(result.url); if(u.protocol!=="https:"||u.origin!==new URL(CONFIG.supabaseUrl).origin) throw new Error("Sai máy chủ ảnh.");
-    const img=el("img",{src:u.href,alt:asset.label||"Ảnh bài đăng",loading:"lazy",style:"width:100%;max-height:640px;object-fit:contain;display:block",referrerpolicy:"no-referrer",onerror:()=>{caption.textContent="Không tải được ảnh. Mở lại bài để thử lại.";}});
+    const img=el("img",{src:u.href,alt:asset.label||"Ảnh bài đăng",loading:"lazy",class:"workspace-image",referrerpolicy:"no-referrer",onerror:()=>{caption.textContent="Không tải được ảnh. Mở lại bài để thử lại.";}});
     caption.textContent=asset.label||"Ảnh bài đăng";
     box.replaceChildren(img,caption,el("a",{href:u.href,target:"_blank",rel:"noopener noreferrer",text:"Mở ảnh chất lượng cao"}));
   }).catch(err=>{caption.textContent=err.message||"Không tải được ảnh.";});
@@ -509,7 +597,7 @@ function renderImagePreview(item, meta) {
     const raw = typeof value === "string" ? value : (value?.url || value?.src || "");
     try {
       const url = new URL(raw);
-      if (url.protocol !== "https:" || url.username || url.password) continue;
+      if (url.protocol !== "https:" || url.username || url.password || !["canva.link","canva.com","www.canva.com",new URL(CONFIG.supabaseUrl).hostname,"tpb.vn"].includes(url.hostname)) continue;
       entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
     } catch { /* URL không hợp lệ */ }
   }
@@ -517,7 +605,7 @@ function renderImagePreview(item, meta) {
   return el("div", { class: "draft-media" }, ...privateAssets.map(asset=>renderPrivateImage(item,asset)), ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
     const link = el("a", { href: asset.url, target: "_blank", rel: "noopener noreferrer", text: asset.isLink ? "Mở thiết kế Canva" : "Mở ảnh gốc" });
     const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
-    const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), style: "width:100%;max-height:640px;object-fit:contain;display:block", loading: "lazy", referrerpolicy: "no-referrer",
+    const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), class:"workspace-image", loading: "lazy", referrerpolicy: "no-referrer",
       onerror: (event) => { event.currentTarget.hidden = true; caption.textContent = "Không tải được ảnh. Hãy kiểm tra đường dẫn."; } });
     return el("figure", { class: "draft-media-item" }, img, caption, link);
   }));
