@@ -30,7 +30,7 @@ const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
 const allowedOrigins = new Set([
   "https://hocongkhanh14nh-code.github.io",
   "https://tpbank-ai-fanpage-manager.netlify.app",
-  "https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app",
+  "https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
 ]);
