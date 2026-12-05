@@ -1,8 +1,15 @@
-import base64,json,os,unittest
+import base64,json,os,unittest,hashlib,zlib,struct
 from playwright.sync_api import sync_playwright,expect
 BASE="http://127.0.0.1:4173/"
 SB="https://dxoxpgudpuespexthacv.supabase.co"
 PNG=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=")
+def solid_png(rgb):
+    def chunk(kind,data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
+    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",1,1,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"\x00"+bytes(rgb)))+chunk(b"IEND",b"")
+NEW_ID="11111111-2222-4333-8444-555555555555"
+PNG_A=solid_png([255,0,0])
+PNG_B=solid_png([0,0,255])
 def fixture():
     return [{"id":str(n),"title":title,"body":"Nội dung tổng hợp QA không có dữ liệu thật","status":status,"metadata":{"compliance":{"overall":level}},"tags":[],"media_assets":assets,"scheduled_at":"2027-01-01T12:30:00Z","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"} for n,title,status,level,assets in [(1,"QR thử nghiệm","pending_approval","WARNING",[]),(2,"Bài FAIL","pending_approval","FAIL",[]),(3,"Bản nháp ảnh","draft","NONE",[{"type":"image","bucket":"fanpage-draft-media","path":"synthetic.webp","label":"Ảnh QA"}]),(4,"Bài đã đăng","published","PASS",[]),(5,"Nội dung cần kiểm tra lại","pending_approval","PASS",[])]]
 class TestWorkspace(unittest.TestCase):
@@ -12,7 +19,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[]
+        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -24,10 +31,34 @@ class TestWorkspace(unittest.TestCase):
         headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,GET,OPTIONS"}
         def ok(d,status=200):return r.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(d))
         if r.request.method=="OPTIONS":return r.fulfill(status=204,headers=headers,body="")
-        if "/storage/" in url:return r.fulfill(status=200,headers=headers,content_type="image/png",body=PNG)
+        if "/storage/" in url:
+            name=url.split("?")[0].rsplit("/",1)[-1]
+            return r.fulfill(status=200,headers=headers,content_type="image/png",body=self.originals.get(name,PNG))
         if "/auth/v1/token" in url:return ok({"access_token":"synthetic-token","refresh_token":"synthetic-refresh","expires_in":3600,"user":{"email":"qa@example.invalid"}})
         if "/auth/v1/" in url:return ok({})
         b=json.loads(r.request.post_data or "{}");a=b.get("action");self.calls.append((url.rsplit("/",1)[-1],a,b))
+        if url.endswith("/fanpage-media-v39"):
+            if a=="create_draft":
+                if self.role not in ["owner","admin","editor"]:return ok({"error":"forbidden"},403)
+                item=next((i for i in self.items if i["title"]==b["title"] and i["body"]==b["body"]),None)
+                if item:return ok({"item":item,"duplicate":True})
+                item={"id":NEW_ID,"title":b["title"],"body":b["body"],"status":"draft","media_assets":[],"metadata":{"media_v39_required":b.get("image_required",True),"requires_compliance_check":True},"tags":b.get("tags",[]),"updated_at":"2026-12-06T00:00:00Z"}
+                self.items.append(item);return ok({"item":item,"duplicate":False})
+            item=next((i for i in self.items if i["id"]==b.get("id")),None)
+            if not item:return ok({"error":"not found"},404)
+            if a=="status":return ok({"required":item.get("metadata",{}).get("media_v39_required",False),"present":bool(item["media_assets"])})
+            if a=="upload_original":
+                if self.fail_upload_once:self.fail_upload_once=False;return ok({"error":"Temporary QA failure"},503)
+                blob=base64.b64decode(b["base64"]);self.assertEqual(hashlib.sha256(blob).hexdigest(),b["sha256"])
+                name=b["sha256"]+".png";self.originals[name]=blob
+                asset={"type":"image","bucket":"fanpage-originals-v39","path":name,"sha256":b["sha256"],"label":b["name"],"bytes":len(blob)}
+                prev=next((x for x in item["media_assets"] if x["sha256"]==b["sha256"]),None)
+                if not prev:item["media_assets"].append(asset)
+                return ok({"item":item,"asset":prev or asset,"verified":True,"duplicate":bool(prev)})
+            if a=="sign":return ok({"url":SB+"/storage/v1/object/sign/fanpage-originals-v39/"+b["path"]+"?token=synthetic"})
+            if a=="submit_content":
+                if item.get("metadata",{}).get("media_v39_required") and not item["media_assets"]:return ok({"error":"Thiếu ảnh bắt buộc"},409)
+                item["status"]="pending_approval";return ok({"item":item})
         if url.endswith("/fanpage-care-v37"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="care_status":return ok({"connected":True,"missing_scopes":["pages_messaging"],"auto_reply":False,"stats":{"total":len(self.care_history),"template":0,"handoff":len(self.care_history)},"knowledge":{"effective":len(self.knowledge)}})
@@ -153,8 +184,8 @@ class TestWorkspace(unittest.TestCase):
         self.tab("content");self.page.get_by_role("button",name="+ Tạo bản nháp",exact=True).click()
         self.page.fill("#new-draft-title","Nháp QA");self.page.fill("#new-draft-body","Synthetic only")
         self.page.get_by_role("button",name="Lưu nháp",exact=True).click()
-        expect(self.page.locator('#list [data-id="new-qa"]')).to_be_visible()
-        self.assertTrue(any(a=="save_content" and b.get("submit") is False for _,a,b in self.calls))
+        expect(self.page.locator('#list [data-id="'+NEW_ID+'"]')).to_be_visible()
+        self.assertTrue(any(a=="create_draft" and b.get("image_required") is True for _,a,b in self.calls))
         self.assertFalse(any(a in ["publish","generate","research","upload"] for _,a,_ in self.calls))
     def test_readonly_role(self):
         self.role="analyst";self.login();self.tab("content")
@@ -173,9 +204,9 @@ class TestWorkspace(unittest.TestCase):
         self.assertFalse(any(a=="save_content" for _,a,_ in self.calls))
         self.page.click("#hybrid-transfer");expect(self.page.locator("#new-draft-title")).to_have_value("AI QA")
         self.page.get_by_role("button",name="Lưu nháp",exact=True).click()
-        expect(self.page.locator('#list [data-id="new-qa"]')).to_be_visible()
-        saved=[b for _,a,b in self.calls if a=="save_content"]
-        self.assertEqual(len(saved),1);self.assertEqual(saved[0]["source_type"],"ai_generated");self.assertFalse(saved[0]["submit"])
+        expect(self.page.locator('#list [data-id="'+NEW_ID+'"]')).to_be_visible()
+        saved=[b for _,a,b in self.calls if a=="create_draft"]
+        self.assertEqual(len(saved),1);self.assertEqual(saved[0]["source_type"],"ai_generated");self.assertTrue(saved[0]["image_required"])
         self.assertEqual(saved[0]["source_notes"],draft["source_notes"])
         self.assertFalse(any(a in ["publish","review_content","generate","research","submit_content"] for _,a,_ in self.calls))
         self.tab("settings");expect(self.page.locator("#owner-self-approval")).to_contain_text("Được backend cấp quyền")
@@ -220,4 +251,31 @@ class TestWorkspace(unittest.TestCase):
         self.assertFalse(any(a in ["publish","send_message","reply_comment","generate"] for _,a,_ in self.calls))
     def test_care_hidden_non_owner(self):
         self.role="approver";self.login();expect(self.page.locator("#tab-care")).to_have_count(0)
+    def test_original_batch_required_and_dedup(self):
+        self.login();self.tab("content")
+        self.page.get_by_role("button",name="+ Tạo bản nháp",exact=True).click()
+        self.page.fill("#new-draft-title","Ảnh gốc QA");self.page.fill("#new-draft-body","Synthetic original media")
+        self.page.get_by_role("button",name="Lưu nháp",exact=True).click()
+        expect(self.page.locator('#list [data-id="'+NEW_ID+'"]')).to_be_visible()
+        self.select(NEW_ID)
+        expect(self.page.locator('[data-action="submit"]')).to_be_disabled()
+        expect(self.page.locator("#media-batch-panel")).to_be_visible()
+        self.page.locator("#media-batch-files").set_input_files([{"name":"99999999-2222-4333-8444-555555555555__wrong.png","mimeType":"image/png","buffer":PNG_A}])
+        expect(self.page.locator("#media-batch-upload")).to_be_disabled()
+        self.page.locator("#media-batch-files").set_input_files([{"name":NEW_ID+"__one.png","mimeType":"image/png","buffer":PNG_A},{"name":"two.png","mimeType":"image/png","buffer":PNG_B},{"name":"duplicate.png","mimeType":"image/png","buffer":PNG_A}])
+        expect(self.page.locator("#media-batch-upload")).to_be_enabled()
+        self.page.click("#media-batch-upload")
+        expect(self.page.locator('#detail img[data-media-verified="true"]')).to_have_count(2,timeout=20000)
+        expect(self.page.locator('[data-action="submit"]')).to_be_enabled()
+        self.assertEqual(len(self.originals),2)
+        self.assertEqual(sum(a=="upload_original" for _,a,_ in self.calls),4)
+        self.assertEqual(set(self.originals.values()),{PNG_A,PNG_B})
+        self.page.get_by_role("button",name="+ Tạo bản nháp",exact=True).click()
+        self.page.fill("#new-draft-title","Ảnh gốc QA");self.page.fill("#new-draft-body","Synthetic original media")
+        self.page.get_by_role("button",name="Lưu nháp",exact=True).click()
+        expect(self.page.locator('#list [data-id="'+NEW_ID+'"]')).to_have_count(1)
+        self.assertEqual(sum(i["id"]==NEW_ID for i in self.items),1)
+        self.select(NEW_ID);self.page.locator('[data-action="submit"]').click();self.page.locator('[data-confirm="submit"]').click()
+        expect(self.page.locator('[data-action="approve"]')).to_be_visible(timeout=20000)
+        self.assertEqual(next(i for i in self.items if i["id"]==NEW_ID)["status"],"pending_approval")
 if __name__=="__main__":unittest.main(verbosity=2)
