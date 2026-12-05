@@ -1,0 +1,2 @@
+# V3.3 isolated cloud preview — DO NOT MERGE
+Only synthetic data. Uses private PostgreSQL schema fanpage_preview_v33 on STAGING, separate Edge Function fanpage-preview-v33, no Facebook/AI calls. Owner/Admin of existing workspace can authenticate and simulate roles. Never enter customer information. Existing app source remains untouched. Do not merge or publish production. Release gate: authenticated browser tests, real API and device tests, original-function parity and performance comparisons not yet accepted.
