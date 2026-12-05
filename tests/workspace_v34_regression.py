@@ -101,4 +101,26 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.get_by_role("button",name="+ Tạo bản nháp",exact=True)).to_have_count(0)
         self.tab("review");expect(self.page.locator("#list .item")).to_have_count(3);self.select("1")
         expect(self.page.locator('[data-action="approve"]')).to_have_count(0)
+    def test_hybrid_handoff(self):
+        self.login();self.tab("ai")
+        self.page.fill("#hybrid-brief","QR synthetic")
+        expect(self.page.locator("#hybrid-prompt")).to_have_value(__import__("re").compile("QR synthetic"))
+        draft={"title":"AI QA","body":"Nội dung tổng hợp","tags":["qa"],"source_notes":"Nguồn công khai cần đối chiếu","pillar":"QR","format":"post"}
+        self.page.fill("#hybrid-json",json.dumps(dict(draft,status="approved")))
+        self.page.click("#hybrid-validate");expect(self.page.locator("#hybrid-transfer")).to_be_disabled()
+        self.page.fill("#hybrid-json",json.dumps(draft))
+        self.page.click("#hybrid-validate");expect(self.page.locator("#hybrid-transfer")).to_be_enabled()
+        self.assertFalse(any(a=="save_content" for _,a,_ in self.calls))
+        self.page.click("#hybrid-transfer");expect(self.page.locator("#new-draft-title")).to_have_value("AI QA")
+        self.page.get_by_role("button",name="Lưu nháp",exact=True).click()
+        expect(self.page.locator('#list [data-id="new-qa"]')).to_be_visible()
+        saved=[b for _,a,b in self.calls if a=="save_content"]
+        self.assertEqual(len(saved),1);self.assertEqual(saved[0]["source_type"],"ai_generated");self.assertFalse(saved[0]["submit"])
+        self.assertEqual(saved[0]["source_notes"],draft["source_notes"])
+        self.assertFalse(any(a in ["publish","review_content","generate","research","submit_content"] for _,a,_ in self.calls))
+        self.tab("settings");expect(self.page.locator("#owner-self-approval")).to_contain_text("Được backend cấp quyền")
+    def test_hybrid_analyst_readonly(self):
+        self.role="analyst";self.login();self.tab("ai")
+        expect(self.page.locator("#hybrid-transfer")).to_have_count(0)
+        self.tab("settings");expect(self.page.locator("#owner-self-approval")).to_contain_text("Không được backend cấp quyền")
 if __name__=="__main__":unittest.main(verbosity=2)
