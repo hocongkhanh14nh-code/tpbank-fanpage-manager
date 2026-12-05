@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-v39";
+const CACHE = "fm-shell-v40";
 const SHELL = [
   "./",
   "./index.html",
@@ -13,6 +13,7 @@ const SHELL = [
   "./brand-logo.js",
   "./care-policy.js",
   "./care-center.js",
+  "./auto-control.js",
   "./media-v39.js",
   "./media-v39-policy.js",
   "./workspace.css",
