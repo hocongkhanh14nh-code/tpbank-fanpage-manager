@@ -523,6 +523,13 @@ Deno.serve(async (req: Request) => {
         comments: typeof p.comments?.summary?.total_count === "number" ? p.comments.summary.total_count : null,
         shares: typeof p.shares?.count === "number" ? p.shares.count : null,
       })) : [];
+      // Chẩn đoán độc lập với khoảng 90 ngày: tránh kết luận sai rằng Page không có bài đăng.
+      const latest = await graph(`/${acc.external_page_id}/posts`, {
+        fields: "id,created_time,permalink_url", limit: "5",
+      }, token);
+      const feed = await graph(`/${acc.external_page_id}/feed`, {
+        fields: "id,created_time,permalink_url", since: String(since), until: String(until), limit: "100",
+      }, token);
       const pageInsights = await graph(`/${acc.external_page_id}/insights`, {
         metric: "page_post_engagements", period: "day",
         since: String(since), until: String(until),
@@ -540,6 +547,14 @@ Deno.serve(async (req: Request) => {
         posts: { ok: posts.ok, records, has_more: !!posts.data?.paging?.next,
           error: safeError(posts) },
         page_insights: { ok: pageInsights.ok, metrics: insightValues, error: safeError(pageInsights) },
+        diagnostics: {
+          latest_posts: { ok: latest.ok, count: Array.isArray(latest.data?.data) ? latest.data.data.length : null,
+            latest_date: latest.data?.data?.[0]?.created_time ?? null, error: safeError(latest) },
+          feed_90d: { ok: feed.ok, count: Array.isArray(feed.data?.data) ? feed.data.data.length : null,
+            has_more: !!feed.data?.paging?.next, error: safeError(feed) },
+          insights_values_count: insightValues.reduce((n: number, m: any) => n + m.values.length, 0),
+        },
+
         note: "Tối đa 100 bài đầu tiên; nếu has_more=true, số liệu bài đăng chưa đầy đủ. Không suy diễn reach, impressions hoặc giờ đăng tối ưu khi thiếu dữ liệu.",
       }, origin);
     }
