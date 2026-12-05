@@ -500,6 +500,50 @@ Deno.serve(async (req: Request) => {
       }, origin);
     }
 
+    // Báo cáo 90 ngày chỉ đọc; dữ liệu không có quyền truy cập được đánh dấu thiếu, không suy diễn.
+    if (action === "insights_90d") {
+      if (!isReader) return json(403, { error: "Không có quyền đọc báo cáo." }, origin);
+      const acc = (await sql`select * from fanpage.publishing_accounts where platform = 'facebook' and token_vault_id is not null order by updated_at desc limit 1`)[0];
+      if (!acc) return json(409, { error: "Chưa kết nối Fanpage." }, origin);
+      const token = (await sql`select fanpage.vault_get(${acc.token_vault_id}::uuid) as t`)[0]?.t;
+      if (!token) return json(409, { error: "Không tìm thấy token." }, origin);
+      const until = Math.floor(Date.now() / 1000);
+      const since = until - 90 * 86400;
+      const safeError = (r: GraphResult) => r.ok ? null : {
+        code: r.error?.code ?? null, message: r.error?.message ?? "Graph API error",
+      };
+      const posts = await graph(`/${acc.external_page_id}/posts`, {
+        fields: "id,created_time,permalink_url,shares,likes.summary(true).limit(0),comments.summary(true).limit(0)",
+        since: String(since), until: String(until), limit: "100",
+      }, token);
+      const records = posts.ok && Array.isArray(posts.data?.data) ? posts.data.data.map((p: any) => ({
+        created_time: p.created_time ?? null,
+        permalink_url: p.permalink_url ?? null,
+        likes: typeof p.likes?.summary?.total_count === "number" ? p.likes.summary.total_count : null,
+        comments: typeof p.comments?.summary?.total_count === "number" ? p.comments.summary.total_count : null,
+        shares: typeof p.shares?.count === "number" ? p.shares.count : null,
+      })) : [];
+      const pageInsights = await graph(`/${acc.external_page_id}/insights`, {
+        metric: "page_post_engagements", period: "day",
+        since: String(since), until: String(until),
+      }, token);
+      const insightValues = pageInsights.ok && Array.isArray(pageInsights.data?.data)
+        ? pageInsights.data.data.map((m: any) => ({
+          name: m.name, period: m.period,
+          values: Array.isArray(m.values) ? m.values.map((v: any) => ({
+            end_time: v.end_time, value: typeof v.value === "number" ? v.value : null,
+          })) : [],
+        })) : [];
+      return json(200, {
+        page_name: acc.page_name, checked_at: new Date().toISOString(),
+        period: { since: new Date(since * 1000).toISOString(), until: new Date(until * 1000).toISOString() },
+        posts: { ok: posts.ok, records, has_more: !!posts.data?.paging?.next,
+          error: safeError(posts) },
+        page_insights: { ok: pageInsights.ok, metrics: insightValues, error: safeError(pageInsights) },
+        note: "Tối đa 100 bài đầu tiên; nếu has_more=true, số liệu bài đăng chưa đầy đủ. Không suy diễn reach, impressions hoặc giờ đăng tối ưu khi thiếu dữ liệu.",
+      }, origin);
+    }
+
     if (action === "check") {
       if (!isReader) return json(403, { error: "Không có quyền." }, origin);
       const ns = needSecret(); if (ns) return ns;
