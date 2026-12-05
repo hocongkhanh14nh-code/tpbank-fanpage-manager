@@ -228,6 +228,7 @@ export function createCalendar(deps) {
     const item = find(id);
     if (!item) return;
     const prevIso = item.scheduled_at ?? null;
+    if(item.status==="approved"&&nextIso===null){toast("Hãy mở bài và dùng Hủy lịch đăng để kiểm tra lịch Facebook.");await openInReview(id);return;}
     item.scheduled_at = nextIso; render(); // cập nhật ngay trên màn hình, lỗi thì trả lại
     try {
       const res = await api("reschedule_content", { id, scheduled_at: nextIso });
@@ -284,14 +285,14 @@ export function createCalendar(deps) {
     closeArmed = false;
     drawerHost.hidden = false; document.body.classList.add("has-drawer");
     const c = complianceOf(item);
-    const textEditable = canEdit() && EDITABLE.includes(item.status);
+    const textEditable = canEdit() && EDITABLE.includes(item.status) && item.status!=="approved";
     const sch = item.scheduled_at ? vn(item.scheduled_at) : null;
     const origDate = sch ? `${sch.key}T${sch.hm}` : "";
 
     const titleIn = el("input", { id: "ed-title", type: "text", maxlength: String(TITLE_MAX), value: str(item.title), readonly: !textEditable || undefined });
     const bodyIn = el("textarea", { id: "ed-body", rows: "14", maxlength: String(BODY_MAX), readonly: !textEditable || undefined }, str(item.body));
     const dateIn = el("input", { id: "ed-date", type: "datetime-local", step: "900", value: origDate, disabled: (!canEdit() || !MOVABLE.includes(item.status)) || undefined });
-    const clearDate = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-act": "clear-date", text: "Bỏ ngày đã hẹn", onclick: () => { dateIn.value = ""; update(); } });
+    const clearDate = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-act": "clear-date", text: "Bỏ ngày đã hẹn", onclick: () => { if(item.status==="approved"){toast("Dùng Hủy lịch đăng tại chi tiết bài.");closeEditor();openInReview(item.id);return;} dateIn.value = ""; update(); } });
     const counter = el("div", { class: "hint", id: "ed-count" });
     const effect = el("div", { class: "alert alert-info", id: "ed-effect", hidden: true });
     const error = el("div", { class: "alert alert-error", role: "alert", id: "ed-error", hidden: true });
@@ -325,6 +326,7 @@ export function createCalendar(deps) {
       error.hidden = true;
       const tc = textChanged(), dc = dateChanged();
       if (!tc && !dc) return;
+      if(item.status==="approved"&&(tc||(dc&&!dateIn.value))){error.textContent="Dùng chức năng Hủy phê duyệt / Hủy lịch đăng tại chi tiết bài để xác minh Meta và lưu lý do.";error.hidden=false;return;}
       if (affectsApproval() && !armed) { armed = true; save.textContent = "Xác nhận: sửa và đưa về Nháp"; return; }
       let nextIso = null;
       if (dateIn.value) {
@@ -355,20 +357,20 @@ export function createCalendar(deps) {
     });
 
     const actions = [];
+    if(item.status==="approved")actions.push(el("button",{class:"btn btn-ghost",type:"button","data-act":"manage-approved",text:"Điều hành bài đã duyệt",onclick:()=>{closeEditor();openInReview(item.id);}}));
     if (textEditable || (canEdit() && MOVABLE.includes(item.status))) actions.push(save);
     if (canEdit() && ARCHIVABLE.includes(item.status)) {
-      const noteIn = el("input", { id: "ed-archive-note", type: "text", maxlength: "300", placeholder: "Lý do bỏ bài (không bắt buộc)" });
+      const noteIn = el("input", { id: "ed-archive-note", type: "text", maxlength: "300", placeholder: "Lý do bỏ bài (tối thiểu 3 ký tự)" });
       const box = el("div", { class: "confirm", id: "ed-archive-box", hidden: true });
       const yes = el("button", { class: "btn btn-reject", type: "button", "data-act": "archive-confirm", text: "Xác nhận lưu trữ" });
       const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { box.hidden = true; } });
       yes.addEventListener("click", async () => {
+        if(noteIn.value.trim().length<3){error.textContent="Nhập lý do lưu trữ tối thiểu 3 ký tự.";error.hidden=false;return;}
         yes.disabled = true; no.disabled = true;
         try {
           const res = await api("archive_content", { id: item.id, note: noteIn.value.trim() });
           merge(res.item); cal.editingId = null; render();
-          toastAction(`Đã lưu trữ “${titleOf(item).slice(0, 40)}”. Nội dung vẫn còn trong hệ thống.`, "Hoàn tác", async () => {
-            try { const r = await api("restore_content", { id: item.id }); merge(r.item); render(); toast("Đã khôi phục về Nháp."); } catch (e) { if (e.status !== 401) toast(e.message); }
-          });
+          toast(`Đã lưu trữ “${titleOf(item).slice(0, 40)}”. Owner có thể khôi phục tại chi tiết bài.`);
         } catch (err) {
           yes.disabled = false; no.disabled = false;
           if (err.status === 401) return;
@@ -379,15 +381,8 @@ export function createCalendar(deps) {
       actions.push(el("button", { class: "btn btn-reject", type: "button", "data-act": "archive", text: "Lưu trữ (Bỏ bài này)", onclick: () => { box.hidden = false; noteIn.focus(); } }));
       actions.push(box);
     }
-    if (canEdit() && item.status === "archived") {
-      actions.push(el("button", {
-        class: "btn btn-primary", type: "button", "data-act": "restore", text: "Khôi phục về Nháp",
-        onclick: async (ev) => {
-          ev.target.disabled = true;
-          try { const res = await api("restore_content", { id: item.id }); merge(res.item); cal.editingId = null; render(); toast("Đã khôi phục về Nháp."); }
-          catch (err) { ev.target.disabled = false; if (err.status !== 401) { error.textContent = err.message; error.hidden = false; } }
-        },
-      }));
+    if (item.status === "archived") {
+      actions.push(el("button",{class:"btn btn-primary",type:"button","data-act":"restore",text:"Mở bài để khôi phục",onclick:()=>{closeEditor();openInReview(item.id);}}));
     }
 
     const lockedWhy = !canEdit() ? "Tài khoản của bạn chỉ xem được lịch, không sửa."
