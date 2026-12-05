@@ -80,7 +80,7 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array) {
   return r === 0;
 }
 
-type GraphResult = { ok: boolean; status: number; data: any; error: { code?: number; subcode?: number; type?: string; message?: string } | null };
+type GraphResult = { ok: boolean; status: number; data: any; error: { code?: number; subcode?: number; type?: string; message?: string; fbtrace_id?: string } | null };
 // Gọi Graph API phía máy chủ. Có appsecret_proof khi dùng token người dùng/Page. Không bao giờ log tham số.
 async function graph(path: string, params: Record<string, string>, token?: string, method = "GET"): Promise<GraphResult> {
   const q = new URLSearchParams(params);
@@ -97,7 +97,13 @@ async function graph(path: string, params: Record<string, string>, token?: strin
   const e = data?.error;
   return {
     ok: res.ok && !e, status: res.status, data,
-    error: e ? { code: e.code, subcode: e.error_subcode, type: e.type, message: String(e.message ?? "").slice(0, 300) } : null,
+    error: e ? {
+      code: e.code,
+      subcode: e.error_subcode,
+      type: e.type,
+      message: String(e.message ?? "").slice(0, 300),
+      fbtrace_id: typeof e.fbtrace_id === "string" ? e.fbtrace_id.slice(0, 80) : undefined,
+    } : null,
   };
 }
 function appToken() { return `${APP_ID}|${APP_SECRET}`; }
@@ -369,30 +375,91 @@ Deno.serve(async (req: Request) => {
       if (!st) return json(409, { error: "Phiên ủy quyền đã hết. Hãy kết nối lại.", code: "NO_AUTHORIZATION" }, origin);
       const userToken = (await sql`select fanpage.vault_get(${st.user_token_vault_id}::uuid) as t`)[0]?.t;
       if (!userToken) return json(409, { error: "Phiên ủy quyền đã hết. Hãy kết nối lại.", code: "NO_AUTHORIZATION" }, origin);
-      const res = await graph(`/${pageId}`, { fields: "id,name,access_token,tasks,category,link,fan_count,followers_count" }, userToken);
-      if (!res.ok || typeof res.data?.access_token !== "string") {
-        return json(403, { error: "Tài khoản Facebook này không có quyền quản lý Page đã chọn, hoặc thiếu quyền cấp cho ứng dụng.", code: classifyGraphError(res.error).reason, meta_error: res.error }, origin);
+      // Lấy Page access token từ chính edge /me/accounts đã dùng để liệt kê Page.
+      // Không gọi trực tiếp /{page_id}; token chỉ tồn tại ở máy chủ và không đưa vào log/response.
+      const res = await graph("/me/accounts", {
+        fields: "id,name,access_token,tasks,category,link,fan_count,followers_count",
+        limit: "100",
+      }, userToken);
+      if (!res.ok) {
+        const meta = res.error;
+        console.error("meta-connect: select_page /me/accounts failed", JSON.stringify({
+          page_id: pageId,
+          http_status: res.status,
+          meta_code: meta?.code ?? null,
+          meta_subcode: meta?.subcode ?? null,
+          meta_type: meta?.type ?? null,
+          meta_message: meta?.message ?? null,
+          fbtrace_id: meta?.fbtrace_id ?? null,
+        }));
+        return json(502, {
+          error: "Meta không trả được danh sách Page để lấy Page access token.",
+          code: classifyGraphError(meta).reason,
+          meta_error: meta,
+        }, origin);
       }
-      const tasks: string[] = Array.isArray(res.data.tasks) ? res.data.tasks : [];
-      const pageToken: string = res.data.access_token;
+      const page = (res.data?.data ?? []).find((p: any) => String(p.id) === pageId);
+      if (!page) {
+        console.warn("meta-connect: selected Page is not present in /me/accounts", JSON.stringify({ page_id: pageId }));
+        return json(403, {
+          error: "Fanpage đã chọn không còn nằm trong danh sách Page mà tài khoản Facebook được cấp quyền.",
+          code: "PAGE_NOT_AVAILABLE_TO_USER",
+        }, origin);
+      }
+      const tasks: string[] = Array.isArray(page.tasks) ? page.tasks : [];
+      if (!tasks.includes("CREATE_CONTENT") && !tasks.includes("MANAGE")) {
+        console.warn("meta-connect: selected Page has no publishing task", JSON.stringify({ page_id: pageId, tasks }));
+        return json(403, {
+          error: "Tài khoản Facebook không có quyền tạo nội dung hoặc quản lý trên Fanpage đã chọn.",
+          code: "PAGE_PUBLISH_TASK_MISSING",
+        }, origin);
+      }
+      if (typeof page.access_token !== "string" || !page.access_token) {
+        console.error("meta-connect: /me/accounts did not return a Page access token", JSON.stringify({
+          page_id: pageId,
+          returned_fields: Object.keys(page).filter((key) => key !== "access_token"),
+        }));
+        return json(502, {
+          error: "Meta không trả Page access token cho Fanpage đã chọn.",
+          code: "PAGE_ACCESS_TOKEN_MISSING",
+        }, origin);
+      }
+      const pageToken: string = page.access_token;
       const dbg = await graph("/debug_token", { input_token: pageToken, access_token: appToken() });
       const info = dbg.data?.data ?? {};
-      if (!info.is_valid || String(info.app_id) !== APP_ID) return json(502, { error: "Token Page không hợp lệ theo kiểm tra của Meta.", code: "PAGE_TOKEN_INVALID" }, origin);
+      if (!dbg.ok || !info.is_valid || String(info.app_id) !== APP_ID) {
+        console.error("meta-connect: Page access token validation failed", JSON.stringify({
+          page_id: pageId,
+          http_status: dbg.status,
+          meta_code: dbg.error?.code ?? null,
+          meta_subcode: dbg.error?.subcode ?? null,
+          meta_type: dbg.error?.type ?? null,
+          meta_message: dbg.error?.message ?? null,
+          fbtrace_id: dbg.error?.fbtrace_id ?? null,
+          is_valid: info.is_valid ?? null,
+          app_id_matches: String(info.app_id ?? "") === APP_ID,
+        }));
+        return json(502, {
+          error: "Page access token không hợp lệ theo kiểm tra của Meta.",
+          code: "PAGE_TOKEN_INVALID",
+          meta_error: dbg.error,
+        }, origin);
+      }
       const scopes: string[] = Array.isArray(info.scopes) ? info.scopes : (st.granted_scopes ?? []);
       const expiresAt = info.expires_at && Number(info.expires_at) > 0 ? new Date(Number(info.expires_at) * 1000).toISOString() : null;
       const pageInfo = {
-        name: res.data.name ?? null, category: res.data.category ?? null, link: res.data.link ?? null,
+        name: page.name ?? null, category: page.category ?? null, link: page.link ?? null,
         fan_count: res.data.fan_count ?? null, followers_count: res.data.followers_count ?? null, fetched_at: new Date().toISOString(),
       };
       const account = await sql.begin(async (tx: any) => {
         const old = (await tx`select id, token_vault_id from fanpage.publishing_accounts where platform = 'facebook' and external_page_id = ${pageId} for update`)[0];
-        const vaultId = (await tx`select fanpage.vault_put(${pageToken}, ${"fanpage_meta_page_" + pageId + "_" + Date.now()}, ${"Meta Page token – " + String(res.data.name ?? pageId).slice(0, 80)}) as id`)[0].id;
+        const vaultId = (await tx`select fanpage.vault_put(${pageToken}, ${"fanpage_meta_page_" + pageId + "_" + Date.now()}, ${"Meta Page token – " + String(page.name ?? pageId).slice(0, 80)}) as id`)[0].id;
         const meta = JSON.stringify({ token_expires_at: expiresAt, page_info: pageInfo, data_access_expires_at: info.data_access_expires_at ?? null });
         const rows = await tx`
           insert into fanpage.publishing_accounts
             (platform, external_page_id, page_name, connection_status, token_vault_id, last_checked_at, metadata,
              connected_by, fb_user_id, granted_scopes, page_tasks, last_error, connected_at, disconnected_at, updated_at)
-          values ('facebook', ${pageId}, ${res.data.name ?? null}, 'connected', ${vaultId}::uuid, now(), ${meta}::jsonb,
+          values ('facebook', ${pageId}, ${page.name ?? null}, 'connected', ${vaultId}::uuid, now(), ${meta}::jsonb,
              ${user!.id}::uuid, ${st.fb_user_id}, ${scopes}, ${tasks}, null, now(), null, now())
           on conflict (platform, external_page_id) do update set
             page_name = excluded.page_name, connection_status = 'connected', token_vault_id = excluded.token_vault_id,
