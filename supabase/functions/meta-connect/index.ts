@@ -449,7 +449,7 @@ Deno.serve(async (req: Request) => {
       const expiresAt = info.expires_at && Number(info.expires_at) > 0 ? new Date(Number(info.expires_at) * 1000).toISOString() : null;
       const pageInfo = {
         name: page.name ?? null, category: page.category ?? null, link: page.link ?? null,
-        fan_count: res.data.fan_count ?? null, followers_count: res.data.followers_count ?? null, fetched_at: new Date().toISOString(),
+        fan_count: page.fan_count ?? null, followers_count: page.followers_count ?? null, fetched_at: new Date().toISOString(),
       };
       const account = await sql.begin(async (tx: any) => {
         const old = (await tx`select id, token_vault_id from fanpage.publishing_accounts where platform = 'facebook' and external_page_id = ${pageId} for update`)[0];
