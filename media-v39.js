@@ -70,10 +70,11 @@ export function batchMediaPanel({el,items,selectedId=null,call,origin,onItem,onF
  const select=el("select",{id:"media-batch-destination"},el("option",{value:"",text:"Chọn bài đích (hoặc tên tệp có mã bài)"}),...drafts.map(i=>el("option",{value:i.id,text:i.title||i.id})));
  if(selectedId&&drafts.some(i=>i.id===selectedId)){select.value=selectedId;select.disabled=true;}
  const input=el("input",{id:"media-batch-files",type:"file",accept:"image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp",multiple:true});
+ const bundleInput=el("input",{id:"media-chatgpt-bundle",type:"file",accept:".json,application/json"});
  const report=el("div",{id:"media-batch-report",role:"status"}),mapping=el("div",{id:"media-batch-mapping"}),hint=el("p",{class:"hint",id:"media-batch-hint"});
  const submit=el("button",{class:"btn btn-primary",id:"media-batch-upload",type:"button",disabled:true,text:"Xác nhận tải ảnh"});
  const again=el("button",{class:"btn btn-ghost",id:"media-batch-retry",type:"button",hidden:true,text:"Thử lại các ảnh lỗi"});
- const zone=el("div",{class:"workspace-card",id:"media-drop-zone"},el("p",{class:"hint",text:"Chọn nhiều tệp hoặc kéo thả ảnh gốc vào đây."}),input);
+ const zone=el("div",{class:"workspace-card",id:"media-drop-zone"},el("p",{class:"hint",text:"Chọn nhiều tệp hoặc kéo thả ảnh gốc vào đây."}),input,el("label",{for:"media-chatgpt-bundle",text:"Nhập gói ảnh ChatGPT (.json)"}),bundleInput);
  const panel=el("section",{class:"workspace-card hybrid-import",id:"media-batch-panel"},el("h3",{text:"Nhập ảnh gốc hàng loạt"}),el("p",{class:"hint",text:"Tối đa 12 tệp/lượt, 8 MiB/tệp. Giữ nguyên byte ảnh, không nén. Tự gắn theo tên <ID bài>__tên-ảnh.png nếu ID khớp bản nháp; nếu không, phải chọn bài đích. Không lấy ảnh từ đường dẫn chia sẻ tùy ý."}),el("label",{for:"media-batch-destination",text:"Bài đích"}),select,zone,hint,mapping,submit,again,report);
  let files=[],plan=[],failed=[],busy=false;
  const known=drafts.map(x=>x.id);
@@ -85,10 +86,34 @@ export function batchMediaPanel({el,items,selectedId=null,call,origin,onItem,onF
  }
  function setFiles(list){if(busy)return;files=Array.from(list||[]);failed=[];report.replaceChildren();again.hidden=true;buildPlan();}
  input.addEventListener("change",()=>setFiles(input.files));select.addEventListener("change",buildPlan);
+ bundleInput.addEventListener("change",async()=>{
+ if(busy)return;const file=bundleInput.files?.[0];if(!file)return;
+ busy=true;bundleInput.disabled=true;submit.disabled=true;hint.textContent="Đang kiểm tra gói ảnh…";
+ try{
+  if(file.size>40*1024*1024)throw Error("Gói ảnh tối đa 40 MiB.");
+  const bundle=JSON.parse(await file.text());
+  if(bundle.version!==39||!Array.isArray(bundle.files)||!bundle.files.length||bundle.files.length>MAX_BATCH)throw Error("Gói phải có version=39 và 1–12 ảnh.");
+  const converted=[];
+  for(const entry of bundle.files){
+   if(!entry||typeof entry.item_id!=="string"||!known.includes(entry.item_id)||(selectedId&&entry.item_id!==selectedId)||typeof entry.name!=="string"||entry.name.length>160||typeof entry.base64!=="string"||entry.base64.length>Math.ceil(MAX_FILE/3)*4||!(/^[0-9a-f]{64}$/.test(entry.sha256||"")))throw Error("Gói ảnh có mã bài hoặc dữ liệu không hợp lệ.");
+   const bytes=Uint8Array.from(atob(entry.base64),c=>c.charCodeAt(0)),fmt=formatOf(bytes);
+   if(!fmt)throw Error("Gói chứa ảnh không hợp lệ.");
+   const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+   if(hash!==entry.sha256)throw Error("SHA-256 không khớp: "+entry.name);
+   converted.push(new File([bytes],entry.item_id+"__"+entry.name,{type:fmt.mime}));
+  }
+  busy=false;setFiles(converted);
+ }catch(e){busy=false;setFiles([]);hint.textContent=e.message;}finally{busy=false;bundleInput.disabled=false;bundleInput.value="";}
+ });
+ const copy=el("button",{class:"btn btn-ghost",type:"button",text:"Sao chép hướng dẫn chuyển ảnh ChatGPT",onclick:async()=>{
+ const id=select.value;const guide="Tạo gói JSON version 39 từ các file ảnh gốc được phép sử dụng. Không resize/convert. Mỗi phần tử files gồm item_id (UUID bài đích), name, base64 (byte nguyên bản, không data URL), sha256 (hex lowercase của byte gốc). "+(id?"Bài đích: "+id+". ":"Gắn theo đúng UUID từng bài. ")+"Tối đa 12 ảnh, 8 MiB/ảnh, 40 MiB/gói JSON. Không tạo bài nháp mới. Xuất gói thành file .json để nhập vào Hình ảnh trong PWA.";
+ try{await navigator.clipboard.writeText(guide);hint.textContent="Đã sao chép hướng dẫn.";}catch{hint.textContent=guide;}
+ }});
+ zone.append(copy);
  zone.addEventListener("dragover",ev=>{ev.preventDefault();});zone.addEventListener("drop",ev=>{ev.preventDefault();if(ev.dataTransfer?.files?.length)setFiles(ev.dataTransfer.files);});
  async function run(batch){
   if(busy||!batch.length)return;
-  busy=true;submit.disabled=again.disabled=input.disabled=select.disabled=true;again.hidden=true;failed=[];report.replaceChildren();
+  busy=true;submit.disabled=again.disabled=input.disabled=bundleInput.disabled=select.disabled=true;again.hidden=true;failed=[];report.replaceChildren();
   let ok=0;
   for(let i=0;i<batch.length;i++){
    const x=batch[i];if(!panel.isConnected)break;
@@ -104,7 +129,7 @@ export function batchMediaPanel({el,items,selectedId=null,call,origin,onItem,onF
     status.dataset.result="success";ok++;
    }catch(e){failed.push(x);status.textContent=x.file.name+" · "+e.message;status.dataset.result="error";if(e.status===401)break;}
   }
-  busy=false;input.disabled=false;select.disabled=!!selectedId;again.disabled=false;again.hidden=!failed.length;submit.disabled=true;
+  busy=false;input.disabled=false;bundleInput.disabled=false;select.disabled=!!selectedId;again.disabled=false;again.hidden=!failed.length;submit.disabled=true;
   report.append(el("strong",{text:"Hoàn tất "+ok+"/"+batch.length+" ảnh. "+(failed.length?"Có thể thử lại ảnh lỗi.":"Không tạo thêm bản nháp.")}));
   if(ok&&panel.isConnected)onFinish?.({ok,failed:failed.length});
  }
