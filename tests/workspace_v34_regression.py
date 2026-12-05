@@ -19,7 +19,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True
+        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -59,6 +59,21 @@ class TestWorkspace(unittest.TestCase):
             if a=="submit_content":
                 if item.get("metadata",{}).get("media_v39_required") and not item["media_assets"]:return ok({"error":"Thiếu ảnh bắt buộc"},409)
                 item["status"]="pending_approval";return ok({"item":item})
+        if url.endswith("/fanpage-care-control-v40"):
+            if self.role not in ["owner","admin"]:return ok({"error":"forbidden"},403)
+            if a=="status":return ok({"settings":self.auto_settings,"ready":{"messenger":True,"comment":True},"mode":"controlled_test_only","live_enabled":False,"faq":0,"stats":[]})
+            if a=="set":
+                prev=dict(self.auto_settings)
+                if b["expected_revision"]!=prev["revision"] and b["value"] is not False:return ok({"error":"stale"},409)
+                self.auto_settings[b["field"]]=b["value"];self.auto_settings["revision"]+=1
+                self.auto_logs.append({"previous":prev,"next":dict(self.auto_settings),"created_at":"2026-12-06T00:00:00Z"})
+                return ok({"settings":self.auto_settings})
+            if a=="create_test":
+                if not self.auto_settings["master_enabled"] or not self.auto_settings[b["channel"]+"_enabled"]:return ok({"error":"Hãy bật AI và kênh thử nghiệm trước."},409)
+                return ok({"code":"TPB-QA-"+"a"*32,"expires_at":"2026-12-06T00:10:00Z","channel":b["channel"],"one_time":True})
+            if a=="history":return ok({"settings":self.auto_logs,"replies":[]})
+            if a=="meta_diagnostics":return ok({"verified":True,"app_subscribed":True,"fields":["feed","messages"]})
+            if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
         if url.endswith("/fanpage-care-v37"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="care_status":return ok({"connected":True,"missing_scopes":["pages_messaging"],"auto_reply":False,"stats":{"total":len(self.care_history),"template":0,"handoff":len(self.care_history)},"knowledge":{"effective":len(self.knowledge)}})
@@ -278,4 +293,29 @@ class TestWorkspace(unittest.TestCase):
         self.select(NEW_ID);self.page.locator('[data-action="submit"]').click();self.page.locator('[data-confirm="submit"]').click()
         expect(self.page.locator('[data-action="approve"]')).to_be_visible(timeout=20000)
         self.assertEqual(next(i for i in self.items if i["id"]==NEW_ID)["status"],"pending_approval")
+    def test_automation_switches_and_test_codes(self):
+        self.login();self.tab("care")
+        master=self.page.locator("#auto-master_enabled")
+        expect(master).to_have_attribute("aria-pressed","false")
+        self.page.click("#auto-test-messenger")
+        expect(self.page.locator("#auto-test-box")).to_contain_text("Hãy bật AI")
+        self.page.click("#auto-master_enabled")
+        expect(master).to_have_attribute("aria-pressed","true")
+        self.page.click("#auto-messenger_enabled")
+        expect(self.page.locator("#auto-messenger_enabled")).to_have_attribute("aria-pressed","true")
+        expect(self.page.locator("#auto-comment_enabled")).to_have_attribute("aria-pressed","false")
+        self.page.click("#auto-test-messenger")
+        expect(self.page.locator("#auto-test-code")).to_have_value("TPB-QA-"+"a"*32)
+        self.page.click("#auto-master_enabled")
+        expect(master).to_have_attribute("aria-pressed","false")
+        expect(self.page.locator("#auto-test-code")).to_have_count(0)
+        self.page.reload();expect(self.page.locator("#tab-care")).to_be_visible()
+        self.tab("care");expect(master).to_have_attribute("aria-pressed","false")
+        self.page.click("#auto-read-history");expect(self.page.locator("#auto-history")).to_contain_text("Lịch sử bật/tắt")
+        self.page.click("#auto-diagnose");expect(self.page.locator("#auto-diagnostics")).to_contain_text("feed, messages")
+        self.assertFalse(any(a in ["send_message","reply_comment","publish"] for _,a,_ in self.calls))
+    def test_automation_admin_access(self):
+        self.role="admin";self.login();self.tab("care")
+        expect(self.page.locator("#automation-control")).to_be_visible()
+        expect(self.page.locator("#care-knowledge-add")).to_have_count(0)
 if __name__=="__main__":unittest.main(verbosity=2)
