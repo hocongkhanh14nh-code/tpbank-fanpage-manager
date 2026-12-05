@@ -15,6 +15,7 @@ import {ORIGINALS,requiresImage,normalizedAssets,validAsset} from "./media-v39-p
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
+const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
 const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
@@ -192,7 +193,7 @@ async function rawApi(action, payload = {}, url = FN_URL) {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, action }),
-      signal: AbortSignal.timeout(["upload","upload_original","submit_content"].includes(action) ? 60000 : 15000), cache: "no-store",
+      signal: AbortSignal.timeout(["upload","upload_original","submit_content","preflight"].includes(action) ? 60000 : 15000), cache: "no-store",
     });
   } catch {
     throw new ApiError("Không kết nối được máy chủ. Kiểm tra mạng và thử lại.");
@@ -755,7 +756,7 @@ function renderDetail() {
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
-    role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL)}):null,
+    role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
