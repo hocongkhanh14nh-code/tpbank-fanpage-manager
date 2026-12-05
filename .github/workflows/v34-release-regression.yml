@@ -1,7 +1,7 @@
-name: V4.3 publishing audit regression
+name: V4.4 auto publishing regression
 on:
   push:
-    branches: ["release/v43-publishing-audit"]
+    branches: ["release/v44-auto-publishing"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/v43-publishing-audit'
+    if: github.ref == 'refs/heads/release/v44-auto-publishing'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -20,7 +20,7 @@ jobs:
           python-version: '3.12'
       - name: JavaScript syntax
         run: |
-          for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js care-policy.js care-center.js media-v39.js media-v39-policy.js auto-control.js publishing-v43.js sw.js; do
+          for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js care-policy.js care-center.js media-v39.js media-v39-policy.js auto-control.js publishing-v43.js publish-qa-v44.js sw.js; do
             node --input-type=module --check < "$f"
           done
       - name: Backend TypeScript syntax
@@ -48,6 +48,10 @@ jobs:
         run: node tests/automation_v40.mjs
       - name: Publishing provider mock tests
         run: node tests/publishing_v43.mjs
+      - name: V4.4 lifecycle assertions
+        run: |
+          node tests/publishing_v44.mjs
+          node --experimental-strip-types --check supabase/functions/fanpage-publish-qa-v44/index.ts
       - name: Browser setup
         run: |
           python -m pip install playwright==1.57.0
