@@ -352,6 +352,68 @@ const facebook = createFacebookPanel({
 
 const relaunch = createRelaunchPanel({ el, toast });
 
+function enableNavSwipe(tabs) {
+  // iOS can consume a drag that begins on a native button or its masked icon.
+  // One gesture owner for the entire horizontal bar, preserving ordinary taps.
+  tabs.style.touchAction = "pan-y pinch-zoom";
+  let gesture = null, frame = 0, suppressUntil = 0;
+  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; };
+  const maxScroll = () => Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+  const clamp = x => Math.max(0, Math.min(maxScroll(), x));
+  tabs.addEventListener("touchstart", e => {
+    stop();
+    gesture = null;
+    if (e.touches.length !== 1 || !window.matchMedia("(max-width: 1100px)").matches || maxScroll() === 0) return;
+    const t = e.touches[0];
+    suppressUntil = 0;
+    gesture = { id:t.identifier, x:t.clientX, y:t.clientY, lastX:t.clientX, lastT:e.timeStamp, start:tabs.scrollLeft, velocity:0, axis:null };
+  }, {passive:true});
+  tabs.addEventListener("touchmove", e => {
+    const g = gesture;
+    if (!g || e.touches.length !== 1) { gesture = null; return; }
+    const t = e.touches[0];
+    if (t.identifier !== g.id) return;
+    const dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.axis) {
+      if (Math.max(Math.abs(dx),Math.abs(dy)) < 5) return;
+      g.axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+    }
+    if (g.axis !== "x") return;
+    if (!e.cancelable) { gesture = null; return; }
+    e.preventDefault();
+    const dt = Math.max(1, e.timeStamp - g.lastT);
+    const v = Math.max(-3, Math.min(3, (g.lastX-t.clientX)/dt));
+    g.velocity = g.velocity*.25 + v*.75;
+    g.lastX = t.clientX; g.lastT = e.timeStamp;
+    tabs.scrollLeft = clamp(g.start-dx);
+    suppressUntil = Date.now()+450;
+  }, {passive:false,capture:true});
+  tabs.addEventListener("touchend", e => {
+    const g=gesture; gesture=null;
+    if (!g || g.axis!=="x") return;
+    if (e.cancelable) e.preventDefault();
+    suppressUntil=Date.now()+450;
+    if (e.timeStamp-g.lastT>100 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let speed=g.velocity, previous=0;
+    const coast=now=>{
+      if (!tabs.isConnected || Math.abs(speed)<.025) { frame=0; return; }
+      const dt=previous?Math.min(32,now-previous):16; previous=now;
+      const next=clamp(tabs.scrollLeft+speed*dt);
+      if (next===tabs.scrollLeft && (next===0 || next===maxScroll())) { frame=0; return; }
+      tabs.scrollLeft=next; speed*=Math.pow(.91,dt/16);
+      frame=requestAnimationFrame(coast);
+    };
+    if(Math.abs(speed)>.05) frame=requestAnimationFrame(coast);
+  }, {passive:false,capture:true});
+  tabs.addEventListener("touchcancel", () => {
+    if(gesture?.axis==="x") suppressUntil=Date.now()+450;
+    gesture=null;stop();
+  }, {passive:true});
+  tabs.addEventListener("click", e=>{
+    if(e.detail!==0 && Date.now()<suppressUntil){e.preventDefault();e.stopImmediatePropagation();}
+  }, true);
+}
+
 function renderShell() {
   const member = state.me?.member ?? {};
   const install = el("button", {
@@ -383,6 +445,7 @@ function renderShell() {
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
   const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
+  enableNavSwipe(tabs);
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
   const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
   const aiView=el("section",{id:"view-ai",role:"tabpanel","aria-labelledby":"tab-ai",hidden:true});
