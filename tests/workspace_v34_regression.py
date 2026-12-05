@@ -12,9 +12,10 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.calls=[];self.errors=[]
+        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
+        self.page.on("dialog",lambda d:d.accept())
         self.context.route("**/*",self.route)
     def route(self,r):
         url=r.request.url
@@ -27,6 +28,20 @@ class TestWorkspace(unittest.TestCase):
         if "/auth/v1/token" in url:return ok({"access_token":"synthetic-token","refresh_token":"synthetic-refresh","expires_in":3600,"user":{"email":"qa@example.invalid"}})
         if "/auth/v1/" in url:return ok({})
         b=json.loads(r.request.post_data or "{}");a=b.get("action");self.calls.append((url.rsplit("/",1)[-1],a,b))
+        if url.endswith("/fanpage-owner-v36"):
+            if self.role!="owner":return ok({"error":"forbidden"},403)
+            if a=="owner_permissions":return ok({"owner_override":True,"manage_reviewers":True})
+            if a=="owner_review":
+                i=next(i for i in self.items if i["id"]==b["id"])
+                if not b.get("acknowledge_override"):return ok({"error":"ACK_REQUIRED"},400)
+                if b.get("expected_updated_at")!=i.get("updated_at"):return ok({"error":"STALE"},409)
+                i["status"]="approved";return ok({"item":i,"override":True})
+            if a=="list_reviewers":return ok({"items":self.reviewers})
+            if a=="grant_reviewer":
+                r={"user_id":"qa-approver","display_name":b["display_name"],"email":b["email"],"is_active":True}
+                self.reviewers=[r];return ok({"member":r})
+            if a=="revoke_reviewer":
+                self.reviewers[0]["is_active"]=False;return ok({"revoked":True})
         if url.endswith("/fanpage-ai"):
             if a=="me":return ok({"member":{"role":self.role,"is_active":True,"display_name":"QA"},"user":{"id":"qa","email":"qa@example.invalid"},"permissions":{"self_approve":self.role=="owner"},"api_version":"test-mock"})
             if a=="dashboard":return ok({"counts":{"pending_approval":sum(i["status"]=="pending_approval" for i in self.items),"drafts":sum(i["status"]=="draft" for i in self.items),"approved":sum(i["status"]=="approved" for i in self.items),"published":sum(i["status"]=="published" for i in self.items)}})
@@ -73,16 +88,38 @@ class TestWorkspace(unittest.TestCase):
             for v in ["dashboard","content","review","calendar","media","posts","facebook","ai","settings","relaunch"]:
                 self.tab(v)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),w+1,v)
-    def test_review_warning_and_stale(self):
+    def test_owner_override_without_note(self):
         self.login();self.tab("review");expect(self.page.locator("#list .item")).to_have_count(3)
-        self.select("1");approve=self.page.locator('[data-action="approve"]');expect(approve).to_be_disabled()
-        self.page.fill("#review-note","Đã kiểm tra dữ liệu QA");expect(approve).to_be_disabled()
-        self.page.check("#warning-ack");expect(approve).to_be_enabled()
-        approve.click();self.page.locator('[data-confirm="approve"]').click()
-        expect(self.page.locator("#list .item")).to_have_count(2)
-        self.assertTrue(any(a=="review_content" and b.get("acknowledge_warning") is True for _,a,b in self.calls))
+        for ix,id in enumerate(["1","2","5"]):
+            self.select(id);approve=self.page.locator('[data-action="approve"]');expect(approve).to_be_disabled()
+            self.page.check("#warning-ack");expect(approve).to_be_enabled()
+            approve.click();self.page.locator('[data-confirm="approve"]').click()
+            expect(self.page.locator("#list .item")).to_have_count(2-ix)
+        approvals=[b for _,a,b in self.calls if a=="owner_review"]
+        self.assertEqual(len(approvals),3)
+        self.assertTrue(all(b["note"]=="" and b["acknowledge_override"] is True for b in approvals))
+    def test_approver_restrictions(self):
+        self.role="approver";self.login();self.tab("review")
+        expect(self.page.locator("#list .item")).to_have_count(3)
+        self.select("1");approve=self.page.locator('[data-action="approve"]')
+        self.page.check("#warning-ack");expect(approve).to_be_disabled()
+        self.page.fill("#review-note","Ghi chú đủ dài QA");expect(approve).to_be_enabled()
         for id in ["2","5"]:
             self.select(id);expect(self.page.locator('[data-action="approve"]')).to_be_disabled()
+        self.tab("settings");expect(self.page.locator("#reviewer-management")).to_have_count(0)
+        self.assertFalse(any(a=="owner_permissions" or a=="owner_review" for _,a,_ in self.calls))
+    def test_manage_reviewers(self):
+        self.login();self.tab("settings")
+        expect(self.page.locator("#reviewer-list")).to_contain_text("Chưa có kiểm duyệt viên")
+        self.page.fill("#reviewer-email","reviewer@example.invalid")
+        self.page.fill("#reviewer-name","Kiểm duyệt QA")
+        self.page.click("#reviewer-add")
+        expect(self.page.locator("#reviewer-list")).to_contain_text("Kiểm duyệt QA")
+        expect(self.page.locator("#reviewer-list")).to_contain_text("Đang hoạt động")
+        self.page.locator("[data-revoke-reviewer]").click()
+        expect(self.page.locator("#reviewer-list")).to_contain_text("Đã thu hồi quyền")
+        self.assertEqual(sum(a=="grant_reviewer" for _,a,_ in self.calls),1)
+        self.assertEqual(sum(a=="revoke_reviewer" for _,a,_ in self.calls),1)
     def test_private_image_and_create_draft(self):
         self.login();self.tab("media")
         expect(self.page.get_by_role("button",name="Xem ảnh",exact=True)).to_have_count(1)
