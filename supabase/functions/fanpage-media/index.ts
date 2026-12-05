@@ -1,0 +1,62 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import postgres from "npm:postgres@3.4.7";
+import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+const URL = Deno.env.get("SUPABASE_URL") ?? "";
+const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const DB = Deno.env.get("SUPABASE_DB_URL") ?? "";
+const ORIGIN = "https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app";
+const BUCKET = "fanpage-draft-media";
+const MANIFEST = [{"index":1,"name":"01-QR-Van-Nang.webp","id":"b9b8443a-c15f-414a-a48b-62d15edfbccc","sha256":"ef1cb84c42ff328c6afad61bffa711d919cafd2fe5133d34b13e492a21fa47e4"},{"index":2,"name":"02-May-POS.webp","id":"48d4edfd-0e71-4711-a2cf-b642b41f1133","sha256":"a95972a42f6771a149ec7fe9e10436fbf508567c99ec5c1f8652a09b52edf443"},{"index":3,"name":"03-SoftPOS.webp","id":"5c6a8a4a-ccc4-4a67-a828-89a7e4638109","sha256":"813f1e0a94c21df3a332d412c21b93c8f63a16ea30d4030bc020d66c0d61d333"},{"index":4,"name":"04-Tai-Khoan-Ho-Kinh-Doanh.webp","id":"f581101e-0855-4efb-9191-61b0164e16c7","sha256":"e222b10d70b31a1a1caccea55995e99d1aa33f71a12eda4c08c78f4a2907e713"},{"index":5,"name":"05-Chi-Luong.webp","id":"1637b9c8-b263-43c8-9c5d-b61e170f1174","sha256":"33ecc1620e5c1e330b66f357eb58ae486d99192c879f745e557b01139d8f9743"},{"index":6,"name":"06-Vay-Mua-O-To.webp","id":"0020c2af-988c-4a13-8975-93f1c791c5e8","sha256":"aff6da19d65919c6e09fcaf7799f0a24256a6cc46319031548099df9d9d6f6e4"}];
+const READERS = ["owner","admin","editor","approver","analyst","lead_manager"];
+const EDITORS = ["owner","admin"];
+const sql = postgres(DB,{ssl:"require",prepare:false,max:1,connect_timeout:10,idle_timeout:20});
+const storage = createClient(URL,SERVICE,{auth:{persistSession:false,autoRefreshToken:false}}).storage;
+const cors = {"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"authorization,apikey,content-type","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
+const json=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
+Deno.serve(async(req:Request)=>{
+ if(req.headers.get("origin")!==ORIGIN) return json(403,{error:"Chỉ cho phép Preview."});
+ if(req.method==="OPTIONS") return new Response("ok",{headers:cors});
+ if(req.method!=="POST") return json(405,{error:"POST only"});
+ try {
+  const token=req.headers.get("authorization")??"";
+  if(!/^Bearer\s+\S+$/i.test(token)) return json(401,{error:"Cần đăng nhập."});
+  const auth=await fetch(URL+"/auth/v1/user",{headers:{apikey:ANON,authorization:token}});
+  if(!auth.ok) return json(401,{error:"Phiên không hợp lệ."});
+  const user=await auth.json();
+  const [member]=await sql`select role,is_active from fanpage.members where user_id=${user.id}::uuid limit 1`;
+  if(!member?.is_active||!READERS.includes(member.role)) return json(403,{error:"Không có quyền."});
+  if(Number(req.headers.get("content-length")||0)>2500000) return json(413,{error:"Ảnh quá lớn."});
+  const raw=await req.text();
+  if(raw.length>2500000) return json(413,{error:"Ảnh quá lớn."});
+  const body=JSON.parse(raw);
+  if(body.action==="sign"){
+   const match=MANIFEST.find(x=>x.id===body.id);
+   if(!match) return json(404,{error:"Bài không thuộc bộ ảnh."});
+   const [item]=await sql`select media_assets from fanpage.content_items where id=${match.id}::uuid`;
+   const assets=Array.isArray(item?.media_assets)?item.media_assets:JSON.parse(item?.media_assets||"[]");
+   const asset=assets.find((x:any)=>x.bucket===BUCKET&&x.path===match.id+"/"+match.sha256+".webp");
+   if(!asset) return json(200,{url:null});
+   const result=await storage.from(BUCKET).createSignedUrl(asset.path,900);
+   if(result.error) return json(503,{error:"Không tạo được liên kết ảnh."});
+   return json(200,{url:result.data.signedUrl,label:match.name});
+  }
+  if(body.action!=="upload") return json(400,{error:"Hành động không hợp lệ."});
+  if(!EDITORS.includes(member.role)) return json(403,{error:"Chỉ chủ sở hữu/quản trị được nhập bộ ảnh."});
+  const match=MANIFEST.find(x=>x.index===body.index);
+  if(!match||body.name!==match.name||typeof body.base64!=="string") return json(400,{error:"Sai tệp trong bộ 6 ảnh."});
+  const bytes=Uint8Array.from(atob(body.base64),c=>c.charCodeAt(0));
+  if(bytes.length>1800000||bytes.length<12||String.fromCharCode(...bytes.slice(0,4))!=="RIFF"||String.fromCharCode(...bytes.slice(8,12))!=="WEBP") return json(400,{error:"Định dạng ảnh không hợp lệ."});
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(b=>b.toString(16).padStart(2,"0")).join("");
+  if(hash!==match.sha256) return json(400,{error:"Ảnh không khớp bộ ảnh đã chuẩn bị."});
+  const [draft]=await sql`select id from fanpage.content_items where id=${match.id}::uuid and status='draft' and metadata->>'import_key'=${"dec04-2026-"+match.index}`;
+  if(!draft) return json(409,{error:"Bài không còn ở trạng thái nháp."});
+  const path=match.id+"/"+hash+".webp";
+  const up=await storage.from(BUCKET).upload(path,bytes,{contentType:"image/webp",upsert:true,cacheControl:"3600"});
+  if(up.error) return json(503,{error:"Tải ảnh lên Storage thất bại."});
+  const asset=JSON.stringify([{type:"image",bucket:BUCKET,path,label:match.name,sha256:hash,bytes:bytes.length}]);
+  const saved=await sql`update fanpage.content_items set media_assets=${asset}::jsonb, metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('image_status','Đã đính kèm ảnh do người dùng cung cấp; chưa phê duyệt đăng'), updated_by=${user.id}::uuid, updated_at=now() where id=${match.id}::uuid and status='draft' and metadata->>'import_key'=${"dec04-2026-"+match.index} returning id,title,status`;
+  if(saved.length!==1) return json(409,{error:"Bản nháp đã thay đổi, chưa liên kết ảnh."});
+  return json(200,{item:saved[0],sha256:hash});
+ }catch(e){console.error("media operation",e instanceof Error?e.name:"unknown");return json(500,{error:"Không xử lý được ảnh. Kiểm tra cấu hình hoặc thử lại."});}
+});
