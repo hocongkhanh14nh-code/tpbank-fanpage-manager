@@ -49,13 +49,25 @@ Deno.serve(async(req:Request)=>{
  const raw=await req.text();if(raw.length>20000)return reply(413,{error:"Yêu cầu quá lớn."});
  let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID")}
  if(!b||typeof b!=="object"||Array.isArray(b))throw Error("INVALID");
- if(!["care_status","webhook_setup","webhook_history","schedule_diagnostics","knowledge_list","knowledge_save","knowledge_revoke","care_test","care_history","lifecycle_history","cancel_approval","cancel_schedule","archive_post","restore_post"].includes(b.action))throw Error("ACTION_NOT_ALLOWED");
+ if(!["care_status","start_care_oauth","webhook_setup","webhook_history","schedule_diagnostics","knowledge_list","knowledge_save","knowledge_revoke","care_test","care_history","lifecycle_history","cancel_approval","cancel_schedule","archive_post","restore_post"].includes(b.action))throw Error("ACTION_NOT_ALLOWED");
  const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
  if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
  const user=await auth.json();if(typeof user.id!=="string"||!uuid.test(user.id))return reply(401,{error:"Phiên không hợp lệ."});
  const result=await sql().begin(async(tx:any)=>{
  const [owner]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR UPDATE`;
  if(owner?.role!=="owner"||owner.is_active!==true)throw Error("FORBIDDEN");
+ if(b.action==="start_care_oauth"){
+ if(!Deno.env.get("META_APP_SECRET")||Deno.env.get("META_LOGIN_CONFIG_ID"))throw Error("UNAVAILABLE");
+ const appId=Deno.env.get("META_APP_ID")||"1563133192319503";
+ if(!/^\d+$/.test(appId)||!/^v\d+\.\d+$/.test(graphVersion))throw Error("UNAVAILABLE");
+ const scopes=["pages_show_list","pages_read_engagement","pages_manage_posts","pages_messaging","pages_manage_metadata","pages_manage_engagement","pages_read_user_content"];
+ const bytes=crypto.getRandomValues(new Uint8Array(32));
+ const state=Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
+ const stateHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(state))),x=>x.toString(16).padStart(2,"0")).join("");
+ await tx`INSERT INTO fanpage.meta_oauth_states(state_hash,user_id,return_origin) VALUES(${stateHash},${user.id}::uuid,${originAllowed})`;
+ const params=new URLSearchParams({client_id:appId,redirect_uri:url+"/functions/v1/meta-connect/callback",state,response_type:"code",scope:scopes.join(","),auth_type:"rerequest"});
+ return {auth_url:"https://www.facebook.com/"+graphVersion+"/dialog/oauth?"+params,requested_scopes:scopes};
+ }
  if(b.action==="webhook_setup"){
  const token=await verificationToken(Deno.env.get("META_APP_SECRET")||"");
  if(!token)throw Error("UNAVAILABLE");
