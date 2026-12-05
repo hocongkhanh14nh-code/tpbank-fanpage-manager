@@ -477,6 +477,29 @@ Deno.serve(async (req: Request) => {
       return json(200, { account: publicAccount(account) }, origin);
     }
 
+    // Chỉ đọc: kiểm tra khả năng lấy dữ liệu thực tế từ Graph API; không đăng bài.
+    if (action === "read_diagnostics") {
+      if (!isReader) return json(403, { error: "Không có quyền đọc dữ liệu." }, origin);
+      const acc = (await sql`select * from fanpage.publishing_accounts where platform = 'facebook' and token_vault_id is not null order by updated_at desc limit 1`)[0];
+      if (!acc) return json(409, { error: "Chưa kết nối Fanpage." }, origin);
+      const token = (await sql`select fanpage.vault_get(${acc.token_vault_id}::uuid) as t`)[0]?.t;
+      if (!token) return json(409, { error: "Token Fanpage không tồn tại." }, origin);
+      const page = await graph(`/${acc.external_page_id}`, { fields: "id,name,fan_count,followers_count" }, token);
+      const posts = await graph(`/${acc.external_page_id}/posts`, { fields: "id,created_time,permalink_url", limit: "5" }, token);
+      const safeError = (r: GraphResult) => r.ok ? null : {
+        code: r.error?.code ?? null, subcode: r.error?.subcode ?? null,
+        type: r.error?.type ?? null, message: r.error?.message ?? "Meta Graph API không phản hồi",
+      };
+      return json(200, {
+        page_name: acc.page_name, checked_at: new Date().toISOString(),
+        page_read: { ok: page.ok, followers_count: page.ok ? page.data?.followers_count ?? null : null,
+          fan_count: page.ok ? page.data?.fan_count ?? null : null, error: safeError(page) },
+        posts_read: { ok: posts.ok, recent_posts: posts.ok && Array.isArray(posts.data?.data) ?
+          posts.data.data.map((p: any) => ({ created_time: p.created_time ?? null, permalink_url: p.permalink_url ?? null })) : [],
+          error: safeError(posts) },
+      }, origin);
+    }
+
     if (action === "check") {
       if (!isReader) return json(403, { error: "Không có quyền." }, origin);
       const ns = needSecret(); if (ns) return ns;
