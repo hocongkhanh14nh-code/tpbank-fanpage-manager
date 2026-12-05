@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {classify,scanPost,validSource,transition} from "./policy.js";
 import {verificationToken} from "./signature.js";
-const originAllowed="https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app";
+const ALLOWED_ORIGINS = new Set(["https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app","https://tpbank-ai-fanpage-manager.netlify.app"]);
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
 const database=Deno.env.get("SUPABASE_DB_URL")||"";
@@ -38,9 +38,9 @@ async function checkSchedule(tx:any){
 }
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"";
- const cors={"Access-Control-Allow-Origin":origin===originAllowed?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
+ const cors={"Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(origin)?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
- if(origin!==originAllowed)return reply(403,{error:"Chỉ cho phép Preview đã đăng ký."});
+ if(!ALLOWED_ORIGINS.has(origin))return reply(403,{error:"Tên miền không được phép."});
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
  if(req.method!=="POST")return reply(405,{error:"POST only"});
  const authorization=req.headers.get("authorization")||"";
@@ -64,7 +64,7 @@ Deno.serve(async(req:Request)=>{
  const bytes=crypto.getRandomValues(new Uint8Array(32));
  const state=Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
  const stateHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(state))),x=>x.toString(16).padStart(2,"0")).join("");
- await tx`INSERT INTO fanpage.meta_oauth_states(state_hash,user_id,return_origin) VALUES(${stateHash},${user.id}::uuid,${originAllowed})`;
+ await tx`INSERT INTO fanpage.meta_oauth_states(state_hash,user_id,return_origin) VALUES(${stateHash},${user.id}::uuid,${origin})`;
  const params=new URLSearchParams({client_id:appId,redirect_uri:url+"/functions/v1/meta-connect/callback",state,response_type:"code",scope:scopes.join(","),auth_type:"rerequest"});
  return {auth_url:"https://www.facebook.com/"+graphVersion+"/dialog/oauth?"+params,requested_scopes:scopes};
  }
