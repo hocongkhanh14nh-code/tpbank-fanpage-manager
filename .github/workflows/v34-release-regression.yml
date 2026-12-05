@@ -1,7 +1,7 @@
-name: V3.5 Hybrid regression
+name: V3.6 Owner and reviewer regression
 on:
   push:
-    branches: ["release/modern-workspace-v35-hybrid"]
+    branches: ["release/modern-workspace-v36-owner"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/modern-workspace-v35-hybrid'
+    if: github.ref == 'refs/heads/release/modern-workspace-v36-owner'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -23,6 +23,8 @@ jobs:
           for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js sw.js; do
             node --input-type=module --check < "$f"
           done
+      - name: Owner policy tests
+        run: node tests/owner_v36_policy.mjs
       - name: Browser setup
         run: |
           python -m pip install playwright==1.57.0
