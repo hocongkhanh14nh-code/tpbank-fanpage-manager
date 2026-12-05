@@ -324,10 +324,10 @@ class TestWorkspace(unittest.TestCase):
         self.items[2]["scheduled_at"]=now
         self.items.append({"id":NEW_ID,"title":"QA không ảnh","body":"Synthetic only","status":"draft","metadata":{"media_v39_required":True},"media_assets":[],"scheduled_at":now,"updated_at":now,"tags":[]})
         self.login();self.page.set_viewport_size({"width":390,"height":844});self.tab("calendar")
-        self.page.locator('.cal-card[data-id="3"] button').first.click()
+        self.page.locator('[data-open="3"]').click()
         expect(self.page.locator("#ed-images img")).to_be_visible()
         self.page.locator('[data-act="close"]').click()
-        self.page.locator('.cal-card[data-id="'+NEW_ID+'"] button').first.click()
+        self.page.locator('[data-open="'+NEW_ID+'"]').click()
         expect(self.page.locator("#ed-images")).to_contain_text("Chưa có ảnh riêng tư hợp lệ")
         self.page.fill("#ed-title","QA sửa chưa lưu")
         self.page.locator("#ed-images").get_by_role("button",name="Thêm ảnh gốc",exact=True).click()
