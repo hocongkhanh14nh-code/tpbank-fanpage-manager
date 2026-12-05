@@ -354,6 +354,71 @@ const facebook = createFacebookPanel({
 
 const relaunch = createRelaunchPanel({ el, toast });
 
+function enableNavSwipe(tabs) {
+  // One touch surface. Do not let native button hit-testing or Safari scrolling arbitrate the drag.
+  const buttons = [...tabs.querySelectorAll('.tab')];
+  const touchDevice = navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+  const compact = window.matchMedia('(max-width: 1100px)');
+  const enabled = () => touchDevice && compact.matches;
+  let active = null, frame = 0, ignoreClickUntil = 0;
+  const limit = () => Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+  const clamp = x => Math.max(0, Math.min(limit(), x));
+  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; };
+  const hit = (x,y) => buttons.find(b => {
+    const r=b.getBoundingClientRect();
+    return !b.disabled && x>=r.left && x<r.right && y>=r.top && y<r.bottom;
+  });
+  const configure = () => {
+    stop(); active=null;
+    tabs.style.touchAction = enabled() ? 'none' : '';
+    tabs.style.transform = enabled() ? 'none' : '';
+    tabs.style.webkitTouchCallout = enabled() ? 'none' : '';
+    for (const b of buttons) b.style.pointerEvents = enabled() ? 'none' : '';
+  };
+  configure();
+  const onResize=()=>{if(!tabs.isConnected){compact.removeEventListener('change',onResize);return;}configure();};
+  compact.addEventListener('change',onResize);
+  tabs.addEventListener('touchstart', e => {
+    if (!enabled()) return;
+    stop(); active=null;
+    if (e.touches.length !== 1) return;
+    const t=e.touches[0];
+    // Claim the gesture immediately, including touches originating over the icon/label.
+    if(e.cancelable)e.preventDefault();
+    ignoreClickUntil=Date.now()+700;
+    active={id:t.identifier,x:t.clientX,y:t.clientY,left:tabs.scrollLeft,lastX:t.clientX,lastT:performance.now(),speed:0,drag:false,button:hit(t.clientX,t.clientY)};
+  },{capture:true,passive:false});
+  tabs.addEventListener('touchmove', e => {
+    const g=active;if(!g)return;
+    if(e.touches.length!==1){active=null;return;}
+    const t=e.touches[0];if(t.identifier!==g.id)return;
+    if(e.cancelable)e.preventDefault();
+    const dx=t.clientX-g.x,dy=t.clientY-g.y;
+    if(Math.hypot(dx,dy)>6)g.drag=true;
+    if(!g.drag)return;
+    const now=performance.now(),dt=Math.max(8,now-g.lastT);
+    g.speed=g.speed*.35+Math.max(-2.8,Math.min(2.8,(g.lastX-t.clientX)/dt))*.65;
+    g.lastX=t.clientX;g.lastT=now;
+    tabs.scrollLeft=clamp(g.left-dx);
+  },{capture:true,passive:false});
+  tabs.addEventListener('touchend',e=>{
+    const g=active;if(!g)return;
+    const t=[...e.changedTouches].find(v=>v.identifier===g.id);if(!t)return;
+    active=null;if(e.cancelable)e.preventDefault();ignoreClickUntil=Date.now()+700;
+    if(!g.drag && Math.hypot(t.clientX-g.x,t.clientY-g.y)<=6){if(g.button&&hit(t.clientX,t.clientY)===g.button)g.button.click();return;}
+    if(performance.now()-g.lastT>110||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    let speed=g.speed,prev=0;
+    const tick=now=>{if(!tabs.isConnected||Math.abs(speed)<.025){frame=0;return;}const dt=prev?Math.min(32,now-prev):16;prev=now;const x=clamp(tabs.scrollLeft+speed*dt);if(x===tabs.scrollLeft&&(x===0||x===limit())){frame=0;return;}tabs.scrollLeft=x;speed*=Math.pow(.92,dt/16);frame=requestAnimationFrame(tick);};
+    if(Math.abs(speed)>.05)frame=requestAnimationFrame(tick);
+  },{capture:true,passive:false});
+  tabs.addEventListener('touchcancel',()=>{active=null;stop();ignoreClickUntil=Date.now()+700;},{capture:true,passive:true});
+  tabs.addEventListener('click',e=>{
+    if(!enabled()||e.target!==tabs)return;
+    if(Date.now()<ignoreClickUntil){e.preventDefault();return;}
+    hit(e.clientX,e.clientY)?.click();
+  });
+}
+
 function renderShell() {
   const member = state.me?.member ?? {};
   const install = el("button", {
@@ -385,6 +450,7 @@ function renderShell() {
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
   const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
+  enableNavSwipe(tabs);
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
   const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
   const aiView=el("section",{id:"view-ai",role:"tabpanel","aria-labelledby":"tab-ai",hidden:true});
@@ -403,7 +469,7 @@ function renderShell() {
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
   const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
-  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V4.0 | Không gian biên tập"}), header, tabs, wrap);
+  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V4.3 | NAV 05"}), header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
   relaunch.mount(relaunchView);
