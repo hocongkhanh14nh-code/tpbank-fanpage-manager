@@ -6,11 +6,13 @@ import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
 import { BRAND_LOGO } from "./brand-logo.js";
+import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
+const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
-const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","settings"];
+const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","care","settings"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -29,7 +31,7 @@ const EDITOR_ROLES = ["owner", "admin", "editor"];
 const SUBMITTABLE = ["idea", "draft", "rejected"];
 const FILTERS = [
   ["pending_approval", "Chờ duyệt"], ["draft", "Nháp"], ["rejected", "Bị từ chối"],
-  ["approved", "Đã duyệt"], ["published", "Đã đăng"], ["", "Tất cả"],
+  ["approved", "Đã duyệt"], ["published", "Đã đăng"], ["archived","Lưu trữ"], ["", "Tất cả"],
 ];
 const MIN_WARNING_NOTE = 10; // khớp quy tắc COMPLIANCE_NOTE_REQUIRED của máy chủ
 const MIN_REJECT_NOTE = 10;  // quy tắc của giao diện: từ chối phải có lý do cụ thể
@@ -214,7 +216,7 @@ async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes)invalidateReads();
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes)invalidateReads();}
@@ -361,7 +363,7 @@ function renderShell() {
         width: "104",
         decoding: "async",
       }),
-      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V3.6" }))),
+      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V3.7" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
@@ -369,11 +371,12 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],...(role()==="owner"?[["care","Chăm sóc KH AI"]]:[]),["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
   const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
   const aiView=el("section",{id:"view-ai",role:"tabpanel","aria-labelledby":"tab-ai",hidden:true});
+  const careView=el("section",{id:"view-care",role:"tabpanel","aria-labelledby":"tab-care",hidden:true});
   const settingsView=el("section",{id:"view-settings",role:"tabpanel","aria-labelledby":"tab-settings",hidden:true});
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-review" },
     el("div",{id:"editor-head",class:"workspace-heading"}),
@@ -387,8 +390,8 @@ function renderShell() {
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,settingsView,relaunchView);
-  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V3.6 | Không gian biên tập"}), header, tabs, wrap);
+  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
+  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V3.7 | Không gian biên tập"}), header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
   relaunch.mount(relaunchView);
@@ -416,6 +419,7 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
+  if(state.view==="care"){const target=document.getElementById("view-care");if(role()!=="owner"){target.textContent="Chỉ Owner được truy cập.";return;}return renderCare({el,target,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});}
   if(state.view==="settings")return renderWorkspaceSettings();
 }
 async function openInReview(id) {
@@ -734,7 +738,9 @@ function renderDetail() {
     lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
     lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
     renderDraftEditor(item),
-    renderActions(item, c.level, str(c.data?.notes))));
+    policyPanel(el,item),
+    renderActions(item, c.level, str(c.data?.notes)),
+    role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
 function renderDraftEditor(item) {
