@@ -1,7 +1,7 @@
-name: V3.8 Meta readiness regression
+name: V4.0 AI care automation regression
 on:
   push:
-    branches: ["release/v39-media-ingest"]
+    branches: ["release/v40-care-automation"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/v39-media-ingest'
+    if: github.ref == 'refs/heads/release/v40-care-automation'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -20,7 +20,7 @@ jobs:
           python-version: '3.12'
       - name: JavaScript syntax
         run: |
-          for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js care-policy.js care-center.js media-v39.js media-v39-policy.js sw.js; do
+          for f in app.js brand-logo.js calendar.js config.js facebook.js relaunch.js care-policy.js care-center.js media-v39.js media-v39-policy.js auto-control.js sw.js; do
             node --input-type=module --check < "$f"
           done
       - name: Owner policy tests
@@ -31,6 +31,8 @@ jobs:
         run: node tests/webhook_v38.mjs
       - name: Original media policy tests
         run: node tests/media_v39.mjs
+      - name: Automation policy and Meta mock tests
+        run: node tests/automation_v40.mjs
       - name: Browser setup
         run: |
           python -m pip install playwright==1.57.0
