@@ -14,7 +14,7 @@ export function lifecyclePanel({el,item,call,onChanged}){
  const panel=el("section",{class:"workspace-card",id:"lifecycle-actions"},el("h3",{text:"Điều hành bài viết"}),el("p",{class:"hint",text:"Giữ nguyên nội dung và hình ảnh. Bài đã hẹn giờ bên ngoài cần xác minh trước khi thay đổi trạng thái."}));
  const buttons=el("div",{class:"row"});
  const lock=v=>{busy=v;for(const b of panel.querySelectorAll("button"))b.disabled=v||b.dataset.alwaysDisabled==="true";};
- const load=async()=>{try{const r=await call("lifecycle_history",{id:item.id});if(!panel.isConnected)return;history.replaceChildren(...((r.items||[]).length?r.items.map(x=>el("p",{class:"hint",text:new Date(x.created_at).toLocaleString("vi-VN")+" · "+(ACTIONS.find(a=>a[0]===x.action)?.[1]||x.action)+" · "+x.reason)): [el("p",{class:"hint",text:"Chưa có lịch sử hủy / khôi phục V3.7."})]));}catch(e){if(panel.isConnected)history.textContent=e.message;}};
+ const load=async()=>{try{const r=await call("lifecycle_history",{id:item.id});if(!panel.isConnected)return;history.replaceChildren(...((r.items||[]).length?r.items.map(x=>el("p",{class:"hint",text:new Date(x.created_at).toLocaleString("vi-VN")+" · "+(ACTIONS.find(a=>a[0]===x.action)?.[1]||x.action)+" · "+x.reason})): [el("p",{class:"hint",text:"Chưa có lịch sử hủy / khôi phục V3.7."})]));}catch(e){if(panel.isConnected)history.textContent=e.message;}};
  for(const [action,label,desc] of ACTIONS){
   if(item.status==="archived"&&action!=="restore_post"||item.status!=="archived"&&action==="restore_post")continue;
   const disabled=item.status==="scheduled"||(action==="cancel_schedule"&&!item.scheduled_at);
