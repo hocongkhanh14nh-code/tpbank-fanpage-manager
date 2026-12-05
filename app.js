@@ -418,7 +418,8 @@ async function openInReview(id) {
   if(state.selectedId===id)document.getElementById("layout")?.classList.add("show-detail");
 }
 function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:title}),el("p",{class:"hint",text:sub})),action);}
-function itemRow(item){return el("button",{class:"workspace-row",type:"button",onclick:()=>openInReview(item.id)},el("div",{class:"workspace-thumb",text:Array.isArray(item.media_assets)&&item.media_assets.length?"IMG":"TXT"}),el("div",{class:"workspace-grow"},el("strong",{text:str(item.title)||"(Chưa có tiêu đề)"}),el("small",{text:fmtDate(item.scheduled_at)})),el("span",{class:"badge st-"+item.status,text:STATUS[item.status]||item.status}));}
+function mediaAssets(item){let assets=item?.media_assets;if(typeof assets==="string"){try{assets=JSON.parse(assets);}catch{return [];}}return Array.isArray(assets)?assets.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)):[];}
+function itemRow(item){return el("button",{class:"workspace-row",type:"button",onclick:()=>openInReview(item.id)},el("div",{class:"workspace-thumb",text:mediaAssets(item).length?"IMG":"TXT"}),el("div",{class:"workspace-grow"},el("strong",{text:str(item.title)||"(Chưa có tiêu đề)"}),el("small",{text:fmtDate(item.scheduled_at)})),el("span",{class:"badge st-"+item.status,text:STATUS[item.status]||item.status}));}
 function retryPanel(target,err,fn){target.replaceChildren(el("div",{class:"alert alert-error",role:"alert",text:err.message}),el("button",{class:"btn btn-ghost",type:"button",text:"Thử lại",onclick:()=>{invalidateReads();fn();}}));}
 async function renderOverview(){
   const target=document.getElementById("view-dashboard");const epoch=sessionEpoch;
@@ -442,8 +443,8 @@ async function renderMediaWorkspace(){
   try{
     const list=await api("list_content");
     if(epoch!==sessionEpoch||state.view!=="media"||!target.isConnected)return;
-    const rows=(Array.isArray(list.items)?list.items:[]).filter(i=>Array.isArray(i.media_assets)&&i.media_assets.length);
-    const cards=rows.map(i=>{const preview=el("div",{hidden:true});const btn=el("button",{class:"btn btn-ghost",type:"button",text:"Xem ảnh",onclick:()=>{preview.replaceChildren(renderImagePreview(i,parseMeta(i.metadata)));preview.hidden=false;btn.disabled=true;}});return el("article",{class:"workspace-card"},el("h3",{text:str(i.title)}),el("p",{class:"hint",text:i.media_assets.length+" tài nguyên"}),el("div",{class:"row"},btn,el("button",{class:"btn btn-ghost",type:"button",text:"Mở bài",onclick:()=>openInReview(i.id)})),preview);});
+    const rows=(Array.isArray(list.items)?list.items:[]).filter(i=>mediaAssets(i).length);
+    const cards=rows.map(i=>{const preview=el("div",{hidden:true});const btn=el("button",{class:"btn btn-ghost",type:"button",text:"Xem ảnh",onclick:()=>{preview.replaceChildren(renderImagePreview(i,parseMeta(i.metadata)));preview.hidden=false;btn.disabled=true;}});return el("article",{class:"workspace-card"},el("h3",{text:str(i.title)}),el("p",{class:"hint",text:mediaAssets(i).length+" tài nguyên"}),el("div",{class:"row"},btn,el("button",{class:"btn btn-ghost",type:"button",text:"Mở bài",onclick:()=>openInReview(i.id)})),preview);});
     target.replaceChildren(viewHeading("Hình ảnh","Ảnh riêng tư được tải theo yêu cầu; không đưa URL ký vào bộ nhớ lưu trữ."),renderMediaImport(),el("div",{class:"workspace-media"},cards.length?cards:el("p",{class:"empty",text:"Chưa có tài nguyên ảnh."})));
   }catch(e){if(epoch===sessionEpoch&&state.view==="media"&&target.isConnected)retryPanel(target,e,renderMediaWorkspace);}
 }
@@ -585,8 +586,7 @@ function renderPrivateImage(item, asset) {
   return box;
 }
 function renderImagePreview(item, meta) {
-  let assets = item.media_assets;
-  if (typeof assets === "string") { try { assets = JSON.parse(assets); } catch { assets = []; } }
+  const assets = mediaAssets(item);
   const privateAssets = Array.isArray(assets) ? assets.filter(x=>x?.bucket==="fanpage-draft-media"&&x?.path) : [];
   const candidates = [
     ...(Array.isArray(assets) ? assets.filter(x=>!privateAssets.includes(x)) : []),
