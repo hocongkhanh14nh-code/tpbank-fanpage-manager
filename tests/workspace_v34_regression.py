@@ -74,6 +74,10 @@ class TestWorkspace(unittest.TestCase):
             if a=="history":return ok({"settings":self.auto_logs,"replies":[]})
             if a=="meta_diagnostics":return ok({"verified":True,"app_subscribed":True,"fields":["feed","messages"]})
             if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
+        if url.endswith("/fanpage-publish-v43"):
+            if self.role!="owner":return ok({"error":"forbidden"},403)
+            if a=="preflight":return ok({"mode":"preview_read_only","ready":True,"errors":[],"review_exception":True,"confirmed":False,"live_enabled":False,"remote":"clear","images_verified":1,"images_expected":1,"sent":False})
+            return ok({"error":"not allowed"},403)
         if url.endswith("/fanpage-care-v37"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="schedule_diagnostics":return ok({"verified":True,"has_more":False,"items":[],"read_only":True})
@@ -345,5 +349,15 @@ class TestWorkspace(unittest.TestCase):
         self.page.get_by_role("button",name="Đối soát lịch Facebook",exact=True).click()
         expect(self.page.locator("#publishing-v43")).to_contain_text("Không tìm thấy bài cùng giờ")
         self.assertEqual(self.items[-1]["status"],"approved")
+        self.assertFalse(any(a in ["publish","schedule","schedule_content","review_content","save_content"] for _,a,_ in self.calls))
+    def test_publishing_preflight_no_live_send(self):
+        self.items.append({"id":"8","title":"QA kiểm tra lịch","body":"Synthetic approved","status":"approved","metadata":{},"media_assets":[],"scheduled_at":"2027-01-01T12:30:00Z","updated_at":"2026-12-06T00:00:00Z","tags":[]})
+        self.login();self.tab("review");self.page.get_by_role("button",name="Đã duyệt",exact=True).first.click();self.select("8")
+        self.page.locator("#publish-preflight").click()
+        expect(self.page.locator("#publish-preflight-status")).to_contain_text("Điều kiện kỹ thuật sơ bộ: ĐẠT")
+        expect(self.page.locator("#publish-preflight-status")).to_contain_text("1/1")
+        expect(self.page.locator("#publish-preflight-status")).to_contain_text("Chưa gửi bài hoặc hẹn giờ")
+        self.assertEqual(self.items[-1]["status"],"approved")
+        self.assertEqual(sum(a=="preflight" for _,a,_ in self.calls),1)
         self.assertFalse(any(a in ["publish","schedule","schedule_content","review_content","save_content"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)
