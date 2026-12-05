@@ -12,7 +12,7 @@ const TITLE_MAX = 200;
 const BODY_MAX = 8000;
 
 export function createCalendar(deps) {
-  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview } = deps;
+  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor } = deps;
   const TZ = config.timeZone;
   const OFFSET = config.utcOffset || "+07:00";
   const TARGET = Number(config.weeklyTarget) || 5;
@@ -390,6 +390,13 @@ export function createCalendar(deps) {
       : item.status === "scheduled" ? "Bài đã hẹn giờ trên Facebook: không sửa hoặc đổi ngày ở đây."
       : item.status === "archived" ? "Bài đã lưu trữ. Khôi phục về Nháp nếu muốn sửa hoặc xếp lịch lại." : "";
 
+    const mediaHost = el("div", {id:"ed-image-preview"});
+    const imageHint = el("p",{class:"hint",role:"status"});
+    let imageItem = item;
+    const showImages = () => { const count = calendarImageCount?.(imageItem) || 0; imageHint.textContent=count?`${count} ảnh riêng tư đã gắn — xem ảnh gốc bên dưới.`:"Chưa có ảnh riêng tư hợp lệ. Hãy kiểm tra và bổ sung ảnh trước khi gửi duyệt."; mediaHost.replaceChildren(renderCalendarImages?.(imageItem)||el("p",{text:"Mở chi tiết bài để xem ảnh."})); };
+    const imageEditor = el("section",{class:"workspace-card",id:"ed-images"},el("h3",{text:"Hình ảnh bài đăng"}),imageHint,mediaHost);
+    showImages();
+    if(canEdit()&&ARCHIVABLE.includes(item.status)&&calendarMediaEditor){ const toggle=el("button",{class:"btn btn-ghost",type:"button",text:"Thêm ảnh gốc"}); const uploads=el("div",{hidden:true}); toggle.addEventListener("click",()=>{uploads.hidden=!uploads.hidden;if(!uploads.hidden&&!uploads.childNodes.length)uploads.append(calendarMediaEditor(imageItem,updated=>{merge(updated);imageItem={...imageItem,...updated};Object.assign(item,updated);showImages();},({ok,failed})=>toast(`Đã kiểm tra ${ok} ảnh${failed?`; ${failed} ảnh lỗi`:" hiển thị OK"}.`)));});imageEditor.append(toggle,uploads); }
     const panel = el("div", { class: "cal-drawer", role: "dialog", "aria-modal": "true", "aria-labelledby": "ed-heading" },
       el("div", { class: "cd-bar" },
         el("h2", { id: "ed-heading", text: textEditable ? "Sửa bài" : "Xem bài" }),
@@ -399,7 +406,7 @@ export function createCalendar(deps) {
       lockedWhy ? el("div", { class: "alert alert-info", text: lockedWhy }) : null,
       el("div", { class: "field" }, el("label", { for: "ed-title", text: "Tiêu đề" }), titleIn),
       el("div", { class: "field" }, el("label", { for: "ed-body", text: "Nội dung bài (gồm hashtag)" }), bodyIn),
-      counter,
+      counter, imageEditor,
       el("div", { class: "field" },
         el("label", { for: "ed-date", text: "Ngày giờ đăng dự kiến (giờ Việt Nam)" }), dateIn,
         (canEdit() && MOVABLE.includes(item.status)) ? el("div", { class: "row" }, clearDate) : null),
