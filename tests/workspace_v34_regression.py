@@ -19,7 +19,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
+        self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -74,6 +74,27 @@ class TestWorkspace(unittest.TestCase):
             if a=="history":return ok({"settings":self.auto_logs,"replies":[]})
             if a=="meta_diagnostics":return ok({"verified":True,"app_subscribed":True,"fields":["feed","messages"]})
             if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
+        if url.endswith("/fanpage-publish-qa-v44"):
+            if self.role!="owner":return ok({"error":"forbidden"},403)
+            m={"mode":"synthetic_qa_only","live_enabled":False,"real_meta_writes":0}
+            if a=="list":return ok({**m,"items":self.qa_jobs})
+            if a=="create":
+                j={"id":"qa-"+str(len(self.qa_jobs)+1),"state":"draft","scenario":b["scenario"],"revision":0,"attempts":0,"scheduled_at":"2027-01-01T12:30:00Z","remote_id":None}
+                self.qa_jobs.insert(0,j);return ok({**m,"item":j})
+            j=next((j for j in self.qa_jobs if j["id"]==b.get("id")),None)
+            if not j:return ok({"error":"not found"},404)
+            if a=="history":return ok({**m,"items":[{"state":j["state"],"detail":"QA only"}]})
+            if b.get("revision")!=j["revision"]:return ok({"error":"stale"},409)
+            if a=="approve" and j["state"]=="draft":
+                j["attempts"]=1;j["revision"]+=1
+                j["state"]={"normal":"scheduled","lost_response":"uncertain","rejected":"blocked"}[j["scenario"]]
+                if j["state"]=="scheduled":j["remote_id"]="QA-"+j["id"]
+            elif a=="advance" and j["state"]=="scheduled":j["advanced"]=True
+            elif a=="sync" and j["state"]=="uncertain":j["state"]="scheduled";j["remote_id"]="QA-"+j["id"];j["revision"]+=1
+            elif a=="sync" and j["state"]=="scheduled" and j.get("advanced"):j["state"]="published";j["revision"]+=1
+            elif a=="cancel" and j["state"]=="scheduled":j["state"]="cancelled";j["revision"]+=1
+            else:return ok({"error":"locked"},409)
+            return ok({**m,"item":j})
         if url.endswith("/fanpage-publish-v43"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="preflight":return ok({"mode":"preview_read_only","ready":True,"errors":[],"review_exception":True,"confirmed":False,"live_enabled":False,"remote":"clear","images_verified":1,"images_expected":1,"sent":False})
@@ -359,5 +380,24 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#publish-preflight-status")).to_contain_text("Chưa gửi bài hoặc hẹn giờ")
         self.assertEqual(self.items[-1]["status"],"approved")
         self.assertEqual(sum(a=="preflight" for _,a,_ in self.calls),1)
+        self.assertFalse(any(a in ["publish","schedule","schedule_content","review_content","save_content"] for _,a,_ in self.calls))
+    def test_publish_qa_lifecycle(self):
+        self.login();self.tab("care")
+        expect(self.page.locator("#publish-qa-v44")).to_contain_text("DỮ LIỆU GIẢ LẬP")
+        self.page.locator("#qa-create").click()
+        self.page.locator("#qa-approve-qa-1").click()
+        expect(self.page.locator('[data-qa-id="qa-1"]')).to_contain_text("Đã hẹn giờ mô phỏng")
+        self.page.locator("#qa-advance-qa-1").click()
+        self.page.locator("#qa-sync-qa-1").click()
+        expect(self.page.locator('[data-qa-id="qa-1"]')).to_contain_text("Đã đăng mô phỏng")
+        self.page.locator("#qa-publish-scenario").select_option("lost_response")
+        self.page.locator("#qa-create").click()
+        self.page.locator("#qa-approve-qa-2").click()
+        expect(self.page.locator('[data-qa-id="qa-2"]')).to_contain_text("Cần đối soát")
+        expect(self.page.locator("#qa-approve-qa-2")).to_have_count(0)
+        self.page.locator("#qa-sync-qa-2").click()
+        self.page.locator("#qa-cancel-qa-2").click()
+        expect(self.page.locator('[data-qa-id="qa-2"]')).to_contain_text("Đã hủy mô phỏng")
+        self.assertEqual([j["attempts"] for j in self.qa_jobs],[1,1])
         self.assertFalse(any(a in ["publish","schedule","schedule_content","review_content","save_content"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)
