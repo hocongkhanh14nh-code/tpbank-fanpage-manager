@@ -1,7 +1,7 @@
-name: V3.4 Release regression
+name: V3.5 Hybrid regression
 on:
   push:
-    branches: ["release/modern-workspace-v34"]
+    branches: ["release/modern-workspace-v35-hybrid"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/modern-workspace-v34'
+    if: github.ref == 'refs/heads/release/modern-workspace-v35-hybrid'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
