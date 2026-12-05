@@ -1,7 +1,7 @@
 name: V3.8 Meta readiness regression
 on:
   push:
-    branches: ["release/v38-meta-readiness"]
+    branches: ["release/v38-care-oauth-permissions"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/v38-meta-readiness'
+    if: github.ref == 'refs/heads/release/v38-care-oauth-permissions'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
