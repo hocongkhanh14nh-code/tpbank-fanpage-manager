@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {classify,scanPost,validSource,transition} from "./policy.js";
+import {verificationToken} from "./signature.js";
 const originAllowed="https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
@@ -48,18 +49,40 @@ Deno.serve(async(req:Request)=>{
  const raw=await req.text();if(raw.length>20000)return reply(413,{error:"Yêu cầu quá lớn."});
  let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID")}
  if(!b||typeof b!=="object"||Array.isArray(b))throw Error("INVALID");
- if(!["care_status","knowledge_list","knowledge_save","knowledge_revoke","care_test","care_history","lifecycle_history","cancel_approval","cancel_schedule","archive_post","restore_post"].includes(b.action))throw Error("ACTION_NOT_ALLOWED");
+ if(!["care_status","webhook_setup","webhook_history","schedule_diagnostics","knowledge_list","knowledge_save","knowledge_revoke","care_test","care_history","lifecycle_history","cancel_approval","cancel_schedule","archive_post","restore_post"].includes(b.action))throw Error("ACTION_NOT_ALLOWED");
  const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
  if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
  const user=await auth.json();if(typeof user.id!=="string"||!uuid.test(user.id))return reply(401,{error:"Phiên không hợp lệ."});
  const result=await sql().begin(async(tx:any)=>{
  const [owner]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR UPDATE`;
  if(owner?.role!=="owner"||owner.is_active!==true)throw Error("FORBIDDEN");
+ if(b.action==="webhook_setup"){
+ const token=await verificationToken(Deno.env.get("META_APP_SECRET")||"");
+ if(!token)throw Error("UNAVAILABLE");
+ return {callback_url:url+"/functions/v1/fanpage-webhook-v38",verify_token:token,fields:["messages","feed"],outgoing_enabled:false};
+ }
+ if(b.action==="webhook_history"){
+ return {items:await tx`SELECT channel,category,outcome,received_at FROM fanpage_preview_v37.webhook_receipts WHERE received_at>=now()-interval '7 days' ORDER BY received_at DESC LIMIT 100`};
+ }
+ if(b.action==="schedule_diagnostics"){
+ const acc=await account(tx);
+ if(!acc||!/^[0-9]+$/.test(acc.external_page_id)||!/^v\d+\.\d+$/.test(graphVersion))throw Error("META_UNVERIFIED");
+ const [v]=await tx`SELECT fanpage.vault_get(${acc.token_vault_id}::uuid) AS token`;
+ if(!v?.token)throw Error("META_UNVERIFIED");
+ const u=new URL("https://graph.facebook.com/"+graphVersion+"/"+acc.external_page_id+"/scheduled_posts");
+ u.searchParams.set("fields","id,is_published,scheduled_publish_time,message");u.searchParams.set("limit","50");
+ const r=await fetch(u,{headers:{Authorization:"Bearer "+v.token},signal:AbortSignal.timeout(6500)});
+ if(!r.ok)throw Error("META_UNVERIFIED");
+ const d=await r.json();if(!Array.isArray(d?.data)||d.error)throw Error("META_UNVERIFIED");
+ return {verified:true,has_more:!!d.paging?.next,items:d.data.slice(0,50).map((x:any)=>({id:String(x.id||""),is_published:x.is_published===true?true:x.is_published===false?false:null,scheduled_publish_time:x.scheduled_publish_time??null,message:typeof x.message==="string"?x.message.slice(0,160):""})),read_only:true};
+ }
  if(b.action==="care_status"){
  const acc=await account(tx);const granted=Array.isArray(acc?.granted_scopes)?acc.granted_scopes:[];
  const [stats]=await tx`SELECT count(*)::int AS total,count(*) FILTER(WHERE outcome='template_draft')::int AS template,count(*) FILTER(WHERE outcome='handoff')::int AS handoff FROM fanpage_preview_v37.care_test_events`;
  const [knowledge]=await tx`SELECT count(*)::int AS total,count(*) FILTER(WHERE active AND valid_from<=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AND valid_until>=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)::int AS effective FROM fanpage_preview_v37.knowledge`;
- return {connected:!!acc,missing_scopes:careScopes.filter(s=>!granted.includes(s)),webhook_verified:false,auto_reply:false,groq_enabled:false,mode:"preview_synthetic_only",stats,knowledge};
+ const [verified]=await tx`SELECT verified_at FROM fanpage_preview_v37.webhook_checks WHERE id=true`;
+ const [receipts]=await tx`SELECT count(*)::int AS total,count(*) FILTER(WHERE channel='messenger')::int AS messenger,count(*) FILTER(WHERE channel='comment')::int AS comments FROM fanpage_preview_v37.webhook_receipts WHERE received_at>=now()-interval '7 days'`;
+ return {connected:!!acc,missing_scopes:careScopes.filter(s=>!granted.includes(s)),webhook_verified:!!verified,webhook_verified_at:verified?.verified_at||null,webhook_receipts:receipts,webhook_configured:!!Deno.env.get("META_APP_SECRET"),groq_key_configured:!!Deno.env.get("GROQ_API_KEY"),auto_reply:false,groq_enabled:false,mode:"preview_receive_only",stats,knowledge};
  }
  if(b.action==="knowledge_list")return {items:await tx`SELECT id,question,answer,source_url,valid_from::text,valid_until::text,active,created_at FROM fanpage_preview_v37.knowledge ORDER BY created_at DESC LIMIT 200`};
  if(b.action==="knowledge_save"){
