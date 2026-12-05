@@ -292,6 +292,7 @@ async function startApp() {
 function role() { return state.me?.member?.role ?? ""; }
 function canApprove() { return APPROVER_ROLES.includes(role()); }
 function canSubmit() { return EDITOR_ROLES.includes(role()); }
+function canSelfApprove() { return canApprove() && canSubmit() && state.me?.permissions?.self_approve === true; }
 
 const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
@@ -523,7 +524,56 @@ function renderDetail() {
     str(item.source_notes) ? el("div", { class: "sources", text: str(item.source_notes) }) : null,
     lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
     lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
+    renderDraftEditor(item),
     renderActions(item, c.level, str(c.data?.notes))));
+}
+
+function renderDraftEditor(item) {
+  if (!canSubmit() || !["idea", "draft", "rejected", "pending_approval"].includes(item.status)) return null;
+  const box = el("div", { class: "actions" });
+  const edit = el("button", { class: "btn btn-primary", type: "button", "data-action": "edit-draft", text: "Chỉnh sửa bản nháp" });
+  const title = el("input", { id: "draft-title", type: "text", maxlength: "200", value: str(item.title) });
+  const body = el("textarea", { id: "draft-body", maxlength: "8000", rows: "12" });
+  body.value = str(item.body);
+  const error = el("div", { class: "alert alert-error", role: "alert", hidden: true });
+  const save = el("button", { class: "btn btn-primary", type: "button", "data-action": "save-draft", text: "Lưu bản nháp" });
+  const cancel = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ" });
+  const form = el("div", { class: "confirm", hidden: true },
+    el("label", { for: "draft-title", text: "Tiêu đề" }), title,
+    el("label", { for: "draft-body", text: "Nội dung bài viết" }), body,
+    el("p", { class: "hint", text: "Sửa nội dung sẽ đưa bài về Nháp và yêu cầu kiểm tra lại tuân thủ. Hình ảnh, hashtag và ngày đăng dự kiến được giữ nguyên." }),
+    el("div", { class: "row" }, save, cancel), error);
+  const toggle = (editing) => {
+    form.hidden = !editing; edit.hidden = editing;
+    const actions = box.nextElementSibling;
+    if (actions) actions.hidden = editing;
+  };
+  edit.addEventListener("click", () => { toggle(true); title.focus(); });
+  cancel.addEventListener("click", () => { title.value = str(item.title); body.value = str(item.body); error.hidden = true; toggle(false); });
+  save.addEventListener("click", async () => {
+    error.hidden = true;
+    const nextTitle = title.value.trim(), nextBody = body.value.trim();
+    if (!nextTitle || !nextBody || nextTitle.length > 200 || nextBody.length > 8000) {
+      error.textContent = "Nhập tiêu đề và nội dung hợp lệ (tối đa 200 và 8.000 ký tự)."; error.hidden = false; return;
+    }
+    if (nextTitle === str(item.title) && nextBody === str(item.body)) { toggle(false); return; }
+    save.disabled = cancel.disabled = true;
+    try {
+      const result = await api("save_content", { id: item.id, title: nextTitle, body: nextBody,
+        content_type: item.content_type || "post", tags: Array.isArray(item.tags) ? item.tags : [],
+        scheduled_at: item.scheduled_at ?? null, submit: false });
+      mergeItem(result.item);
+      state.filter = "draft"; state.selectedId = item.id; renderFilters();
+      toast("Đã lưu bản nháp. Kiểm tra tuân thủ trước khi duyệt.");
+      await refresh();
+    } catch (err) {
+      if (err.status === 401) return;
+      error.textContent = err.message; error.hidden = false;
+      save.disabled = cancel.disabled = false;
+    }
+  });
+  box.append(edit, form);
+  return box;
 }
 
 function renderActions(item, level, warningText = "") {
@@ -591,19 +641,20 @@ function renderActions(item, level, warningText = "") {
         yes.disabled = true; no.disabled = true; send.disabled = true;
         try {
           const res = await api("submit_content", { id: item.id });
-          toast("Đã gửi duyệt. Người duyệt sẽ thấy bài ở mục Chờ duyệt.");
+          toast(canSelfApprove() ? "Đã gửi. Anh có thể duyệt ngay." : "Đã gửi duyệt. Người duyệt sẽ thấy bài ở mục Chờ duyệt.");
           mergeItem(res.item);
+          if (canSelfApprove()) { state.filter = "pending_approval"; state.selectedId = item.id; renderFilters(); }
           await refresh();
         } catch (err) {
           if (err.status === 401) return;
           confirmBox.hidden = true; send.disabled = false; showError(err.message);
         }
       });
-      confirmBox.replaceChildren(el("div", { text: "Gửi bài này cho người duyệt? Bạn sẽ không duyệt được chính bài mình đã gửi." }), el("div", { class: "row" }, yes, no));
+      confirmBox.replaceChildren(el("div", { text: canSelfApprove() ? "Gửi bài sang Chờ duyệt? Bạn có thể tự duyệt sau khi kiểm tra tuân thủ." : "Gửi bài này cho người duyệt? Bạn sẽ không duyệt được chính bài mình đã gửi." }), el("div", { class: "row" }, yes, no));
       confirmBox.hidden = false;
     });
     box.append(el("div", { class: "row" }, send), confirmBox, error,
-      el("p", { class: "hint", text: "Muốn sửa nội dung hoặc đổi ngày đăng? Mở tab “Lịch đăng”, bấm vào bài. Hoặc nhắn Claude trong cuộc trò chuyện." }));
+      el("p", { class: "hint", text: canSelfApprove() ? "Bạn có quyền gửi và tự duyệt bài. Để đổi ngày đăng, mở tab Lịch đăng." : "Bạn có thể chỉnh sửa bản nháp ngay tại đây hoặc đổi ngày đăng trong tab Lịch đăng." }));
     return box;
   }
 
