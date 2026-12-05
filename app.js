@@ -7,12 +7,14 @@ import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
 import { BRAND_LOGO } from "./brand-logo.js";
 import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
+import {automationPanel} from "./auto-control.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets,validAsset} from "./media-v39-policy.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
+const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
 const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","care","settings"];
@@ -366,7 +368,7 @@ function renderShell() {
         width: "104",
         decoding: "async",
       }),
-      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V3.9" }))),
+      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V4.0" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
@@ -374,7 +376,7 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],...(role()==="owner"?[["care","Chăm sóc KH AI"]]:[]),["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["review","Phê duyệt"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["posts","Bài đăng"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
   const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
@@ -394,7 +396,7 @@ function renderShell() {
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
   const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
-  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V3.9 | Không gian biên tập"}), header, tabs, wrap);
+  mount(el("div",{class:"release-strip",text:"FANPAGE MANAGER · V4.0 | Không gian biên tập"}), header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
   relaunch.mount(relaunchView);
@@ -422,7 +424,7 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
-  if(state.view==="care"){const target=document.getElementById("view-care");if(role()!=="owner"){target.textContent="Chỉ Owner được truy cập.";return;}return renderCare({el,target,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});}
+  if(state.view==="care"){const target=document.getElementById("view-care");if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}const controls=automationPanel({el,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});if(role()!=="owner"){target.replaceChildren(controls);return;}return renderCare({el,target,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});}
   if(state.view==="settings")return renderWorkspaceSettings();
 }
 async function openInReview(id) {
