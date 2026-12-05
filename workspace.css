@@ -154,3 +154,23 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
   .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){#app>.tabs{scroll-snap-type:none}}
+
+/* V4.3 Premium Banking mobile touch fix — keep native horizontal scrolling.
+   No snap, no shrinking of tabs; touch gestures remain with the scroll container. */
+@media(max-width:760px){
+  #app>.tabs{
+    width:auto;max-width:100%;box-sizing:border-box;
+    display:flex;flex-flow:row nowrap;justify-content:flex-start;
+    overflow-x:scroll;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;touch-action:pan-x;
+    overscroll-behavior-x:contain;scroll-snap-type:none;scroll-behavior:auto;
+    padding-left:max(5px,env(safe-area-inset-left));
+    padding-right:max(5px,env(safe-area-inset-right));
+    scrollbar-width:thin;
+  }
+  #app>.tabs .tab{
+    flex:0 0 auto;touch-action:pan-x;scroll-snap-align:none;
+    -webkit-user-select:none;user-select:none;
+  }
+  #app>.tabs .tab::before{pointer-events:none}
+}
