@@ -35,7 +35,9 @@ export function automationPanel({el,call}){
  }
  async function log(){
  try{const r=await call("history");if(!alive())return;
- history.replaceChildren(el("h4",{text:"Lịch sử bật/tắt"}),...((r.settings||[]).length?r.settings.map(x=>el("p",{class:"hint",text:time(x.created_at)+" · "+Object.keys(labels).filter(k=>x.previous[k]!==x.next[k]).map(k=>labels[k]+": "+(x.next[k]?"BẬT":"TẮT")).join(" · ")):[el("p",{class:"hint",text:"Chưa thay đổi cài đặt."})]),el("h4",{text:"Nhật ký phản hồi (7 ngày)"}),...((r.replies||[]).length?r.replies.map(x=>el("p",{class:"hint",text:time(x.created_at)+" · "+channel(x.channel)+" · "+(states[x.state]||x.state)+" · "+x.reason+(x.meta_code?" · Meta "+x.meta_code:"")})):[el("p",{class:"hint",text:"Chưa có sự kiện V4.0."})]));
+ const changes=(r.settings||[]).map(x=>el("p",{class:"hint",text:time(x.created_at)+" · "+Object.keys(labels).filter(k=>x.previous[k]!==x.next[k]).map(k=>labels[k]+": "+(x.next[k]?"BẬT":"TẮT")).join(" · ")}));
+ const replies=(r.replies||[]).map(x=>el("p",{class:"hint",text:time(x.created_at)+" · "+channel(x.channel)+" · "+(states[x.state]||x.state)+" · "+x.reason+(x.meta_code?" · Meta "+x.meta_code:"")}));
+ history.replaceChildren(el("h4",{text:"Lịch sử bật/tắt"}),...(changes.length?changes:[el("p",{class:"hint",text:"Chưa thay đổi cài đặt."})]),el("h4",{text:"Nhật ký phản hồi (7 ngày)"}),...(replies.length?replies:[el("p",{class:"hint",text:"Chưa có sự kiện V4.0."})]));
  }catch(e){if(alive())history.textContent=e.message;}
  }
  async function inspect(){
