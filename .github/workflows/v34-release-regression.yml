@@ -1,7 +1,7 @@
-name: V4.1 production compatibility regression
+name: V4.2 calendar image regression
 on:
   push:
-    branches: ["release/v41-production-compat"]
+    branches: ["release/v42-calendar-images"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.ref == 'refs/heads/release/v41-production-compat'
+    if: github.ref == 'refs/heads/release/v42-calendar-images'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
