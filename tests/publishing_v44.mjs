@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {next,canReserve,verifiedRemote,isTerminal} from "../supabase/functions/fanpage-publish-qa-v44/workflow.js";
+let n=0;const eq=(a,b)=>{assert.equal(a,b);n++},bad=(f)=>{assert.throws(f);n++};
+eq(next("draft","approve"),"sending");eq(next("sending","accepted","scheduled"),"scheduled");eq(next("sending","ambiguous"),"uncertain");eq(next("sending","rejected"),"blocked");
+eq(next("uncertain","reconcile","scheduled"),"scheduled");eq(next("scheduled","reconcile","published"),"published");eq(next("scheduled","reconcile",null),"uncertain");
+eq(next("scheduled","cancel"),"canceling");eq(next("canceling","cancelled","cancelled"),"cancelled");eq(next("canceling","ambiguous"),"uncertain");eq(next("uncertain","reconcile","cancelled"),"cancelled");
+for(const state of ["sending","scheduled","uncertain","published","cancelled","canceling","blocked"])bad(()=>next(state,"approve"));
+bad(()=>next("sending","accepted","published"));bad(()=>next("published","cancel"));bad(()=>next("draft","reconcile","published"));
+const now=Date.parse("2026-12-06T00:00:00Z"),j={id:"a",state:"draft",revision:2,attempts:0,scheduled_at:"2026-12-06T00:30:00Z"};
+eq(canReserve(j,2,now),true);eq(canReserve(j,1,now),false);eq(canReserve({...j,attempts:1},2,now),false);eq(canReserve(j,2,now+3600000),false);
+const remote={job_id:"a",remote_id:"QA-a",scheduled_at:j.scheduled_at,status:"scheduled"};
+eq(verifiedRemote(j,remote),"scheduled");eq(verifiedRemote(j,{...remote,status:"published"}),"published");eq(verifiedRemote(j,{...remote,job_id:"b"}),null);eq(verifiedRemote(j,{...remote,scheduled_at:"2026-12-06T00:31:00Z"}),null);eq(verifiedRemote(j,{...remote,remote_id:"123"}),null);
+eq(isTerminal("published"),true);eq(isTerminal("cancelled"),true);eq(isTerminal("uncertain"),false);
+console.log("PASS "+n+" publishing lifecycle assertions");
