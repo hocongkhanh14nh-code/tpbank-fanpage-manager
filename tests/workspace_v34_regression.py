@@ -12,7 +12,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None
+        self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -28,6 +28,29 @@ class TestWorkspace(unittest.TestCase):
         if "/auth/v1/token" in url:return ok({"access_token":"synthetic-token","refresh_token":"synthetic-refresh","expires_in":3600,"user":{"email":"qa@example.invalid"}})
         if "/auth/v1/" in url:return ok({})
         b=json.loads(r.request.post_data or "{}");a=b.get("action");self.calls.append((url.rsplit("/",1)[-1],a,b))
+        if url.endswith("/fanpage-care-v37"):
+            if self.role!="owner":return ok({"error":"forbidden"},403)
+            if a=="care_status":return ok({"connected":True,"missing_scopes":["pages_messaging"],"auto_reply":False,"stats":{"total":len(self.care_history),"template":0,"handoff":len(self.care_history)},"knowledge":{"effective":len(self.knowledge)}})
+            if a=="knowledge_list":return ok({"items":self.knowledge})
+            if a=="knowledge_save":
+                entry=dict(b,id="kb1",active=True);self.knowledge.append(entry);return ok({"item":entry})
+            if a=="knowledge_revoke":
+                self.knowledge[0]["active"]=False;return ok({"revoked":True})
+            if a=="care_history":return ok({"items":self.care_history})
+            if a=="care_test":
+                e={"category":"loan_or_rate","outcome":"handoff","channel":b["channel"],"created_at":"2026-12-06T00:00:00Z"}
+                self.care_history.append(e);return ok(dict(e,answer="Chuyển nhân viên xác minh",sent=False))
+            if a=="lifecycle_history":return ok({"items":self.lifecycle})
+            if a in ["cancel_approval","cancel_schedule","archive_post","restore_post"]:
+                if self.meta_block:return ok({"error":"Chưa xác minh được lịch Facebook"},409)
+                i=next(i for i in self.items if i["id"]==b["id"])
+                if b.get("confirm") is not True or not b.get("reason"):return ok({"error":"invalid"},400)
+                old=i["status"]
+                i["status"]={"cancel_approval":"draft","cancel_schedule":"approved","archive_post":"archived","restore_post":"draft"}[a]
+                i["scheduled_at"]=None
+                if a!="cancel_schedule":i["approved_at"]=None
+                self.lifecycle.append({"action":a,"reason":b["reason"],"previous_status":old,"created_at":"2026-12-06T00:00:00Z"})
+                return ok({"item":i})
         if url.endswith("/fanpage-owner-v36"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="owner_permissions":return ok({"owner_override":True,"manage_reviewers":True})
@@ -160,4 +183,41 @@ class TestWorkspace(unittest.TestCase):
         self.role="analyst";self.login();self.tab("ai")
         expect(self.page.locator("#hybrid-transfer")).to_have_count(0)
         self.tab("settings");expect(self.page.locator("#owner-self-approval")).to_contain_text("Không được backend cấp quyền")
+    def test_lifecycle_confirmation_and_fail_closed(self):
+        self.items.append({"id":"6","title":"Bảo duyệt 100% QA","body":"Synthetic content","status":"approved","metadata":{"compliance":{"overall":"FAIL"}},"media_assets":[{"type":"image","label":"QA"}],"tags":["qa"],"scheduled_at":"2027-01-01T12:30:00Z","approved_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"})
+        self.login();self.tab("review")
+        self.page.get_by_role("button",name="Đã duyệt",exact=True).first.click()
+        self.select("6")
+        expect(self.page.locator("#post-policy-risk")).to_contain_text("Cam kết cấp tín dụng")
+        self.page.locator('[data-lifecycle="cancel_schedule"]').click()
+        self.page.click("#lifecycle-confirm")
+        expect(self.page.locator("#lifecycle-status")).to_contain_text("Nhập lý do")
+        self.assertFalse(any(a=="cancel_schedule" for _,a,_ in self.calls))
+        self.page.fill("#lifecycle-reason","QA hủy lịch")
+        self.meta_block=True;self.page.click("#lifecycle-confirm")
+        expect(self.page.locator("#lifecycle-status")).to_contain_text("Chưa xác minh")
+        self.assertIsNotNone(self.items[-1]["scheduled_at"])
+        self.meta_block=False;self.page.click("#lifecycle-confirm")
+        expect(self.page.locator('[data-lifecycle="cancel_schedule"]')).to_be_disabled()
+        self.assertEqual(self.items[-1]["status"],"approved");self.assertIsNotNone(self.items[-1]["approved_at"])
+        self.page.locator('[data-lifecycle="archive_post"]').click();self.page.fill("#lifecycle-reason","QA lưu trữ");self.page.click("#lifecycle-confirm")
+        expect(self.page.locator('#list [data-id="6"]')).to_have_count(0)
+        self.page.get_by_role("button",name="Lưu trữ",exact=True).first.click()
+        self.select("6");self.page.locator('[data-lifecycle="restore_post"]').click();self.page.fill("#lifecycle-reason","QA khôi phục");self.page.click("#lifecycle-confirm")
+        expect(self.page.locator('#list [data-id="6"]')).to_have_count(0)
+        self.assertEqual(self.items[-1]["status"],"draft");self.assertEqual(self.items[-1]["body"],"Synthetic content");self.assertEqual(len(self.items[-1]["media_assets"]),1)
+    def test_care_knowledge_and_synthetic_only(self):
+        self.login();self.tab("care")
+        expect(self.page.locator("#care-status")).to_contain_text("Tự trả lời: TẮT")
+        expect(self.page.locator("#care-summary")).to_contain_text("pages_messaging")
+        self.page.fill("#care-question","QR là gì?");self.page.fill("#care-answer","Câu trả lời QA")
+        self.page.fill("#care-source","https://tpb.vn/");self.page.fill("#care-from","2026-12-01");self.page.fill("#care-until","2027-01-01")
+        self.page.check("#care-public-confirm");self.page.click("#care-knowledge-add")
+        expect(self.page.locator("#care-knowledge-list")).to_contain_text("QR là gì?")
+        self.page.fill("#care-test-text","Tôi muốn vay vốn");self.page.click("#care-run")
+        expect(self.page.locator("#care-test-result")).to_contain_text("Chưa gửi cho khách hàng")
+        self.assertTrue(any(a=="care_test" and b.get("synthetic") for _,a,b in self.calls))
+        self.assertFalse(any(a in ["publish","send_message","reply_comment","generate"] for _,a,_ in self.calls))
+    def test_care_hidden_non_owner(self):
+        self.role="approver";self.login();expect(self.page.locator("#tab-care")).to_have_count(0)
 if __name__=="__main__":unittest.main(verbosity=2)
