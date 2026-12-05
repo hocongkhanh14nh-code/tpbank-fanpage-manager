@@ -192,7 +192,7 @@ async function api(action, payload = {}, url = FN_URL) {
     const baseMessage = str(data?.error) || `Máy chủ báo lỗi (${res.status}).`;
     const meta = data?.meta_error && typeof data.meta_error === "object" ? data.meta_error : null;
     const metaDetails = meta
-      ? `\\nMeta code ${meta.code ?? "?"}${meta.subcode ? `/subcode ${meta.subcode}` : ""}${meta.type ? ` (${meta.type})` : ""}: ${str(meta.message).slice(0, 220)}${meta.fbtrace_id ? ` · Trace ${meta.fbtrace_id}` : ""}`
+      ? `\nMeta code ${meta.code ?? "?"}${meta.subcode ? `/subcode ${meta.subcode}` : ""}${meta.type ? ` (${meta.type})` : ""}: ${str(meta.message).slice(0, 220)}${meta.fbtrace_id ? ` · Trace ${meta.fbtrace_id}` : ""}`
       : "";
     throw new ApiError(baseMessage + metaDetails, res.status, str(data?.code));
   }
