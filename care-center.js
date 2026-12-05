@@ -1,0 +1,62 @@
+import {scanPost} from "./care-policy.js";
+const ACTIONS=[["cancel_approval","Hủy phê duyệt","Chuyển về Nháp, bỏ lịch dự kiến và hiệu lực duyệt."],["cancel_schedule","Hủy lịch đăng","Bỏ lịch dự kiến, giữ nguyên hiệu lực duyệt."],["archive_post","Hủy bài viết","Chuyển vào kho lưu trữ, không xóa nội dung hay ảnh."],["restore_post","Khôi phục bài","Chuyển về Nháp, không tự đặt lịch hay duyệt lại."]];
+const CAT={faq:"Câu trả lời chuẩn",sensitive:"Thông tin nhạy cảm",complaint:"Khiếu nại",loan_or_rate:"Vay vốn / lãi suất / phí",lead:"Nhu cầu tư vấn",interest:"Quan tâm sản phẩm",unknown:"Chưa xác minh"};
+export function policyPanel(el,item){
+ const warnings=scanPost((item.title||"")+"\n"+(item.body||""));
+ return el("section",{class:"workspace-card",id:"post-policy-risk"},el("h3",{text:"Cảnh báo nội dung Facebook / TPBank"}),el("p",{class:"hint",text:"Quét từ ngữ và mẫu câu hỗ trợ rà soát. Không phải kết luận của Meta, không bảo đảm bài được phân phối. Chính sách quảng cáo và bài hữu cơ có thể khác nhau."}),warnings.length?warnings.map(w=>el("p",{class:w.level==="HIGH"?"alert alert-error":"hint",text:w.level+" · "+w.label})):el("p",{class:"hint",text:"Không phát hiện mẫu cảnh báo hiện có; vẫn cần kiểm tra nguồn, hình ảnh và ngữ cảnh."}));
+}
+export function lifecyclePanel({el,item,call,onChanged}){
+ if(!["approved","archived","scheduled"].includes(item.status))return null;
+ const info=el("p",{role:"status",id:"lifecycle-status",class:"hint"});
+ const history=el("div",{id:"lifecycle-history"});
+ const actionBox=el("div",{class:"confirm",hidden:true});let busy=false;
+ const reason=el("textarea",{id:"lifecycle-reason",maxlength:1000,rows:3,placeholder:"Nhập lý do (tối thiểu 3 ký tự)"});
+ const panel=el("section",{class:"workspace-card",id:"lifecycle-actions"},el("h3",{text:"Điều hành bài viết"}),el("p",{class:"hint",text:"Giữ nguyên nội dung và hình ảnh. Bài đã hẹn giờ bên ngoài cần xác minh trước khi thay đổi trạng thái."}));
+ const buttons=el("div",{class:"row"});
+ const lock=v=>{busy=v;for(const b of panel.querySelectorAll("button"))b.disabled=v||b.dataset.alwaysDisabled==="true";};
+ const load=async()=>{try{const r=await call("lifecycle_history",{id:item.id});if(!panel.isConnected)return;history.replaceChildren(...((r.items||[]).length?r.items.map(x=>el("p",{class:"hint",text:new Date(x.created_at).toLocaleString("vi-VN")+" · "+(ACTIONS.find(a=>a[0]===x.action)?.[1]||x.action)+" · "+x.reason)): [el("p",{class:"hint",text:"Chưa có lịch sử hủy / khôi phục V3.7."})]));}catch(e){if(panel.isConnected)history.textContent=e.message;}};
+ for(const [action,label,desc] of ACTIONS){
+  if(item.status==="archived"&&action!=="restore_post"||item.status!=="archived"&&action==="restore_post")continue;
+  const disabled=item.status==="scheduled"||(action==="cancel_schedule"&&!item.scheduled_at);
+  const btn=el("button",{class:action==="archive_post"?"btn btn-reject":"btn btn-ghost",type:"button","data-lifecycle":action,"data-always-disabled":String(disabled),disabled:disabled||undefined,text:label,onclick:()=>{
+   if(busy)return;reason.value="";info.textContent="";
+   const yes=el("button",{class:"btn btn-primary",type:"button",id:"lifecycle-confirm",text:"Xác nhận "+label.toLowerCase(),onclick:async()=>{
+    if(busy)return;if(reason.value.trim().length<3){info.textContent="Nhập lý do tối thiểu 3 ký tự.";return;}
+    lock(true);info.textContent="Đang kiểm tra trạng thái và lịch Meta…";
+    try{const r=await call(action,{id:item.id,reason:reason.value.trim(),confirm:true,expected_updated_at:item.updated_at});if(!r.item?.id)throw Error("Chưa xác nhận thành công.");if(panel.isConnected)await onChanged(r.item,label);}
+    catch(e){if(panel.isConnected)info.textContent=e.message;}finally{if(panel.isConnected)lock(false);}
+   }});
+   actionBox.replaceChildren(el("p",{text:desc}),el("label",{for:"lifecycle-reason",text:"Lý do"}),reason,el("div",{class:"row"},yes,el("button",{class:"btn btn-ghost",type:"button",text:"Quay lại",onclick:()=>{actionBox.hidden=true;}})));actionBox.hidden=false;reason.focus();
+  }});
+  buttons.append(btn);
+ }
+ panel.append(buttons,actionBox,info,el("a",{href:"https://business.facebook.com/latest/",target:"_blank",rel:"noopener noreferrer",text:"Mở Meta Business Suite để đối soát lịch"}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch sử hủy",onclick:load})),history);
+ return panel;
+}
+export async function renderCare({el,target,call}){
+ const status=el("p",{id:"care-status",role:"status",class:"hint",text:"Đang kiểm tra trạng thái kết nối…"});
+ const summary=el("div",{id:"care-summary"});
+ const entries=el("div",{id:"care-knowledge-list"});
+ const question=el("input",{id:"care-question",type:"text",maxlength:300,placeholder:"Câu hỏi chuẩn"});
+ const answer=el("textarea",{id:"care-answer",rows:4,maxlength:2000,placeholder:"Câu trả lời công khai đã đối chiếu"});
+ const source=el("input",{id:"care-source",type:"url",placeholder:"https://tpb.vn/..."});
+ const from=el("input",{id:"care-from",type:"date"}),until=el("input",{id:"care-until",type:"date"});
+ const ack=el("input",{id:"care-public-confirm",type:"checkbox"});
+ const kStatus=el("p",{id:"care-knowledge-status",role:"status",class:"hint"});
+ const testText=el("textarea",{id:"care-test-text",maxlength:500,rows:3,placeholder:"Chỉ nhập tình huống giả lập, không nhập thông tin khách hàng thật."});
+ const channel=el("select",{id:"care-channel"},el("option",{value:"messenger",text:"Messenger"}),el("option",{value:"comment",text:"Bình luận"}));
+ const testOut=el("div",{id:"care-test-result",role:"status"});
+ const hist=el("div",{id:"care-history"});let busy=false;
+ const alive=()=>target.isConnected&&!target.hidden;
+ const field=(label,id,node)=>el("div",{class:"field"},el("label",{for:id,text:label}),node);
+ const stat=async()=>{try{const r=await call("care_status");if(!alive())return;status.textContent=(r.connected?"Đã kết nối Fanpage":"Chưa kết nối Fanpage")+" · Webhook chưa xác minh · Tự trả lời: TẮT · Groq: TẮT";summary.replaceChildren(el("p",{class:"hint",text:"Quyền Meta chưa có: "+((r.missing_scopes||[]).join(", ")||"Không phát hiện thiếu trong dữ liệu đã lưu; vẫn cần kiểm thử thực tế.")}),el("div",{class:"workspace-metrics"},...([["FAQ còn hiệu lực",r.knowledge?.effective],["Lượt thử",r.stats?.total],["Soạn theo mẫu",r.stats?.template],["Chuyển người xử lý",r.stats?.handoff]].map(([l,n])=>el("div",{class:"workspace-metric"},el("small",{text:l}),el("strong",{text:String(n??"—")}))))));}catch(e){if(alive())status.textContent=e.message;}};
+ const list=async()=>{try{const r=await call("knowledge_list");if(!alive())return;entries.replaceChildren(...((r.items||[]).length?r.items.map(k=>el("div",{class:"workspace-row"},el("div",{class:"workspace-grow"},el("strong",{text:k.question}),el("small",{text:k.answer}),el("small",{text:k.valid_from+" – "+k.valid_until+" · "+(k.active?"Đã duyệt / kiểm tra hạn":"Đã ngừng sử dụng")}),el("a",{href:k.source_url,target:"_blank",rel:"noopener noreferrer",text:"Nguồn TPBank"})),k.active?el("button",{class:"btn btn-reject",type:"button",text:"Ngừng sử dụng",onclick:async()=>{if(busy||!confirm("Ngừng sử dụng câu trả lời này?"))return;busy=true;try{await call("knowledge_revoke",{id:k.id,confirm:true});await list();await stat();}catch(e){kStatus.textContent=e.message;}finally{busy=false;}}}):null)): [el("p",{class:"hint",text:"Chưa có câu trả lời được Owner duyệt."})]));}catch(e){if(alive())entries.textContent=e.message;}};
+ const add=el("button",{id:"care-knowledge-add",class:"btn btn-primary",type:"button",text:"Lưu và duyệt câu trả lời chuẩn",onclick:async()=>{
+ if(busy)return;if(!ack.checked||!question.value.trim()||!answer.value.trim()||!source.value||!from.value||!until.value){kStatus.textContent="Nhập đủ thông tin và xác nhận nguồn công khai, hiệu lực.";return;}
+ busy=true;add.disabled=true;kStatus.textContent="Đang lưu…";try{await call("knowledge_save",{question:question.value.trim(),answer:answer.value.trim(),source_url:source.value,valid_from:from.value,valid_until:until.value,confirm_public:true});if(alive()){question.value=answer.value=source.value="";ack.checked=false;kStatus.textContent="Đã lưu câu trả lời chuẩn.";await list();await stat();}}catch(e){if(alive())kStatus.textContent=e.message;}finally{busy=false;add.disabled=false;}
+ }});
+ const history=async()=>{try{const r=await call("care_history");if(alive())hist.replaceChildren(...((r.items||[]).length?r.items.map(x=>el("p",{class:"hint",text:new Date(x.created_at).toLocaleString("vi-VN")+" · "+(CAT[x.category]||x.category)+" · "+(x.outcome==="handoff"?"Chuyển nhân viên":"Soạn theo mẫu")+" · "+x.channel)): [el("p",{class:"hint",text:"Chưa có lượt thử."})]));}catch(e){if(alive())hist.textContent=e.message;}};
+ const run=el("button",{id:"care-run",class:"btn btn-primary",type:"button",text:"Soạn thử – không gửi",onclick:async()=>{if(busy||!testText.value.trim())return;busy=true;run.disabled=true;testOut.textContent="Đang phân loại…";try{const r=await call("care_test",{text:testText.value.trim(),channel:channel.value,synthetic:true});if(alive()){testOut.replaceChildren(el("strong",{text:(CAT[r.category]||r.category)+" · "+(r.outcome==="handoff"?"Chuyển người phụ trách":"Bản nháp theo mẫu")}),el("p",{text:r.answer}),el("p",{class:"hint",text:"Chưa gửi cho khách hàng."}));testText.value="";await stat();await history();}}catch(e){if(alive())testOut.textContent=e.message;}finally{busy=false;run.disabled=false;}}});
+ target.replaceChildren(el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"AI CUSTOMER CARE"}),el("h2",{text:"Trung tâm chăm sóc khách hàng AI"}),el("p",{class:"hint",text:"Preview · Chỉ kiểm thử nội dung công khai / giả lập"}))),el("section",{class:"workspace-card"},status,summary,el("p",{class:"hint",text:"Hộp thư Messenger, bình luận và khách hàng tiềm năng thật chưa đồng bộ. Chưa có quyền gửi/nhận đủ. Không thể bật tự trả lời trước khi nghiệm thu webhook."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",disabled:true,text:"Tự trả lời: TẮT (khóa an toàn)"}),el("a",{href:"https://business.facebook.com/latest/inbox/",target:"_blank",rel:"noopener noreferrer",text:"Mở hộp thư Meta"}))),el("section",{class:"workspace-card hybrid-import"},el("h3",{text:"Kho kiến thức sản phẩm TPBank"}),el("p",{class:"hint",text:"Owner xác nhận nguồn tpb.vn, câu trả lời và thời hạn. Không nhập hồ sơ, thông tin nội bộ hoặc dữ liệu khách hàng."}),field("Câu hỏi","care-question",question),field("Câu trả lời","care-answer",answer),field("Nguồn chính thức","care-source",source),field("Hiệu lực từ","care-from",from),field("Hiệu lực đến","care-until",until),el("label",{for:"care-public-confirm",class:"ack"},ack," Đã đối chiếu nguồn công khai và hiệu lực."),add,kStatus,entries),el("section",{class:"workspace-card hybrid-import"},el("h3",{text:"Kiểm thử hộp thư / bình luận"}),el("p",{class:"hint",text:"Cấp 1: khớp câu trả lời chuẩn. Cấp 2: Groq chưa bật. Cấp 3: chuyển người xử lý, không ghi nhận hồ sơ thật."}),field("Kênh giả lập","care-channel",channel),field("Tình huống giả lập","care-test-text",testText),run,testOut),el("section",{class:"workspace-card hybrid-import"},el("h3",{text:"Lịch sử và thống kê kiểm thử"}),el("p",{class:"hint",text:"Lưu phân loại và kết quả, không lưu câu hỏi giả lập nguyên văn. Không phải thống kê khách hàng thật."}),hist));
+ await Promise.all([stat(),list(),history()]);
+}
