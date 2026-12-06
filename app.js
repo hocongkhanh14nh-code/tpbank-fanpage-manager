@@ -9,7 +9,7 @@ import {knowledgeServerPanel} from "./v51-kb-server.js";
 import {previewQaPanel} from "./v51-qa-panel.js";
 import {vnToday} from "./v51-qa-policy.js";
 import {createV51Realtime} from "./v51-realtime.js";
-import {sharedAiStatus,marketingAdvisoryPanel} from "./v51-shared-ai-ui.js";
+import {sharedAiStatus,marketingAdvisoryPanel,advisoryResult} from "./v51-shared-ai-ui.js";
 import {mediaReviewPanel} from "./v51-media-review.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
@@ -31,6 +31,7 @@ const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-liv
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
 const V51_ORIGIN="https://deploy-preview-4--tpbank-ai-fanpage-manager.netlify.app";
 const ISOLATED_V51=location.origin===V51_ORIGIN;
+let v51AutoReview=null;
 const V51_SANDBOX_URL=CONFIG.supabaseUrl+"/functions/v1/fanpage-v51-sandbox";
 const unsupportedPreview=location.hostname.endsWith("--tpbank-ai-fanpage-manager.netlify.app")&&!ISOLATED_V51;
 const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v44`;
@@ -261,7 +262,7 @@ async function api(action,payload={},url=FN_URL) {
   try{return await task;}finally{if(readPending.get(key)===task)readPending.delete(key);}
 }
 function signOutLocal(message) {
-  v51Realtime?.stop();sessionEpoch++; refreshSeq++; invalidateReads();
+  v51AutoReview=null;v51Realtime?.stop();sessionEpoch++; refreshSeq++; invalidateReads();
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
@@ -865,6 +866,7 @@ function renderDetail() {
     lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
     lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
     renderDraftEditor(item),
+    ISOLATED_V51&&["owner","admin"].includes(role())?autoReviewSlot(item):null,
     policyPanel(el,item),
     ISOLATED_V51?marketingAdvisoryPanel({el,item,call:(a,p)=>api(a,p),canManage:()=>["owner","admin"].includes(role()),isCurrent:()=>state.selectedId===item.id&&state.items.find(x=>x.id===item.id)?.updated_at===item.updated_at}):null,
     ISOLATED_V51?previewQaPanel({el,item,call:(a,p)=>api(a,p),canRecord:["owner","admin"].includes(role()),onChanged:async(updated)=>{mergeItem(updated);toast("Đã lưu biên bản QA thủ công.");await refresh();}}):null,
@@ -874,6 +876,29 @@ function renderDetail() {
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
+function autoReviewSlot(item){
+ const slot=el("section",{id:"v51-auto-review-result",class:"workspace-card",hidden:true,"data-item":item.id,"data-version":item.updated_at});
+ drawAutoReview(slot,item);
+ return slot;
+}
+function drawAutoReview(slot,item){
+ const record=v51AutoReview;
+ if(!slot||!record||record.id!==item.id||record.version!==item.updated_at||record.epoch!==sessionEpoch)return;
+ if(state.selectedId!==item.id||state.items.find(i=>i.id===item.id)?.updated_at!==item.updated_at)return;
+ if(document.getElementById("draft-title")?.closest(".confirm")?.hidden===false)return;
+ slot.hidden=false;
+ slot.replaceChildren(el("h3",{text:"AI rà soát sau khi lưu"}),record.pending?el("p",{class:"note note-NONE",text:"Đang rà soát đúng phiên bản vừa lưu…"}):record.error?el("p",{class:"note note-WARNING",text:record.error}):advisoryResult(el,record.result));
+}
+async function reviewSavedVersion(item,mode,epoch){
+ if(!ISOLATED_V51||epoch!==sessionEpoch||!["owner","admin"].includes(role())||!item?.id||!item.updated_at||!["draft","rejected"].includes(item.status))return;
+ if(state.selectedId!==item.id||state.items.find(i=>i.id===item.id)?.updated_at!==item.updated_at)return;
+ const record={id:item.id,version:item.updated_at,epoch,pending:true};v51AutoReview=record;
+ const show=()=>{const slot=document.getElementById("v51-auto-review-result");if(v51AutoReview===record&&slot?.dataset.item===item.id&&slot.dataset.version===item.updated_at)drawAutoReview(slot,item);};
+ show();
+ try{record.result=await api("ai_marketing_review",{id:item.id,expected_updated_at:item.updated_at,mode,confirm_public:true});}
+ catch(e){record.error=(e.message||"Không rà soát được AI.")+" Bản nháp vẫn được lưu; không tự thử lại.";}
+ finally{record.pending=false;show();}
+}
 function renderDraftEditor(item) {
   if (!canSubmit() || !["idea", "draft", "rejected", "pending_approval"].includes(item.status)) return null;
   const box = el("div", { class: "actions" });
@@ -884,19 +909,25 @@ function renderDraftEditor(item) {
   const error = el("div", { class: "alert alert-error", role: "alert", hidden: true });
   const save = el("button", { class: "btn btn-primary", type: "button", "data-action": "save-draft", text: "Lưu bản nháp" });
   const cancel = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ" });
+  const autoAllowed=ISOLATED_V51&&["owner","admin"].includes(role());
+  const autoConsent=el("input",{type:"checkbox",id:"v51-review-after-save"}),autoMode=el("select",{"aria-label":"Hình thức AI sau lưu"},el("option",{value:"organic",text:"Bài tự nhiên"}),el("option",{value:"paid",text:"Quảng cáo"}));
+  for(const node of [title,body])node.addEventListener("input",()=>{autoConsent.checked=false;});
+  autoMode.addEventListener("change",()=>{autoConsent.checked=false;});
   const form = el("div", { class: "confirm", hidden: true },
     el("label", { for: "draft-title", text: "Tiêu đề" }), title,
     el("label", { for: "draft-body", text: "Nội dung bài viết" }), body,
     el("p", { class: "hint", text: "Sửa nội dung sẽ đưa bài về Nháp và yêu cầu kiểm tra lại tuân thủ. Hình ảnh, hashtag và ngày đăng dự kiến được giữ nguyên." }),
     liveRiskPanel(el,title,body,Array.isArray(item.tags)?item.tags:[]),
+    autoAllowed?fold(el,"AI tự rà soát sau khi lưu",el("div",{},autoMode,el("label",{class:"ack",for:"v51-review-after-save"},autoConsent," Tôi xác nhận phiên bản hiện tại được phép gửi ra AI bên ngoài; rà soát một lần sau khi lưu."),el("small",{class:"hint",text:"Mỗi lần sửa tiếp sẽ bỏ xác nhận. Không gọi AI theo từng ký tự; dùng chung giới hạn ngân sách và chỉ gửi bản đã lưu."}))):null,
     el("div", { class: "row" }, save, cancel), error);
   const toggle = (editing) => {
     form.hidden = !editing; edit.hidden = editing;
     const actions = box.nextElementSibling;
     if (actions) actions.hidden = editing;
+    if(!editing&&ISOLATED_V51){const slot=document.getElementById("v51-auto-review-result");if(slot){slot.hidden=true;drawAutoReview(slot,item);}}
   };
   edit.addEventListener("click", () => { toggle(true); title.focus(); });
-  cancel.addEventListener("click", () => { title.value = str(item.title); body.value = str(item.body); error.hidden = true; toggle(false); });
+  cancel.addEventListener("click", () => { title.value = str(item.title); body.value = str(item.body); autoConsent.checked=false; error.hidden = true; toggle(false); });
   save.addEventListener("click", async () => {
     error.hidden = true;
     const nextTitle = title.value.trim(), nextBody = body.value.trim();
@@ -904,7 +935,9 @@ function renderDraftEditor(item) {
       error.textContent = "Nhập tiêu đề và nội dung hợp lệ (tối đa 200 và 8.000 ký tự)."; error.hidden = false; return;
     }
     if (nextTitle === str(item.title) && nextBody === str(item.body)) { toggle(false); return; }
+    const reviewAfterSave=autoAllowed&&autoConsent.checked,reviewMode=autoMode.value,epoch=sessionEpoch;
     save.disabled = cancel.disabled = true;
+    if(ISOLATED_V51){title.disabled=body.disabled=autoMode.disabled=autoConsent.disabled=true;}
     try {
       const result = await api("save_content", { id: item.id, title: nextTitle, body: nextBody,
         content_type: item.content_type || "post", tags: Array.isArray(item.tags) ? item.tags : [],
@@ -913,10 +946,12 @@ function renderDraftEditor(item) {
       state.filter = "draft"; state.selectedId = item.id; renderFilters();
       toast("Đã lưu bản nháp. Kiểm tra tuân thủ trước khi duyệt.");
       await refresh();
+      if(reviewAfterSave)void reviewSavedVersion(result.item,reviewMode,epoch);
     } catch (err) {
       if (err.status === 401) return;
       error.textContent = err.message; error.hidden = false;
       save.disabled = cancel.disabled = false;
+      if(ISOLATED_V51){title.disabled=body.disabled=autoMode.disabled=autoConsent.disabled=false;autoConsent.checked=false;}
     }
   });
   box.append(edit, form);
