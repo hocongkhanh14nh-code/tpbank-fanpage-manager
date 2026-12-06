@@ -5,7 +5,7 @@ import {PRODUCTS,POLICIES,safeText,validDay,officialUrl,recommendRbo,salesSugges
 const ORIGIN="https://tpbank-ai-fanpage-manager.netlify.app",url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,hex=/^[a-f0-9]{64}$/;
-const MAX_BODY=2900000,MAX_TEXT=200000,enc=new TextEncoder();
+const MAX_BODY=3100000,MAX_TEXT=200000,enc=new TextEncoder();
 const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 let db:ReturnType<typeof postgres>|undefined;
 const hash=async(bytes:Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
@@ -49,7 +49,7 @@ async function officialPdf(withLayout=false){
  if(!/lãi suất huy động tiền gửi/i.test(normalized)||!/khách hàng cá nhân/i.test(normalized)||!/16\s*\/\s*11\s*\/\s*2026/.test(normalized))throw Error("SOURCE");
  return {...extracted,bytes};
 }
-const errors:Record<string,[number,string]>={LAYOUT:[422,"Không thể bảo toàn tọa độ PDF. Cần đối chiếu bản gốc."],SOURCE_CHANGED:[409,"PDF hiện tại khác mã băm bản đã lưu. Không dùng để phê duyệt."],STRUCTURED_REQUIRED:[409,"Khóa duyệt chính sách PDF: chưa có ánh xạ ô và xác nhận hiệu lực nguồn."],SOURCE:[422,"Nguồn PDF không khớp nội dung hoặc ngày áp dụng dự kiến; cần đối chiếu lại."],INVALID:[400,"Dữ liệu hoặc xác nhận không hợp lệ."],FORBIDDEN:[403,"Không đủ quyền."],LOCKED:[409,"Trạng thái đã thay đổi hoặc không đủ điều kiện."],LIMIT:[413,"Vượt giới hạn xử lý Preview."],EXTRACTION:[422,"Không trích xuất đầy đủ được văn bản PDF; tệp scan cần OCR và đối chiếu riêng."],DUPLICATE:[409,"Đã có bản ghi cùng nguồn."],MISSING:[404,"Không tìm thấy bản ghi đủ điều kiện."]};
+const errors:Record<string,[number,string]>={LAYOUT:[422,"Không thể bảo toàn tọa độ PDF. Cần đối chiếu bản gốc."],SOURCE_CHANGED:[409,"Tài liệu gốc không khớp mã băm. Không dùng để phê duyệt."],STRUCTURED_REQUIRED:[409,"Khóa duyệt chính sách PDF: chưa có ánh xạ ô và xác nhận hiệu lực nguồn."],SOURCE:[422,"Nguồn PDF không khớp nội dung hoặc ngày áp dụng dự kiến; cần đối chiếu lại."],INVALID:[400,"Dữ liệu hoặc xác nhận không hợp lệ."],FORBIDDEN:[403,"Không đủ quyền."],LOCKED:[409,"Trạng thái đã thay đổi hoặc không đủ điều kiện."],LIMIT:[413,"Vượt giới hạn xử lý Preview."],EXTRACTION:[422,"Không trích xuất đầy đủ được văn bản PDF; tệp scan cần OCR và đối chiếu riêng."],DUPLICATE:[409,"Đã có bản ghi cùng nguồn."],MISSING:[404,"Không tìm thấy bản ghi đủ điều kiện."]};
 Deno.serve(async(req)=>{
  const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===ORIGIN?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
@@ -66,10 +66,10 @@ Deno.serve(async(req)=>{
   if(!member?.is_active)throw Error("FORBIDDEN");
   const b=await bodyOf(req);
   if(!b||typeof b.action!=="string")throw Error("INVALID");
-  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],policy_lookup:["category"],lead_sources:[],doc_official:["valid_until","confirm"],doc_archive:["id","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],image_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],policy_lookup:["category"],lead_sources:[],doc_official:["valid_until","confirm"],doc_archive:["id","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","image_base64","image_reviewed","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
   if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
   const staffAction=["rbo_my_queue","rbo_accept","rbo_finish"].includes(b.action);
-  const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","policy_lookup","lead_sources","rbo_members","rbo_my_queue"].includes(b.action);
+  const read=["overview","doc_get","image_get","doc_layout","doc_cell_list","evidence","policy_lookup","lead_sources","rbo_members","rbo_my_queue"].includes(b.action);
   if(!staffAction&&!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
   if(!read&&(b.confirm!==true||(!staffAction&&member.role!=="owner")))throw Error("FORBIDDEN");
   let layoutResult:any=null;
@@ -113,8 +113,18 @@ Deno.serve(async(req)=>{
   // Only attested public uploads; no internal or customer files, no external AI.
   let extracted:any=null;
   if(b.action==="doc_upload"){
-   if(!safeText(b.name,160)||!officialUrl(b.source_url)||!["docx","xlsx","pdf","txt","csv"].includes(b.format)||!["product","faq","service",...POLICIES].includes(b.category)||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until||b.valid_until<day())throw Error("INVALID");
-   if(b.format==="pdf")extracted=b.official_extracted??await pdfText(b.pdf_base64);
+   if(!safeText(b.name,160)||!officialUrl(b.source_url)||!["docx","xlsx","pdf","txt","csv","png","jpg","jpeg","webp"].includes(b.format)||!["product","faq","service",...POLICIES].includes(b.category)||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until||b.valid_until<day())throw Error("INVALID");
+   if(["png","jpg","jpeg","webp"].includes(b.format)){
+    if(b.image_reviewed!==true||!["product","faq","service"].includes(b.category)||typeof b.image_base64!=="string"||b.image_base64.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.image_base64)||!safeText(b.content))throw Error("INVALID");
+    let bytes:Uint8Array;try{bytes=Uint8Array.from(atob(b.image_base64),(x)=>x.charCodeAt(0));}catch{throw Error("INVALID");}
+    if(bytes.length<12||bytes.length>2097152)throw Error("LIMIT");
+    const isPng=bytes.slice(0,8).every((v,j)=>v===[137,80,78,71,13,10,26,10][j]);
+    const isJpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes[bytes.length-2]===255&&bytes[bytes.length-1]===217;
+    const isWebp=String.fromCharCode(...bytes.slice(0,4))==="RIFF"&&String.fromCharCode(...bytes.slice(8,12))==="WEBP";
+    if(!(b.format==="png"?isPng:b.format==="webp"?isWebp:isJpeg))throw Error("INVALID");
+    const original=await hash(bytes);if(original!==b.original_sha)throw Error("SOURCE_CHANGED");
+    extracted={content:b.content,original,bytes,image:true};
+   }else if(b.format==="pdf")extracted=b.official_extracted??await pdfText(b.pdf_base64);
    else{if(typeof b.original_sha!=="string"||!hex.test(b.original_sha))throw Error("INVALID");extracted={content:b.content,original:b.original_sha};}
    if(!safeText(extracted.content)||enc.encode(extracted.content).length>MAX_TEXT)throw Error("EXTRACTION");extracted.textHash=await hash(enc.encode(extracted.content));
   }
@@ -194,7 +204,7 @@ Deno.serve(async(req)=>{
     const used=Number(budget?.spent??0)+Number(budget?.reserved??0),cap=Number(c.cap_vnd);
     const budgetAlert=cap<=0||used>=cap?100:used>=cap*.8?80:used>=cap*.5?50:0;
     const [activeProducts]=await tx`select count(*)::int n from fanpage_care_v1.knowledge where visibility='public' and status='approved' and category in ('product','faq','service') and valid_from<=now() and valid_until>now() and scope->>'conditions_verified'='true' and scope->>'general'='true'`;
-    return {feedback,backup:backup??null,researchQueue,budget:{cap_vnd:cap,spent_vnd:Number(budget?.spent??0),reserved_vnd:Number(budget?.reserved??0)},sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
+    const [ocrCapability]=await tx`select to_regclass('fanpage_care_v1.image_originals') is not null as ready`;return {image_ocr_ready:ocrCapability?.ready===true,feedback,backup:backup??null,researchQueue,budget:{cap_vnd:cap,spent_vnd:Number(budget?.spent??0),reserved_vnd:Number(budget?.reserved??0)},sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
    }
    if(b.action==="doc_layout"){
     const [doc]=await tx`select id,original_sha,source_url,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for share`;
@@ -216,6 +226,11 @@ Deno.serve(async(req)=>{
     if(!doc||!["pending","approved"].includes(doc.status))throw Error("MISSING");
     const rows=await tx`select id,page_no,evidence,review_state,created_at from fanpage_care_v1.pdf_cell_reviews where document_id=${doc.id}::uuid and original_sha=${doc.original_sha} order by created_at desc limit 300`;
     return {rows,review_only:true};
+   }
+   if(b.action==="image_get"){
+    const [image]=await tx`select d.format,i.sha256,i.bytes from fanpage_care_v1.image_originals i join fanpage_care_v1.documents d on d.id=i.document_id where d.id=${requireId(b.id)}::uuid`;
+    if(!image)throw Error("MISSING");if(await hash(image.bytes)!==image.sha256)throw Error("SOURCE_CHANGED");let raw="";for(let i=0;i<image.bytes.length;i+=8192)raw+=String.fromCharCode(...image.bytes.subarray(i,i+8192));
+    return {base64:btoa(raw),sha256:image.sha256,format:image.format};
    }
    if(b.action==="doc_get"){const [doc]=await tx`select id,name,content,text_sha,status,category,source_url,valid_from::text,valid_until::text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;if(!doc)throw Error("MISSING");return {doc};}
    if(b.action==="evidence"){
@@ -244,11 +259,12 @@ Deno.serve(async(req)=>{
     }
     const [count]=await tx`select count(*)::int n from fanpage_care_v1.documents`;if(count.n>=200)throw Error("LIMIT");
     const [row]=await tx`insert into fanpage_care_v1.documents(name,format,source_url,content,text_sha,original_sha,category,valid_from,valid_until,created_by) values(${b.name.trim()},${b.format},${b.source_url},${extracted.content},${extracted.textHash},${extracted.original},${b.category},${b.valid_from}::date,${b.valid_until}::date,${uid}::uuid) on conflict do nothing returning id`;
-    if(!row)throw Error("DUPLICATE");if(b.official_extracted&&await saveArchive(extracted))await audit("public_pdf_archived",row.id,"exact_source_bytes");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
+    if(!row)throw Error("DUPLICATE");if(extracted.image){const [size]=await tx`select coalesce(sum(octet_length(bytes)),0)::bigint n from fanpage_care_v1.image_originals`;if(Number(size.n)+extracted.bytes.length>20971520)throw Error("LIMIT");await tx`insert into fanpage_care_v1.image_originals(document_id,sha256,bytes) values(${row.id}::uuid,${extracted.original},${extracted.bytes})`;await audit("image_original_uploaded",row.id,"reviewed_transcription_pending_approval");}if(b.official_extracted&&await saveArchive(extracted))await audit("public_pdf_archived",row.id,"exact_source_bytes");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
    }
    if(b.action==="doc_review"){
     const [doc]=await tx`select *,valid_until::text as until_text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for update`;
     if(!doc||doc.text_sha!==b.text_sha)throw Error("LOCKED");
+    if(b.op==="approve"&&["png","jpg","jpeg","webp"].includes(doc.format)){const [original]=await tx`select sha256,bytes from fanpage_care_v1.image_originals where document_id=${doc.id}::uuid`;if(!original||original.sha256!==doc.original_sha||await hash(original.bytes)!==original.sha256||!["product","faq","service"].includes(doc.category))throw Error("LOCKED");}
     if(b.op==="approve"&&requiresStructuredReview(doc.format,doc.category))throw Error("STRUCTURED_REQUIRED");
     if(b.op==="approve"&&doc.status==="pending"&&doc.until_text>=day()){
      await tx`update fanpage_care_v1.documents set status='approved',approved_by=${uid}::uuid,approved_at=now() where id=${doc.id}::uuid`;

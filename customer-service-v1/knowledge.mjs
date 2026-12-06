@@ -120,3 +120,5 @@ const routeReasons={approved_exact_text:'Khớp chính xác với nguồn đã d
 el('route-run').addEventListener('click',async()=>{if(busy)return;busy=true;showSession();const out=el('route-result');out.textContent='Đang kiểm tra...';try{const d=await api({action:'route',query:el('route-query').value});if(d.sent!==false||d.external_calls!==0||d.review_required!==true)throw Error('Phản hồi định tuyến không hợp lệ.');out.textContent=(routeLabels[d.route]||'Cần kiểm duyệt')+' — '+(routeReasons[d.reason]||d.reason)+(d.answer?' · '+d.answer:'')+(d.source?' · Nguồn phiên bản '+d.source.version:'')+(d.candidates?.length?' · '+d.candidates.map(c=>c.question).join('; '):'')+' · Không gửi tin, không gọi AI.';}catch(e){out.textContent=e instanceof Error?e.message:'Không kiểm tra được.';}finally{busy=false;showSession();}});
 
 renderEnvironment();
+
+const ocrEntry=document.getElementById('ocr-entry');if(ocrEntry)ocrEntry.hidden=!isProduction();

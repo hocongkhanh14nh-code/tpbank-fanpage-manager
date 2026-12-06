@@ -1,0 +1,3 @@
+[build]
+  command = "bash scripts/build-ocr-assets.sh"
+  publish = "."
