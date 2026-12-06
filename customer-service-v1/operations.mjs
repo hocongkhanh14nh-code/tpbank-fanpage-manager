@@ -14,7 +14,7 @@ function btn(label,fn,secondary=false){const b=node('button',label,secondary?'se
 function showSession(){const signed=!!getSession();$('login-panel').hidden=signed;$('session-actions').hidden=!signed;$('workspace').hidden=!signed||!state;if(!signed){state=null;owner=false;for(const id of ['metrics','doc-list','policy-list','roster-list','lead-list','report','proposals','evidence-results','source-checks','meta-proof','meta-results','acceptance-results'])$(id).replaceChildren();$('lead-source').replaceChildren();$('policy-text').value='';$('policy-scope').value='';$('file').value='';notice('Đăng nhập để sử dụng trung tâm nghiệp vụ.');}}
 async function api(action,extra={}){const s=requireSession();const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/fanpage-care-v1-operations',{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify({action,...extra}),cache:'no-store',signal:AbortSignal.timeout(45000)});if(r.status===401){clearSession();state=null;showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);if(d.sent!==false)throw Error('Không xác nhận được chế độ an toàn.');return d;}
 async function run(fn){if(busy)return;busy=true;const v=++epoch;notice('Đang xử lý...');try{await fn(v);}catch(e){if(v===epoch)notice(e instanceof Error?e.message:'Không xử lý được.');}finally{busy=false;showSession();}}
-async function refresh(){const d=await api('overview');if(!getSession())return;if(d.live_send!==false||d.external_calls!==0)throw Error('Preview chưa xác nhận được chốt an toàn.');state=d;owner=d.owner===true;draw();notice('Đã đọc dữ liệu thực tế.');}
+async function refresh(){const d=await api('overview');if(!getSession())return;if(d.live_send!==false||d.external_calls!==0)throw Error('Preview chưa xác nhận được chốt an toàn.');state=d;owner=d.owner===true;draw();syncOfficial();notice('Đã đọc dữ liệu thực tế.');}
 function mutate(action,payload,question){return run(async()=>{if(!owner)throw Error('Chỉ Owner được thực hiện.');if(!confirm(question)){notice('Đã hủy thao tác.');return;}await api(action,{...payload,confirm:true});await refresh();notice('Đã lưu thay đổi trên Preview.');});}
 const record=(title,description)=>{const a=node('article','','record');a.append(node('h3',title),node('p',description,'meta'));return a;};
 function empty(id,rows,msg){$(id).replaceChildren();if(!rows.length)$(id).append(node('p',msg,'hint'));}
@@ -82,5 +82,27 @@ $('acceptance-run').addEventListener('click',()=>run(async()=>{
  }finally{b.disabled=false;}
 }));
 
+
+const officialName='Biểu lãi suất tiền gửi KHCN - nguồn 16-11-2026';
+const officialButton=$('official-import'),officialResult=$('official-result');
+function officialNotice(text,kind){officialResult.textContent=text;officialResult.dataset.state=kind;}
+function syncOfficial(){
+ if(!state||!owner)return;
+ const existing=state.docs.filter(x=>x.name===officialName&&x.category==='deposit_rate'&&['pending','approved'].includes(x.status)&&x.valid_until>=dateVN()).sort((a,b)=>b.valid_until.localeCompare(a.valid_until));
+ const latest=existing[0];$('official-view').hidden=!latest;officialButton.disabled=!!latest;
+ if(latest){officialButton.textContent='PDF đã nhập';officialNotice('Đã lưu thành công · '+(statusNames[latest.status]||latest.status)+' · Rà soát đến '+latest.valid_until+(existing.length>1?' · Có '+existing.length+' bản; ưu tiên bản có ngày rà soát mới hơn, không tự xóa bản cũ.':''),'ok');}
+ else {officialButton.textContent='Nhập PDF chính thức chờ duyệt';officialNotice('Chưa có bản còn hiệu lực rà soát.','idle');}
+}
 $('official-until').value=dateVN();
-$('official-import').addEventListener('click',()=>run(async()=>{const until=$('official-until').value;if(!owner||!validDay(until)||until<dateVN())throw Error('Chọn ngày rà soát hợp lệ.');if(!confirm('Xác nhận được phép lưu tài liệu công khai này để đối chiếu trên Preview? Không phê duyệt lãi suất, không gửi khách hàng.')){notice('Đã hủy.');return;}await api('doc_official',{valid_until:until,confirm:true});await refresh();notice('Đã trích xuất PDF chính thức và lưu chờ duyệt. Cần đối chiếu bảng và điều kiện trước phê duyệt.');}));
+officialButton.addEventListener('click',()=>{
+ if(busy||officialButton.disabled)return;
+ const until=$('official-until').value;
+ if(!owner||!validDay(until)||until<dateVN()){officialNotice('Chọn ngày rà soát hợp lệ.','error');return;}
+ if(!confirm('Xác nhận được phép lưu tài liệu công khai này để đối chiếu trên Preview? Không phê duyệt lãi suất, không gửi khách hàng.')){officialNotice('Đã hủy thao tác.','idle');return;}
+ return run(async()=>{
+  officialButton.disabled=true;officialButton.textContent='Đang tải và trích xuất PDF…';officialNotice('Đang xử lý, không nhấn lại.','busy');
+  let saved=false;
+  try{const r=await api('doc_official',{valid_until:until,confirm:true});if(!r.id||!['pending','approved'].includes(r.status))throw Error('Chưa xác nhận được bản ghi.');saved=true;officialNotice('Đã lưu vào Supabase. Đang cập nhật danh sách…','ok');$('official-view').hidden=false;await refresh();syncOfficial();}
+  catch(e){officialNotice(saved?'Đã lưu PDF nhưng chưa tải lại danh sách. Hãy tải dữ liệu thực tế, không nhập lại.':'Chưa xác nhận kết quả: '+(e instanceof Error?e.message:'Lỗi')+'. Hãy tải lại danh sách trước khi thử lại.',saved?'ok':'error');officialButton.textContent='Tải lại dữ liệu để kiểm tra';officialButton.disabled=true;return;}
+ });
+});
