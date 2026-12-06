@@ -1,4 +1,4 @@
-import {MODEL,readiness,marketingInput,reviewRequest,answerRequest,parseAdvisory} from "./shared-ai-policy.mjs";
+import {MODEL,readiness,marketingInput,reviewRequest,answerRequest,parseAdvisory,localizeReview} from "./shared-ai-policy.mjs";
 import {retrieve} from "./kb-policy.js";
 import {vnToday} from "./qa-policy.js";
 import {fingerprint,makeFreeConfig,freeState,pauseUntil} from "./free-first.mjs";
@@ -79,7 +79,7 @@ export async function handleSharedAi(db:any,uid:string,b:any){
   }
   const jobKey=await hash(JSON.stringify(["source-preserving-r1",purpose,itemId,version,source,input,vnToday()]));
   const [existing]=await tx`SELECT request_id,state,result,ceiling_vnd FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND job_key=${jobKey}`;
-  if(existing)return {kind:existing.state==="complete"?"cached":"uncertain",result:existing.result,request_id:existing.request_id,ceiling:existing.ceiling_vnd};
+  if(existing)return {kind:existing.state==="complete"?"cached":"uncertain",result:existing.state==="complete"&&purpose==="marketing_review"?localizeReview(existing.result):existing.result,request_id:existing.request_id,ceiling:existing.ceiling_vnd};
   const [daily]=await tx`SELECT count(*)::int n FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND created_at>=date_trunc('day',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'`;
   if(daily.n>=20)return {kind:"daily_limit"};
   const requestId=crypto.randomUUID(),ceiling=state.ceiling_vnd;
