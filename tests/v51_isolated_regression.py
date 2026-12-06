@@ -235,4 +235,24 @@ class V51(unittest.TestCase):
   self.assertNotIn("base64",upload)
   self.assertFalse(any(b["action"] in ("ai_marketing_review","ai_kb_answer") for b in self.calls))
 
+
+ def test_local_ocr_and_media_risk(self):
+  self.login();self.tab("ai")
+  text=self.page.evaluate("""async ()=>{
+   const {extractImageOcr}=await import('/v51-ocr.js');
+   const c=document.createElement('canvas');c.width=1300;c.height=320;
+   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';x.font='bold 64px Arial';x.fillText('CAM KẾT DUYỆT 100%',40,110);x.font='48px Arial';x.fillText('Kiểm tra điều kiện vay',40,210);
+   const b=await new Promise(r=>c.toBlob(r,'image/png'));
+   const result=await extractImageOcr(new File([b],'qa.png',{type:'image/png'}));
+   const {contextualRisk}=await import('/v51-tools.js');
+   return {text:result.text,confidence:result.confidence,risks:contextualRisk(result.text)};
+  }""")
+  self.assertIn("100%",text["text"]);self.assertGreaterEqual(text["confidence"],65)
+  self.assertTrue(any(x["level"]=="HIGH" for x in text["risks"]),text)
+  self.assertFalse(any(b["action"] in ("ai_marketing_review","ai_kb_answer","kb_upload") for b in self.calls))
+  self.tab("content");self.page.locator('[data-id="'+IDS[1]+'"]').click()
+  panel=self.page.locator("#v51-media-review");panel.locator("summary").click()
+  expect(panel.get_by_role("button",name="Rà soát chữ trên ảnh / video")).to_be_disabled()
+  self.assertFalse(any(b["action"]=="upload_original" for b in self.calls))
+
 if __name__=="__main__":unittest.main(verbosity=2)
