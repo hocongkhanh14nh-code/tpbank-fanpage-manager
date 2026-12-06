@@ -64,7 +64,7 @@ export async function sendOnce({version,page,event,answer,token,fetcher=fetch}){
  try{
  const r=await fetcher(request.url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(request.body),signal:AbortSignal.timeout(5000)});
  let d;try{d=await r.json()}catch{return {state:"uncertain",reason:"unreadable_meta_response"};}
- if(r.ok&&!d?.error&&((event.channel==="messenger"&&typeof d?.message_id==="string")||(event.channel==="comment"&&typeof d?.id==="string")))return {state:"sent",reason:"meta_confirmed"};
+ if(r.ok&&!d?.error&&((event.channel==="messenger"&&typeof d?.message_id==="string")||(event.channel==="comment"&&typeof d?.id==="string")))return {state:"sent",reason:"meta_confirmed",...(event.channel==="messenger"&&d.message_id.length<=512?{messageId:d.message_id}:{})};
  if(r.status>=500||r.status===429)return {state:"uncertain",reason:"meta_unconfirmed",code:Number.isInteger(d?.error?.code)?d.error.code:null};
  return {state:r.ok?"uncertain":"failed",reason:r.ok?"missing_confirmation":"meta_rejected",code:Number.isInteger(d?.error?.code)?d.error.code:null};
  }catch{return {state:"uncertain",reason:"network_or_timeout_no_retry"};}

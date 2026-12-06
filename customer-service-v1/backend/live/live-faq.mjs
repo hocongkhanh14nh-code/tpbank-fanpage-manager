@@ -1,10 +1,12 @@
+import {publicQuestion,continuedInbound} from './followup.mjs';
 import {routePublicQuery} from './knowledge-router.mjs';
 import {publicPrompt,validateDraft} from './provider-policy.mjs';
 import {sources,sourceMatches} from './source-catalog.mjs';
 import {scopeReady,enabled,ID,COMMENT_ID} from './automation.js';
-export function eligibleFaq(e,rows,now=Date.now()){
+export function eligibleFaq(e,rows,now=Date.now(),variants=false){
  if(!e||!['messenger','comment'].includes(e.channel)||typeof e.text!=='string'||!e.sender||!ID.test(e.sender)||typeof e.key!=='string'||!Number.isFinite(e.timestamp)||e.timestamp>now||now-e.timestamp>600000)return null;
- const r=routePublicQuery(e.text,rows,now);
+ let r=routePublicQuery(e.text,rows,now);
+ if(r.route!=='faq'&&variants){const q=publicQuestion(e.text);if(q)r=routePublicQuery(q,rows,now);}
  if(r.route!=='faq'||r.reason!=='approved_exact_text')return null;
  const k=rows.find(x=>x.id===r.source?.id&&x.version===r.source?.version);
  if(!k||k.scope?.source_monitor_hold===true||!publicPrompt(k,now)||!validateDraft(k.answer)||!sources.some(s=>s.url===k.source_url&&s.question===k.question&&s.answer===k.answer)||!/^[a-f0-9]{64}$/.test(k.source_hash))return null;
@@ -44,7 +46,7 @@ export async function sourceProof(k,fetcher=fetch){
   return h===k.source_hash;
  }catch{return false;}
 }
-export async function verifyContext({version,page,appId,e,token,fetcher=fetch}){
+export async function verifyContext({version,page,appId,e,token,fetcher=fetch,priorHash=null,hashOutbound=null}){
  try{
   if(!ID.test(page)||!ID.test(appId)||!/^v\d+\.\d+$/.test(version))return false;
   const get=async(path,params)=>{
@@ -56,7 +58,7 @@ export async function verifyContext({version,page,appId,e,token,fetcher=fetch}){
   };
   const [me,apps]=await Promise.all([get('me',{fields:'id'}),get(page+'/subscribed_apps',{fields:'id,subscribed_fields',limit:'100'})]);
   if(!metaReady(me,apps,page,appId,e.channel))return false;
-  if(e.channel==='messenger')return firstInbound(await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id}}',limit:'2'}),e);
+  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id},created_time}',limit:'2'});return priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);}
   if(e.channel==='comment'&&e.post?.startsWith(page+'_')&&e.parent===e.post&&COMMENT_ID.test(e.target)&&COMMENT_ID.test(e.post)){
    const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:'id,from{id}'})]);
    return unansweredComment(comment,e,post,page);

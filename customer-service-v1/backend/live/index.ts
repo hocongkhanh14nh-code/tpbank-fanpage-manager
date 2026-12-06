@@ -3,6 +3,7 @@ import postgres from "npm:postgres@3.4.7";
 import {verifySignature,verificationToken,safeEqual,hmacHex} from "./signature.js";
 import {classify} from "./policy.js";
 import {eligibleFaq,switches,sourceProof,verifyContext} from "./live-faq.mjs";
+import {priorBot,handoffReason} from "./followup.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
 const secret=Deno.env.get("META_APP_SECRET")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
 let db:any;
@@ -106,15 +107,17 @@ async function liveReserve(a:any,e:any,permit:boolean){
   if(!e.sender||!ID.test(e.sender)||e.sender===page||!fresh(e.timestamp)||e.timestamp<Date.parse(c.enabled_at))return {managed:true};
   const inserted=await tx`INSERT INTO fanpage_preview_v37.webhook_receipts(event_key,channel,category,outcome) VALUES(${key},${e.channel},'faq','handoff') ON CONFLICT(event_key) DO NOTHING RETURNING event_key`;
   if(!inserted.length)return {managed:true};
-  const k=eligibleFaq(e,await liveRows(tx));
-  let state="handoff",reason="no_exact_approved_faq";
+  const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
+  const [previous]=await tx`select state,generation,outbound_hash,updated_at from fanpage_care_v1.faq_live_dispatches where actor_hash=${actor} order by created_at desc,event_key limit 1`;
+  const priorHash=e.channel==="messenger"&&c.contextual_followup===true?priorBot(previous,c.generation):null;
+  let state="handoff",reason=handoffReason(e.text);
   if(k){
    const [n]=await tx`select count(*) filter(where created_at>=now()-interval '1 hour')::int hourly,count(*)::int daily,count(*) filter(where actor_hash=${actor})::int per_actor from fanpage_care_v1.faq_live_dispatches where state in ('reserved','sent','failed','uncertain') and created_at>=now()-interval '24 hours'`;
-   if(!permit||n.hourly>=20||n.daily>=100||n.per_actor>0){state="rate_limited";reason="bounded_live_faq_rate";}
+   if(!permit||n.hourly>=20||n.daily>=100||n.per_actor>=(priorHash?3:1)){state="rate_limited";reason="bounded_live_faq_rate";}
    else{state="reserved";reason="awaiting_live_proof";}
   }
   await tx`insert into fanpage_care_v1.faq_live_dispatches(event_key,actor_hash,channel,knowledge_id,state,reason,generation,legacy_revision) values(${key},${actor},${e.channel},${k?.id??null}::uuid,${state},${reason},${c.generation},${legacy.revision})`;
-  return {managed:true,job:state==="reserved"?{key,knowledge:k,generation:c.generation,revision:legacy.revision}:null};
+  return {managed:true,job:state==="reserved"?{key,knowledge:k,generation:c.generation,revision:legacy.revision,priorHash,actor}:null};
  });
 }
 async function liveDispatch(a:any,e:any,job:any){
@@ -131,18 +134,21 @@ async function liveDispatch(a:any,e:any,job:any){
   if(!switches(c,legacy,v1,e.channel)||c.generation!==job.generation||legacy.revision!==job.revision||!fresh(e.timestamp)){await finish("cancelled","switch_or_event_changed");return;}
   const current=await account(tx);
   if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("handoff","meta_scope_unverified");return;}
-  const k=eligibleFaq(e,await liveRows(tx));
+  const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
   if(!verifiedSource||!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer){await finish("handoff","source_unverified_or_changed");return;}
   const tok=await token(tx,current);
   if(!tok){await finish("handoff","page_token_unavailable");return;}
   const appId=Deno.env.get("META_APP_ID")||"1563133192319503";
-  if(!await verifyContext({version,page,appId,e,token:tok})){await finish("handoff","meta_or_human_context_unverified");return;}
+  const [newer]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches n join fanpage_care_v1.faq_live_dispatches j on j.event_key=${job.key} where n.actor_hash=${job.actor} and n.created_at>j.created_at limit 1`;if(newer){await finish("handoff","newer_event_received");return;}
+  if(job.priorHash){const [previous]=await tx`select state,generation,outbound_hash,updated_at from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} order by created_at desc,event_key limit 1`;if(c.contextual_followup!==true||priorBot(previous,c.generation)!==job.priorHash){await finish("handoff","conversation_changed");return;}}
+  if(!await verifyContext({version,page,appId,e,token:tok,priorHash:job.priorHash,hashOutbound:(id:string)=>hmacHex(secret,"faq-live-outbound:"+page+":"+id)})){await finish("handoff","meta_or_human_context_unverified");return;}
   // Re-check source approval under shared row lock and strict event freshness immediately before send.
   const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
-  const final=eligibleFaq(e,[locked].filter(Boolean));
+  const final=eligibleFaq(e,[locked].filter(Boolean),Date.now(),c.public_query_variants===true);
   if(!final||!fresh(e.timestamp)||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}
   const sent=await sendOnce({version,page,event:e,answer:"Trợ lý tự động TPBank Phú Quốc: "+k.answer+"\nNguồn: "+k.source_url,token:tok});
   await finish(sent.state,sent.reason,sent.code??null);
+  if(sent.state==="sent"&&e.channel==="messenger"&&sent.messageId){await tx`update fanpage_care_v1.faq_live_dispatches set outbound_hash=${await hmacHex(secret,"faq-live-outbound:"+page+":"+sent.messageId)} where event_key=${job.key} and state='sent'`;}
   if(sent.state!=="sent"){
    await tx`update fanpage_care_v1.faq_live_controls set enabled=false,generation=generation+1,updated_at=now(),stop_reason='meta_send_failed_or_uncertain' where id`;
    await tx`insert into fanpage_care_v1.audit(action,actor,reason_code) values('faq_live_circuit_breaker',null,'meta_send_failed_or_uncertain')`;
