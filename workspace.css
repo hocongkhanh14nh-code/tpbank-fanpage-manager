@@ -259,3 +259,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
  .v51-topbar>.btn-top{padding:6px 10px}
 }
 @media(max-width:359px){.v51-topbar{padding-inline:10px;gap:6px}.v51-topbar>.brand-lockup{gap:6px}.v51-topbar .brand-lockup .sub{font-size:10px}}
+
+/* Compact dashboard heading in isolated V5.1 Preview; no changes to other views. */
+.v51-topbar~.wrap #view-dashboard>.workspace-heading{min-height:0;margin-bottom:10px;padding:0;gap:0}
+.v51-topbar~.wrap #view-dashboard>.workspace-heading h2{margin-bottom:0}
