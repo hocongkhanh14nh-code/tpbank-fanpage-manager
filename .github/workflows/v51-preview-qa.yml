@@ -104,3 +104,5 @@ jobs:
           assert status in (401,403),status
           print('Live sandbox: approved origin, foreign origin blocked, anonymous request denied.')
           PY
+
+# Re-run regression after JSONB fix and approved-source safety update.
