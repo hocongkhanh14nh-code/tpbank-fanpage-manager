@@ -76,6 +76,10 @@ class TestWorkspace(unittest.TestCase):
             if a=="history":return ok({"settings":self.auto_logs,"replies":[]})
             if a=="meta_diagnostics":return ok({"verified":True,"app_subscribed":True,"fields":["feed","messages"]})
             if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
+        if url.endswith("/fanpage-marketing-skill-v13"):
+            if self.role not in ("owner","admin","editor"):return ok({"error":"forbidden"},403)
+            files=[{"filename":n,"version":"1.3","content":"Synthetic "+n,"sha256":hashlib.sha256(("Synthetic "+n).encode()).hexdigest()} for n in ["SKILL.md","references/meta-qa-checklist.md","README.md"]]
+            return ok({"verified":True,"version":"1.3","files":files})
         if url.endswith("/fanpage-publish-live-v45"):
             if not self.live_test or self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="status":return ok({"settings":{"auto_enabled":self.live_enabled,"last_tick":"2026-12-06T00:00:00Z"},"items":self.live_jobs,"unqueued":[i for i in self.items if i["status"]=="approved" and i.get("platform")=="facebook" and i.get("content_type")=="post" and i.get("scheduled_at") and not any(j["content_id"]==i["id"] for j in self.live_jobs)]})
@@ -266,6 +270,12 @@ class TestWorkspace(unittest.TestCase):
         self.assertEqual(saved[0]["source_notes"],draft["source_notes"])
         self.assertFalse(any(a in ["publish","review_content","generate","research","submit_content"] for _,a,_ in self.calls))
         self.tab("settings");expect(self.page.locator("#owner-self-approval")).to_contain_text("Được backend cấp quyền")
+    def test_production_skill_read_verified(self):
+        self.live_test=True;self.login();self.tab("ai")
+        expect(self.page.locator("#marketing-skill-status")).to_contain_text("SHA-256 khớp")
+        self.page.fill("#hybrid-brief","QR synthetic")
+        expect(self.page.locator("#hybrid-prompt")).to_have_value(__import__("re").compile("Synthetic SKILL.md[\\s\\S]*Synthetic references/meta-qa-checklist.md[\\s\\S]*Synthetic README.md[\\s\\S]*QR synthetic"))
+        self.assertEqual(sum(a=="skill_read" for _,a,_ in self.calls),1)
     def test_hybrid_analyst_readonly(self):
         self.role="analyst";self.login();self.tab("ai")
         expect(self.page.locator("#hybrid-transfer")).to_have_count(0)

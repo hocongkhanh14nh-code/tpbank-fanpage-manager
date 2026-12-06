@@ -9,3 +9,4 @@ Production baseline cb81f074959ac0ced2583fbbb55a8e9c93853e69. Consolidated publi
 - P07: one branch, consolidated regression, dedicated isolated E2E in one workflow. Public standard runners only; no hosted DB or Meta writes. No real iPhone proof.
 - P08: KHCN-TASK separate private repo; no deployment, no paid runner. QA remains blocked on complete baseline and free runner availability.
 Release requires green final gates, exact main/hosted function versions, verified Netlify allowance, rollback evidence, post-deploy read-only verification. Do not treat mocked Meta or browser emulation as live proof.
+- P05: integrated restricted read-only V1.3 skill endpoint and Production UI with mandatory three pinned SHA-256 hashes, active Owner/Admin/Editor membership, fail-closed copy. No private Skill contents in Git. Source storage currently fanpage_v51_preview.skill_files (approved immutable bytes); not yet deployed or accepted.
