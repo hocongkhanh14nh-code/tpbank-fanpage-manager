@@ -28,6 +28,7 @@ export function formatOf(bytes){
 export function validAsset(itemId,asset){
  if(!asset||asset.type!=="image"||typeof asset.path!=="string")return false;
  if(asset.bucket===ORIGINALS)return HASH.test(asset.sha256||"")&&new RegExp("^"+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path);
+ if(typeof location!=="undefined"&&location.origin==="https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app"&&asset.bucket==="fanpage-v52-preview-media")return UUID.test(itemId)&&asset.path.startsWith(itemId+"/")&&HASH.test(asset.sha256||"")&&new RegExp("^"+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path.slice(itemId.length+1));
  return asset.bucket==="fanpage-draft-media"&&UUID.test(itemId)&&asset.path.startsWith(itemId+"/")&&/^[a-f0-9]{64}\.webp$/.test(asset.path.slice(itemId.length+1));
 }
 export function attachAsset(assets,asset){

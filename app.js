@@ -22,6 +22,9 @@ const CARE_STATUS_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v1-p
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
 const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
+const ISOLATED_PREVIEW=location.origin==="https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app";
+const PREVIEW_FN_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-v52-preview`;
+const PREVIEW_CARE_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v52-status`;
 const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v44`;
 const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
@@ -201,10 +204,10 @@ async function rawApi(action, payload = {}, url = FN_URL) {
   if (requestSession !== sessionEpoch) throw new ApiError("Phiên đăng nhập đã thay đổi.",401);
   let res;
   try {
-    res = await fetch(url, {
+    res = await fetch(ISOLATED_PREVIEW?(url===CARE_STATUS_FN_URL?PREVIEW_CARE_URL:PREVIEW_FN_URL):url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, action }),
+      body: JSON.stringify(ISOLATED_PREVIEW&&url!==CARE_STATUS_FN_URL?{...payload,action,scope:url===SKILL_FN_URL?"fanpage-ai":url.split("/").pop()==="fanpage-media"?"fanpage-media-v39":url.split("/").pop()}:{...payload,action}),
       signal: AbortSignal.timeout(["upload","upload_original","submit_content","preflight"].includes(action) ? 60000 : 15000), cache: "no-store",
     });
   } catch {
@@ -257,6 +260,7 @@ function signOutLocal(message) {
   calendar.reset();
   facebook.reset();
   clearSession();
+  if(ISOLATED_PREVIEW)try{sessionStorage.removeItem("care.preview.session.v1");}catch{}
   if (token) authRequest("logout", {}, token); // thu hồi phiên trên máy chủ, không chờ kết quả
   renderLogin(message);
 }
@@ -505,6 +509,7 @@ async function showView(name,{keepFilter=false}={}) {
     renderFilters();return refresh();
   }
   if(state.view==="calendar")return calendar.load();
+  if(state.view==="facebook"&&ISOLATED_PREVIEW){replaceNodes(document.getElementById("view-facebook"),viewHeading("Thống kê Facebook","Preview cô lập · không kết nối Meta."));return;}
   if(state.view==="facebook")return facebook.load();
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
@@ -512,6 +517,7 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="care"){
     const target=document.getElementById("view-care");
     if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
+    if(ISOLATED_PREVIEW){renderIsolatedCare(target);return;}
     // Single in-flight status request shared by both panels, no persistent cache of live switches.
     let pendingLive=null;
     const readLive=LIVE_ORIGIN?()=>{if(!pendingLive){const p=api("status",{},CARE_STATUS_FN_URL);pendingLive=p;p.finally(()=>{if(pendingLive===p)pendingLive=null;}).catch(()=>{});}return pendingLive;}:null;
@@ -531,6 +537,13 @@ async function openInReview(id) {
   state.filter="";state.selectedId=id;state.search="";const input=document.getElementById("search-content");if(input)input.value="";
   await showView("review",{keepFilter:true});
   if(state.selectedId===id)document.getElementById("layout")?.classList.add("show-detail");
+}
+function renderIsolatedCare(target){
+ const status=el("p",{role:"status",class:"hint",text:"Đang tải trạng thái mô phỏng…"}),switches=el("div",{}),metrics=el("div",{class:"workspace-metrics"});let busy=false;
+ const link=(label,href,primary=false)=>el("a",{class:"btn "+(primary?"btn-primary":"btn-ghost"),href,text:label});
+ replaceNodes(target,el("header",{id:"care-heading",class:"workspace-heading care-heading"},el("h2",{text:"Chăm sóc khách hàng AI"}),link("Mở trung tâm nghiệp vụ","./customer-service-v1/operations.html",true)),el("section",{class:"workspace-card",id:"automation-control"},el("h3",{text:"Điều khiển phản hồi mô phỏng"}),status,switches),el("section",{class:"workspace-card"},el("h3",{text:"Tổng quan thử nghiệm"}),metrics,el("div",{class:"care-actions"},link("Trạng thái & ngân sách","./customer-service-v1/status.html"),link("Kho tri thức AI","./customer-service-v1/knowledge.html"))),el("section",{class:"workspace-card publish-panel"},el("h3",{text:"Xuất bản tự động Facebook"}),el("p",{class:"hint",text:"Preview cô lập: không gửi bài thật. Lịch và hàng đợi Production không bị tác động."})));
+ async function load(){try{const data=await api("status",{},CARE_STATUS_FN_URL);if(!status.isConnected||state.view!=="care")return;if(data.simulation_only!==true||data.live_dispatch_integrated!==false||data.controls?.live_enabled!==false)throw Error("Không xác minh được môi trường cô lập.");const c=data.controls;status.textContent="Mô phỏng · Không gửi tin thật";switches.replaceChildren(...[["simulation_master","Công tắc tổng"],["messenger","Tin nhắn Messenger"],["comment","Bình luận Facebook"]].map(([k,label])=>{const on=c[k]===true;return el("div",{class:"workspace-row"},el("strong",{text:label}),el("button",{class:"btn "+(on?"btn-state-on":"btn-state-off"),type:"button",disabled:!data.owner||busy,"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{if(busy||!data.owner)return;busy=true;try{await api("controls_save",{master:k==="simulation_master"?!on:c.simulation_master,messenger:k==="messenger"?!on:c.messenger,comment:k==="comment"?!on:c.comment,fallback:c.allow_fallback,revision:c.revision,confirm:true},CARE_STATUS_FN_URL);}catch(e){status.textContent=e.message;return;}finally{busy=false;}await load();}}));}));metrics.replaceChildren(...[["FAQ hiệu lực",data.knowledge?.effective??0],["Chi phí mô phỏng",data.budget?.spent_vnd??0]].map(([l,n])=>el("div",{class:"workspace-metric"},el("small",{text:l}),el("strong",{text:String(n)}))));}catch(e){if(status.isConnected)status.textContent=e.message;}}
+ void load();
 }
 function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("h2",{text:title}),sub?el("p",{class:"hint",text:sub}):null),action);}
 function mediaAssets(item){return normalizedAssets(item?.media_assets).filter(x=>x&&typeof x==="object"&&!Array.isArray(x));}
@@ -583,7 +596,7 @@ function renderAiWorkspace(){
   const brief=el("textarea",{id:"hybrid-brief",rows:4,maxlength:1000,placeholder:"Ví dụ: giới thiệu QR Vạn Năng cho hộ kinh doanh tại Phú Quốc. Chỉ nhập yêu cầu công khai, không nhập dữ liệu khách hàng."});
   const prompt=el("textarea",{id:"hybrid-prompt",rows:9,readonly:true,"aria-label":"Prompt ChatGPT"});
   const status=el("p",{class:"hint",role:"status",id:"hybrid-status"});
-  const requiresSkill=LIVE_ORIGIN,mayReadSkill=canSubmit();let skillText="",skillReady=!requiresSkill;
+  const requiresSkill=LIVE_ORIGIN||ISOLATED_PREVIEW,mayReadSkill=canSubmit();let skillText="",skillReady=!requiresSkill;
   const skillStatus=el("p",{class:"hint",role:"status",id:"marketing-skill-status",text:requiresSkill?(mayReadSkill?"Đang xác minh Skill V1.3…":"Tài khoản chỉ đọc không có quyền truy cập Skill."):""});
   const refreshPrompt=()=>{if(requiresSkill&&!skillReady){prompt.value="Chưa xác minh hoặc không có quyền đọc toàn bộ Skill V1.3.";return;}prompt.value=(requiresSkill?skillText+"\n\n---\nYÊU CẦU VÀ HỢP ĐỒNG JSON PWA\n":"")+"Bạn là Giám đốc Marketing AI cho TPBank Phú Quốc. Nghiên cứu nguồn TPBank công khai, soạn một bản nháp Facebook theo yêu cầu sau: "+(brief.value.trim()||"Đề xuất nội dung hữu ích cho hộ kinh doanh tại Phú Quốc.")+"\nKhông bịa chính sách, phí, lãi suất, ưu đãi hoặc số liệu. Ghi [CẦN TPBANK XÁC NHẬN] khi thiếu bằng chứng. Không dùng dữ liệu khách hàng hoặc tài liệu nội bộ; không tự đánh dấu PASS, duyệt hay đăng. Trả đúng một đối tượng JSON gồm title (tối đa 200 ký tự), body (8000), tags (mảng tối đa 12 chuỗi, mỗi chuỗi 40), source_notes (1000, nguồn và cảnh báo), pillar (100), format (100). Không thêm khóa khác. Không gửi trực tiếp lên Facebook.";};
   brief.addEventListener("input",refreshPrompt);refreshPrompt();
@@ -782,7 +795,7 @@ function renderPrivateImage(item, asset) {
 }
 function renderImagePreview(item, meta) {
   const assets = mediaAssets(item);
-  const privateAssets = Array.isArray(assets) ? assets.filter(x=>["fanpage-draft-media",ORIGINALS].includes(x?.bucket)&&x?.path) : [];
+  const privateAssets = Array.isArray(assets) ? assets.filter(x=>["fanpage-draft-media",ORIGINALS,...(ISOLATED_PREVIEW?["fanpage-v52-preview-media"]:[])].includes(x?.bucket)&&x?.path) : [];
   const candidates = [
     ...(Array.isArray(assets) ? assets.filter(x=>!privateAssets.includes(x)) : []),
     item.image_url, item.media_url, item.cover_url, meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
@@ -892,7 +905,7 @@ function renderDraftEditor(item) {
     if (nextTitle === str(item.title) && nextBody === str(item.body)) { toggle(false); return; }
     save.disabled = cancel.disabled = true;
     try {
-      const result = await api("save_content", { id: item.id, title: nextTitle, body: nextBody,
+      const result = await api("save_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), title: nextTitle, body: nextBody,
         content_type: item.content_type || "post", tags: Array.isArray(item.tags) ? item.tags : [],
         scheduled_at: item.scheduled_at ?? null, submit: false });
       mergeItem(result.item);
@@ -949,7 +962,7 @@ function renderActions(item, level, warningText = "") {
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
+          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận được giao dịch hàng đợi. Tải lại trạng thái, không gửi lại.");
           toast(queue?"Đã duyệt và đưa vào hàng đợi. Chưa xác nhận lịch Meta.":decision === "approve" ? "Đã duyệt nội dung — chưa đưa vào hàng đợi Facebook." : "Đã từ chối bài.");
           mergeItem(res.item);
