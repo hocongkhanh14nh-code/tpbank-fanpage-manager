@@ -125,7 +125,7 @@ export function createCalendar(deps) {
       el("span", { class: sch ? "cc-time" : "cc-time cc-none", text: sch ? sch.hm : "--:--" }),
       item.content_type === "reel_script" ? el("span", { class: "cc-tag", text: "Reel" }) : null),
     el("span", { class: "cc-title", text: titleOf(item) }),
-    el("span", { class: "cc-meta" }, badge(`st-${item.status}`, statusLabels[item.status] || item.status), badge(`c-${c.level}`, c.level === "NONE" ? "Chưa KT" : c.level)));
+    el("span", { class: "cc-meta" }, badge(`st-${item.status}`, item.status==="approved"&&item.scheduled_at?"Đã duyệt · chưa xác nhận Meta":statusLabels[item.status] || item.status), badge(`c-${c.level}`, c.level === "NONE" ? "Chưa KT" : c.level)));
     const node = el("article", { class: `cal-card${item.status === "archived" ? " is-archived" : ""}${movable ? "" : " is-locked"}`, "data-id": item.id, draggable: movable ? "true" : undefined }, open);
     if (movable && sch) {
       node.append(el("div", { class: "cc-move" },
