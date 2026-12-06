@@ -539,14 +539,14 @@ function itemRow(item){return el("button",{class:"workspace-row",type:"button",o
 function retryPanel(target,err,fn){target.replaceChildren(el("div",{class:"alert alert-error",role:"alert",text:err.message}),el("button",{class:"btn btn-ghost",type:"button",text:"Thử lại",onclick:()=>{invalidateReads();fn();}}));}
 async function renderOverview(){
   const target=document.getElementById("view-dashboard");const epoch=sessionEpoch;
-  target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến"),el("p",{class:"empty",text:"Đang tải dữ liệu…"}));
+  target.replaceChildren(viewHeading("Tổng quan",ISOLATED_V51?"":"Quản lý nội dung · Tuân thủ · Lịch dự kiến"),el("p",{class:"empty",text:"Đang tải dữ liệu…"}));
   try{
     const [dash,list]=await Promise.all([api("dashboard"),api("list_content")]);
     if(epoch!==sessionEpoch||state.view!=="dashboard"||!target.isConnected)return;
     const items=Array.isArray(list.items)?list.items:[],c=dash.counts||{};
     const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}));
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
-    target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")})),
+    target.replaceChildren((ISOLATED_V51?viewHeading("Tổng quan",""): viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}))),
       el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Tập trung vào bản nháp, hình ảnh và phê duyệt trước khi chuyển sang lịch đăng."})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
       el("div",{class:"workspace-metrics"},metric("Chờ duyệt",c.pending_approval,"pending_approval"),metric("Bản nháp",c.drafts,"draft"),metric("Đã duyệt",c.approved,"approved"),metric("Đã đăng",c.published,"published")),
       el("div",{class:"workspace-split"},el("div",{class:"workspace-card"},el("h3",{text:"Cần xử lý"}),pending.length?pending.map(itemRow):el("p",{class:"empty",text:"Không có bài chờ duyệt trong danh sách."})),el("div",{class:"workspace-card"},el("h3",{text:"Lịch dự kiến"}),upcoming.length?upcoming.map(itemRow):el("p",{class:"empty",text:"Chưa có lịch sắp tới trong danh sách."}))),
