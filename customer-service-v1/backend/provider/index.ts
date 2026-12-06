@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {MODEL,MAX_OUTPUT,costCeiling,publicPrompt} from "./provider-policy.mjs";
+import {MODEL,MAX_OUTPUT,costCeiling,publicPrompt,validateDraft} from "./provider-policy.mjs";
 const originAllowed="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
@@ -93,18 +93,22 @@ Deno.serve(async(req)=>{
    const [b]=await tx`SELECT fanpage_care_v1.reserve_cost(${requestId}::uuid,'groq',${MODEL},${ceiling},false) AS ok`;
    if(!b?.ok)return null;
    await tx`INSERT INTO fanpage_care_v1.audit(action,actor,entity,reason_code) VALUES ('provider_reserved',${user.id}::uuid,${requestId}::uuid,'public_approved_source_only')`;
-   return {messages,ceiling};
+   return {messages,ceiling,sourceId:k.id,sourceVersion:k.version,sourceUrl:k.source_url,sourceHash:k.source_hash};
   });
   if(!prepared)return reply(409,{error:"Chưa đủ điều kiện bảo mật, nguồn, phê duyệt hoặc ngân sách. Không gọi API."});
   // Real inference, fixed endpoint, no tools, no automatic retry. Conservative reservation
   // remains held until provider billing is independently reconciled, including uncertainty.
   try{
-   const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({model:MODEL,messages:prepared.messages,max_completion_tokens:MAX_OUTPUT,temperature:0,stream:false}),signal:AbortSignal.timeout(15000)});
+   const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({model:MODEL,messages:prepared.messages,max_completion_tokens:MAX_OUTPUT,reasoning_effort:"low",temperature:0,stream:false}),signal:AbortSignal.timeout(15000)});
    if(!r.ok)throw Error("provider_rejected");
    const d=await r.json();const answer=d?.choices?.[0]?.message?.content;
    if(typeof answer!=="string"||!answer.trim()||answer.length>4000)throw Error("invalid_output");
    await db`SELECT fanpage_care_v1.settle_cost(${requestId}::uuid,NULL,false)`;
-   return reply(200,{draft:answer,review_required:true,sent:false,request_id:requestId,reserved_vnd:prepared.ceiling,settlement:"pending_billing_reconciliation"});
+   if(!validateDraft(answer))return reply(422,{error:"Bản nháp không vượt qua kiểm tra nội dung an toàn. Khoản giữ chỗ vẫn chờ đối soát.",request_id:requestId});
+   const [current]=await db`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${prepared.sourceId}::uuid AND source_hash=${prepared.sourceHash}`;
+   if(!publicPrompt(current)||current.version!==prepared.sourceVersion)return reply(409,{error:"Nguồn đã hết hiệu lực hoặc thay đổi trong khi xử lý. Không sử dụng bản nháp.",request_id:requestId});
+   return reply(200,{draft:answer,review_required:true,sent:false,source:{id:prepared.sourceId,version:prepared.sourceVersion,url:prepared.sourceUrl},request_id:requestId,reserved_vnd:prepared.ceiling,settlement:"pending_billing_reconciliation"});
+
   }catch{
    await db`SELECT fanpage_care_v1.settle_cost(${requestId}::uuid,NULL,false)`;
    return reply(502,{error:"Không xác nhận được phản hồi AI. Giữ nguyên khoản dự phòng chi phí; không tự thử lại.",request_id:requestId});
