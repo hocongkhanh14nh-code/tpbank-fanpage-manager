@@ -71,11 +71,13 @@ export async function handleSharedAi(db:any,uid:string,b:any){
    const docs=await tx`SELECT id,name,version,source,sha256,classification,content AS text,approved,active,archived,valid_from::text,valid_until::text FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date`;
    const hits=retrieve(docs.map((d:any)=>({...d,validFrom:d.valid_from,validUntil:d.valid_until})),b.query,day);
    if(hits.status!=="review_evidence"||!hits.hits.length)return {kind:"no_evidence",reason:hits.status};
-   const h=hits.hits[0],excerpt=hits.hits.filter((x:any)=>x.id===h.id).map((x:any)=>x.excerpt).join("\n").slice(0,3000);
+   const h=hits.hits[0],excerpt=docs.find((d:any)=>d.id===h.id)?.text?.trim();
+   // Do not send truncated documents which could omit conditions. Longer sources require human review.
+   if(typeof excerpt!=="string"||excerpt.length>1800)return {kind:"no_evidence",reason:"full_source_required"};
    input={query:b.query,excerpt};request=answerRequest(b.query,excerpt);if(!request)return {kind:"unsafe"};
    source={id:h.id,name:h.name,version:h.version,url:h.source,sha256:docs.find((d:any)=>d.id===h.id)?.sha256};purpose="kb_answer";
   }
-  const jobKey=await hash(JSON.stringify([purpose,itemId,version,source,input,vnToday()]));
+  const jobKey=await hash(JSON.stringify(["source-preserving-r1",purpose,itemId,version,source,input,vnToday()]));
   const [existing]=await tx`SELECT request_id,state,result,ceiling_vnd FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND job_key=${jobKey}`;
   if(existing)return {kind:existing.state==="complete"?"cached":"uncertain",result:existing.result,request_id:existing.request_id,ceiling:existing.ceiling_vnd};
   const [daily]=await tx`SELECT count(*)::int n FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND created_at>=date_trunc('day',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'`;
@@ -91,12 +93,13 @@ export async function handleSharedAi(db:any,uid:string,b:any){
  if(prepared.kind==="blocked")return {status:"BLOCKED",...prepared.state,called:false};
  if(prepared.kind==="cached")return {status:"CACHED",result:prepared.result,request_id:prepared.request_id,reserved_vnd:Number(prepared.ceiling),called:false};
  if(prepared.kind!=="prepared")return {status:prepared.kind.toUpperCase(),called:false,review_required:true};
- let result:any;
+ let result:any,called=false;
  try{
   // A second check prevents sending after a queued reservation outlives approval.
   const current=await db.begin(async(tx:any)=>{await actor(tx);return sharedState(tx,key);});
   // The reserved amount is already deducted. Recheck authorization and provider, not free remaining capacity.
   if(current.reasons.some((x:string)=>x!=="budget_blocked"))throw Error("free_guard_changed");
+  called=true;
   const response=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify(prepared.request),signal:AbortSignal.timeout(15000)});
   if(!response.ok){
    const until=pauseUntil(response.status,response.headers.get("retry-after"));
@@ -110,7 +113,7 @@ export async function handleSharedAi(db:any,uid:string,b:any){
   result={...parseAdvisory(data?.choices?.[0]?.message?.content,prepared.purpose,prepared.input),source:prepared.source,content_updated_at:prepared.version};
  }catch{
   await db.begin(async(tx:any)=>{await tx`SELECT fanpage_care_v1.settle_cost(${prepared.requestId}::uuid,NULL,false)`;await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='uncertain',finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;});
-  return {status:"UNCERTAIN",called:true,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
+  return {status:"UNCERTAIN",called,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
  }
  const stillCurrent=await db.begin(async(tx:any)=>{
   // Hold full reserve until independently reconciled provider billing, even after success.
