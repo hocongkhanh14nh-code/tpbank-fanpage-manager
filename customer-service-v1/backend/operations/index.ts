@@ -112,6 +112,10 @@ Deno.serve(async(req)=>{
     return {items,read_only:true};
    }
    if(b.action==="doc_upload"){
+    if(b.official_extracted){
+     const [existing]=await tx`select id,status,valid_until::text as valid_until from fanpage_care_v1.documents where source_url=${b.source_url} and original_sha=${extracted.original} and text_sha=${extracted.textHash} and category=${b.category} and status in ('pending','approved') and valid_until>=${day()}::date order by valid_until desc,created_at desc limit 1`;
+     if(existing)return {id:existing.id,status:existing.status,valid_until:existing.valid_until,reused:true};
+    }
     const [count]=await tx`select count(*)::int n from fanpage_care_v1.documents`;if(count.n>=200)throw Error("LIMIT");
     const [row]=await tx`insert into fanpage_care_v1.documents(name,format,source_url,content,text_sha,original_sha,category,valid_from,valid_until,created_by) values(${b.name.trim()},${b.format},${b.source_url},${extracted.content},${extracted.textHash},${extracted.original},${b.category},${b.valid_from}::date,${b.valid_until}::date,${uid}::uuid) on conflict do nothing returning id`;
     if(!row)throw Error("DUPLICATE");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
