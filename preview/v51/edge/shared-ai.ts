@@ -1,4 +1,4 @@
-import {MODEL,readiness,marketingInput,reviewRequest,answerRequest,parseAdvisory,localizeReview} from "./shared-ai-policy.mjs";
+import {MODEL,readiness,marketingInput,reviewRequest,answerRequest,parseAdvisory,localizeReview,semanticCandidates,semanticRequest,parseSemantic} from "./shared-ai-policy.mjs";
 import {retrieve} from "./kb-policy.js";
 import {vnToday} from "./qa-policy.js";
 import {fingerprint,makeFreeConfig,freeState,pauseUntil} from "./free-first.mjs";
@@ -10,11 +10,17 @@ async function sharedState(tx:any,apiKey:string,lock=false){
  const [budget]=await tx`SELECT cap_vnd,spent_vnd,reserved_vnd FROM fanpage_care_v1.monthly_budget WHERE month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
  return readiness(c,p,budget,!!apiKey,Date.now(),await fingerprint(apiKey));
 }
+async function semanticCurrent(tx:any,uid:string,snapshot:any){
+ if(!Array.isArray(snapshot)||snapshot.length<1||snapshot.length>5)return false;
+ const day=vnToday();
+ const rows=await tx`SELECT id,version,sha256,updated_at FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date ORDER BY id FOR SHARE`;
+ return rows.length===snapshot.length&&snapshot.every((s:any)=>rows.some((r:any)=>r.id===s.id&&r.version===s.version&&r.sha256===s.sha256&&new Date(r.updated_at).toISOString()===s.updated_at));
+}
 export async function handleSharedAi(db:any,uid:string,b:any){
  const key=Deno.env.get("CARE_GROQ_API_KEY")||"";
  const action=b.action;
  if(!["ai_readiness","ai_marketing_review","ai_kb_answer","ai_free_activate","ai_free_pause"].includes(action))throw Error("INVALID");
- const allowed=action==="ai_readiness"||action==="ai_free_pause"?["action","scope"]:action==="ai_free_activate"?["action","scope","confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"]:action==="ai_marketing_review"?["action","scope","id","expected_updated_at","mode","confirm_public"]:["action","scope","query","confirm_public"];
+ const allowed=action==="ai_readiness"||action==="ai_free_pause"?["action","scope"]:action==="ai_free_activate"?["action","scope","confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"]:action==="ai_marketing_review"?["action","scope","id","expected_updated_at","mode","confirm_public"]:["action","scope","query","confirm_public","semantic"];
  if(Object.keys(b).some(k=>!allowed.includes(k)))throw Error("INVALID");
  const actor=async(tx:any)=>{const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${uid}::uuid FOR SHARE`;if(!m?.is_active||!["owner","admin"].includes(m.role))throw Error("FORBIDDEN");};
  if(action==="ai_readiness")return await db.begin(async(tx:any)=>{await actor(tx);return {shared:true,...await sharedState(tx,key)};});
@@ -50,7 +56,8 @@ export async function handleSharedAi(db:any,uid:string,b:any){
    return {status:"ACTIVATED",called:false,expires_at:cfg.verifiedUntil};
   });
  }
- if(b.confirm_public!==true)throw Error("INVALID");
+ if(b.confirm_public!==true||("semantic" in b&&typeof b.semantic!=="boolean"))throw Error("INVALID");
+ const semantic=action==="ai_kb_answer"&&b.semantic===true;
  const prepared=await db.begin(async(tx:any)=>{
   await actor(tx);
   // Same controls lock order as Customer Service reserve_cost; atomic shared cap.
@@ -68,16 +75,23 @@ export async function handleSharedAi(db:any,uid:string,b:any){
   }else{
    if(typeof b.query!=="string"||!b.query.trim()||b.query.length>300)throw Error("INVALID");
    const day=vnToday();
-   const docs=await tx`SELECT id,name,version,source,sha256,classification,content AS text,approved,active,archived,valid_from::text,valid_until::text FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date`;
+   const docs=await tx`SELECT id,name,version,source,sha256,updated_at,classification,content AS text,approved,active,archived,valid_from::text,valid_until::text FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date`;
    const hits=retrieve(docs.map((d:any)=>({...d,validFrom:d.valid_from,validUntil:d.valid_until})),b.query,day);
+   if(semantic){
+    if(hits.status==="review_conflict")return {kind:"no_evidence",reason:"review_conflict"};
+    const selected=semanticCandidates(docs,b.query,hits.hits.map((h:any)=>h.id),day);
+    if(!selected)return {kind:"no_evidence",reason:"semantic_scope_not_supported"};
+    input=selected.input;source=selected.sources;request=semanticRequest(input);purpose="kb_answer";
+   }else{
    if(hits.status!=="review_evidence"||!hits.hits.length)return {kind:"no_evidence",reason:hits.status};
    const h=hits.hits[0],excerpt=docs.find((d:any)=>d.id===h.id)?.text?.trim();
    // Do not send truncated documents which could omit conditions. Longer sources require human review.
    if(typeof excerpt!=="string"||excerpt.length>1800)return {kind:"no_evidence",reason:"full_source_required"};
    input={query:b.query,excerpt};request=answerRequest(b.query,excerpt);if(!request)return {kind:"unsafe"};
    source={id:h.id,name:h.name,version:h.version,url:h.source,sha256:docs.find((d:any)=>d.id===h.id)?.sha256};purpose="kb_answer";
+   }
   }
-  const jobKey=await hash(JSON.stringify(["source-preserving-r1",purpose,itemId,version,source,input,vnToday()]));
+  const jobKey=await hash(JSON.stringify([semantic?"semantic-selection-r1":"source-preserving-r1",purpose,itemId,version,source,input,vnToday()]));
   const [existing]=await tx`SELECT request_id,state,result,ceiling_vnd FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND job_key=${jobKey}`;
   if(existing)return {kind:existing.state==="complete"?"cached":"uncertain",result:existing.state==="complete"&&purpose==="marketing_review"?localizeReview(existing.result):existing.result,request_id:existing.request_id,ceiling:existing.ceiling_vnd};
   const [daily]=await tx`SELECT count(*)::int n FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND created_at>=date_trunc('day',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'`;
@@ -96,7 +110,11 @@ export async function handleSharedAi(db:any,uid:string,b:any){
  let result:any,called=false;
  try{
   // A second check prevents sending after a queued reservation outlives approval.
-  const current=await db.begin(async(tx:any)=>{await actor(tx);return sharedState(tx,key);});
+  const current=await db.begin(async(tx:any)=>{
+    await actor(tx);
+    if(semantic&&!(await semanticCurrent(tx,uid,prepared.source)))throw Error("STALE");
+    return sharedState(tx,key);
+   });
   // The reserved amount is already deducted. Recheck authorization and provider, not free remaining capacity.
   if(current.reasons.some((x:string)=>x!=="budget_blocked"))throw Error("free_guard_changed");
   called=true;
@@ -110,7 +128,10 @@ export async function handleSharedAi(db:any,uid:string,b:any){
    throw Error("provider_error");
   }
   const data=await response.json();
-  result={...parseAdvisory(data?.choices?.[0]?.message?.content,prepared.purpose,prepared.input),source:prepared.source,content_updated_at:prepared.version};
+  if(semantic){
+   const {source_slot,...review}=parseSemantic(data?.choices?.[0]?.message?.content,prepared.input);
+   result={...review,source:source_slot===null?null:prepared.source[source_slot-1],content_updated_at:null};
+  }else result={...parseAdvisory(data?.choices?.[0]?.message?.content,prepared.purpose,prepared.input),source:prepared.source,content_updated_at:prepared.version};
  }catch{
   await db.begin(async(tx:any)=>{await tx`SELECT fanpage_care_v1.settle_cost(${prepared.requestId}::uuid,NULL,false)`;await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='uncertain',finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;});
   return {status:"UNCERTAIN",called,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
@@ -123,7 +144,8 @@ export async function handleSharedAi(db:any,uid:string,b:any){
   if(prepared.purpose==="marketing_review"){
    const [item]=await tx`SELECT updated_at FROM fanpage_v51_preview.items WHERE id=(SELECT item_id FROM fanpage_v51_preview.shared_ai_jobs WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid) AND owner_id=${uid}::uuid FOR SHARE`;
    current=current&&!!item&&new Date(item.updated_at).toISOString()===prepared.version;
-  }else{
+  }else if(semantic){current=current&&await semanticCurrent(tx,uid,prepared.source);}
+  else{
    const day=vnToday(),[doc]=await tx`SELECT id FROM fanpage_v51_preview.documents WHERE id=${prepared.source.id}::uuid AND owner_id=${uid}::uuid AND version=${prepared.source.version} AND sha256=${prepared.source.sha256} AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date FOR SHARE`;
    current=current&&!!doc;
   }
