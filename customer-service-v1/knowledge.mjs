@@ -20,3 +20,5 @@ el('rows').append(box);}
 el('notice').textContent=propose?'Đã xử lý đề xuất. Không tự động duyệt.':'Đã đọc dữ liệu thực tế.';
 }catch(e){el('notice').textContent=e instanceof Error?e.message:'Không đọc được dữ liệu.';}finally{busy=false;el('load').disabled=false;}}
 el('load').addEventListener('click',()=>load());
+
+el('retrieve').addEventListener('click',async()=>{const b=el('retrieve');b.disabled=true;el('results').textContent='Đang tra cứu...';try{const d=await api({action:'retrieve',query:'QR Vạn năng'});el('results').replaceChildren();if(!d.rows?.length)el('results').append(node('p','Chưa có tri thức đã duyệt và còn hiệu lực.'));for(const r of d.rows||[]){const p=node('p',r.question+' — '+r.answer+' · Phiên bản '+r.version);el('results').append(p);}}catch(e){el('results').textContent=e instanceof Error?e.message:'Không tra cứu được.';}finally{b.disabled=false;}});
