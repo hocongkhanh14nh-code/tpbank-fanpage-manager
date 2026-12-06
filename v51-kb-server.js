@@ -52,9 +52,10 @@ export function knowledgeServerPanel({el,call,canManage}){
   if(!consent.checked||!["public","internal"].includes(classification.value)){status.textContent="Cần xác nhận quyền lưu trữ; không nhập tài liệu hạn chế, mật hoặc dữ liệu khách hàng.";return;}
   if(!source.value.trim()||!group.value.trim()||!validDay(from.value)||!validDay(until.value)||from.value>until.value||selected.length<1||selected.length>10){status.textContent="Nhập nguồn, nhóm, thời hạn hợp lệ và chọn 1–10 tệp.";return;}
   busy=true;upload.disabled=true;clearResults();let count=0;const failed=[];
+  const useOcr=ocr.checked;
   const meta={classification:classification.value,source:source.value,product_group:group.value,valid_from:from.value,valid_until:until.value,confirm_authorized:true};
   try{for(const f of selected.slice()){if(!alive())break;try{
-   const content=await extractKbText(f,{ocrPdf:ocr.checked});if(!safeDocument(content)||!content.trim())throw Error("Tài liệu không hợp lệ hoặc có dấu hiệu nhạy cảm/câu lệnh độc hại.");
+   const content=await extractKbText(f,{ocrPdf:useOcr});if(!safeDocument(content)||!content.trim())throw Error("Tài liệu không hợp lệ hoặc có dấu hiệu nhạy cảm/câu lệnh độc hại.");
    const sha256=await hashText(content);if(!alive())break;await call("kb_upload",{...meta,name:f.name,content,sha256});count++;
   }catch(e){failed.push(f.name+": "+e.message);}}
   }finally{busy=false;upload.disabled=false;if(alive()){selected=[];file.value="";fileLabel.textContent="Chưa chọn tệp";status.textContent="Đã xác nhận "+count+" tệp. "+failed.join(" · ");await load();}}
