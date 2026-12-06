@@ -17,10 +17,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Syntax check and regression
         run: |
           node --version
           node --check customer-service-v1/status.mjs
           node --check customer-service-v1/preview-auth.mjs
           node --check customer-service-v1/knowledge.mjs
-          node --test customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs
+          node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
+          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs
