@@ -215,3 +215,11 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 .v51-fold>summary{padding:11px 12px;cursor:pointer;font-size:13px;font-weight:700;color:var(--brand);min-height:44px;display:list-item}
 .v51-fold .sources{margin:0 12px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:760px){.workspace-metric.v51-status-tile,.count.v51-status-tile{padding:8px 10px}.workspace-metric.v51-status-tile strong,.count.v51-status-tile b{font-size:21px}}
+
+/* Unified editorial workspace: retain original layout without release banner. */
+.draft-image-wrap{min-width:0;display:flex;flex-direction:column;gap:6px}
+.draft-image-actions{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin:6px 0}
+.draft-image-actions .btn{min-height:44px}
+button.count{font:inherit;cursor:pointer;text-align:left;width:100%;color:var(--ink)}
+button.count[aria-pressed=true]{outline:2px solid #642b91;outline-offset:-2px}
+@media(min-width:761px){#app:has(>.tabs){grid-template-rows:auto 1fr}#app>.topbar{grid-row:1}#app>.wrap{grid-row:2}#app>.tabs{grid-row:1 / 3}}
