@@ -70,7 +70,7 @@ Deno.serve(async(req:Request)=>{
     if(dup)return {item:dup,duplicate:true};
     const [n]=await tx`SELECT count(*)::int n FROM fanpage_v51_preview.items WHERE owner_id=${uid}::uuid`;if(n.n>=150)throw Error("LIMIT");
     const meta={requires_compliance_check:true,media_v39_required:b.image_required!==false,pillar:clean(b.pillar??"",100),format:clean(b.format??"",100),preview_only:true};
-    const [item]=await tx`INSERT INTO fanpage_v51_preview.items(owner_id,title,body,source_notes,tags,metadata,source_type,created_by,updated_by) VALUES(${uid}::uuid,${title},${body},${notes},${tags},${JSON.stringify(meta)}::jsonb,${b.source_type==="ai_generated"?"ai_generated":"manual"},${uid}::uuid,${uid}::uuid) RETURNING *`;
+    const [item]=await tx`INSERT INTO fanpage_v51_preview.items(owner_id,title,body,source_notes,tags,metadata,source_type,created_by,updated_by) VALUES(${uid}::uuid,${title},${body},${notes},${tags},${JSON.stringify(meta)}::text::jsonb,${b.source_type==="ai_generated"?"ai_generated":"manual"},${uid}::uuid,${uid}::uuid) RETURNING *`;
     await audit(a,item.id);return {item,duplicate:false};
    }
    if(scope==="fanpage-ai"&&a==="qa_record"){
@@ -78,7 +78,7 @@ Deno.serve(async(req:Request)=>{
     if(!["draft","rejected","pending_approval"].includes(i.status))throw Error("LOCKED");
     const q=canonicalQa(b.evidence,i),record={...q,day:vnToday(),content_hash:await contentHash(i),reviewer:uid};
     const m={...metaOf(i),preview_qa:record,requires_compliance_check:false,compliance:{overall:q.overall,notes:"Biên bản thủ công V1.3 — không phải kết luận Meta hoặc AI.",checked_at:record.day,method:"human_attested"}};
-    const [item]=await tx`UPDATE fanpage_v51_preview.items SET metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};
+    const [item]=await tx`UPDATE fanpage_v51_preview.items SET metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};
    }
    if(scope==="fanpage-ai"&&a==="review_content"){
     can(role,["owner","admin","approver"]);const i=await getItem(b.id);stale(i,b);
@@ -88,7 +88,7 @@ Deno.serve(async(req:Request)=>{
     const note=clean(b.note??"",1000);
     if(b.decision==="reject"&&note.length<10)throw Error("INVALID");
     const approved=b.decision==="approve",m={...metaOf(i),preview_review:{decision:b.decision,reviewer:uid,at:new Date().toISOString(),note}};
-    const [item]=await tx`UPDATE fanpage_v51_preview.items SET status=${approved?"approved":"rejected"},approved_by=${approved?uid:null}::uuid,approved_at=CASE WHEN ${approved} THEN clock_timestamp() ELSE NULL END,metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};
+    const [item]=await tx`UPDATE fanpage_v51_preview.items SET status=${approved?"approved":"rejected"},approved_by=${approved?uid:null}::uuid,approved_at=CASE WHEN ${approved} THEN clock_timestamp() ELSE NULL END,metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};
    }
    if(scope==="fanpage-ai"&&["save_content","reschedule_content","archive_content"].includes(a)){
     can(role,EDITORS);const i=await getItem(b.id);stale(i,b);let item;
@@ -96,12 +96,12 @@ Deno.serve(async(req:Request)=>{
     if(a==="save_content"){
      const title=clean(b.title,200,true),body=clean(b.body,8000,true),date=timestamp(b.scheduled_at===undefined?(i.scheduled_at?new Date(i.scheduled_at).toISOString():null):b.scheduled_at);
      const m={...metaOf(i),requires_compliance_check:true};delete m.compliance;delete m.preview_qa;
-     [item]=await tx`UPDATE fanpage_v51_preview.items SET title=${title},body=${body},scheduled_at=${date}::timestamptz,status='draft',metadata=${JSON.stringify(m)}::jsonb,approved_by=NULL,approved_at=NULL,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;
+     [item]=await tx`UPDATE fanpage_v51_preview.items SET title=${title},body=${body},scheduled_at=${date}::timestamptz,status='draft',metadata=${JSON.stringify(m)}::text::jsonb,approved_by=NULL,approved_at=NULL,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;
     }else if(a==="reschedule_content"){
      const m={...metaOf(i),requires_compliance_check:true};delete m.preview_qa;delete m.compliance;
      const date=timestamp(b.scheduled_at??null);
      if(date&&Date.parse(date)<Date.now()-86400000)throw Error("INVALID");
-     [item]=await tx`UPDATE fanpage_v51_preview.items SET scheduled_at=${date}::timestamptz,status=CASE WHEN status='pending_approval' THEN 'draft' ELSE status END,metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;
+     [item]=await tx`UPDATE fanpage_v51_preview.items SET scheduled_at=${date}::timestamptz,status=CASE WHEN status='pending_approval' THEN 'draft' ELSE status END,metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;
     }else{
      if(clean(b.note??"",300,true).length<3)throw Error("INVALID");
      [item]=await tx`UPDATE fanpage_v51_preview.items SET status='archived',scheduled_at=NULL,approved_by=NULL,approved_at=NULL,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;
@@ -113,7 +113,7 @@ Deno.serve(async(req:Request)=>{
     can(role,["owner"]);const i=await getItem(b.id);stale(i,b);if(i.status!=="approved"||b.confirm!==true||clean(b.reason??"",1000,true).length<3)throw Error("LOCKED");
     const status=a==="archive_post"?"archived":a==="cancel_schedule"?"approved":"draft";
     const m={...metaOf(i),requires_compliance_check:true};delete m.preview_qa;delete m.compliance;
-    const [item]=await tx`UPDATE fanpage_v51_preview.items SET status=${status},scheduled_at=NULL,approved_by=CASE WHEN ${a==="cancel_schedule"} THEN approved_by ELSE NULL END,approved_at=CASE WHEN ${a==="cancel_schedule"} THEN approved_at ELSE NULL END,metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};
+    const [item]=await tx`UPDATE fanpage_v51_preview.items SET status=${status},scheduled_at=NULL,approved_by=CASE WHEN ${a==="cancel_schedule"} THEN approved_by ELSE NULL END,approved_at=CASE WHEN ${a==="cancel_schedule"} THEN approved_at ELSE NULL END,metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};
    }
    if(scope==="fanpage-care-v37"&&a==="restore_post"){can(role,["owner"]);const i=await getItem(b.id);stale(i,b);if(i.status!=="archived"||b.confirm!==true||clean(b.reason??"",300,true).length<3)throw Error("LOCKED");const [item]=await tx`UPDATE fanpage_v51_preview.items SET status='draft',scheduled_at=NULL,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};}
    if(scope==="fanpage-media-v39"&&["upload_original","sign","status","submit_content"].includes(a)){
@@ -139,7 +139,7 @@ Deno.serve(async(req:Request)=>{
     const stored=await s.from(BUCKET).upload(path,bytes,{contentType:f.mime,upsert:false,cacheControl:"0"});
     const verified=await s.from(BUCKET).download(path);if(verified.error||!verified.data||await digest(new Uint8Array(await verified.data.arrayBuffer()))!==b.sha256)throw Error("UNAVAILABLE");
     const asset={type:"image",bucket:BUCKET,path,sha256:b.sha256,label:name,bytes:bytes.length,mime:f.mime};
-    const [item]=await tx`UPDATE fanpage_v51_preview.items SET media_assets=${JSON.stringify([...assets,asset])}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond'),metadata=(${JSON.stringify({...metaOf(i),requires_compliance_check:true})}::jsonb - 'preview_qa' - 'compliance') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item,asset,verified:true,duplicate:false};
+    const [item]=await tx`UPDATE fanpage_v51_preview.items SET media_assets=${JSON.stringify([...assets,asset])}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond'),metadata=(${JSON.stringify({...metaOf(i),requires_compliance_check:true})}::text::jsonb - 'preview_qa' - 'compliance') WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item,asset,verified:true,duplicate:false};
    }
    if(scope==="fanpage-ai"&&a.startsWith("kb_")){
     can(role,MANAGERS);
