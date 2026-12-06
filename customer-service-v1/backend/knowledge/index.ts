@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
+import {routePublicQuery} from "./knowledge-router.mjs";
 const originAllowed="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
@@ -52,7 +53,7 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>3000)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["list","propose","approve","reject","revoke","retrieve"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["list","propose","approve","reject","revoke","retrieve","route"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -64,6 +65,12 @@ Deno.serve(async(req)=>{
    return reply(200,{sources:sources.map(s=>({id:s.id,url:s.url,question:s.question})),rows});
   }
 
+  if(body.action==="route"){
+   if(typeof body.query!=="string"||!body.query.trim()||body.query.length>200)return reply(400,{error:"Câu hỏi thử nghiệm không hợp lệ."});
+   // Public records only; no query persistence, provider call, or send.
+   const rows=await db`SELECT id,version,category,visibility,question,answer,source_url,status,approved_by,scope,valid_from,valid_until FROM fanpage_care_v1.knowledge WHERE visibility='public' AND status='approved' AND valid_from<=now() AND valid_until>now() AND category IN ('faq','product','service') ORDER BY id LIMIT 201`;
+   return reply(200,routePublicQuery(body.query,rows));
+  }
   if(body.action==="retrieve"){
    if(typeof body.query!=="string"||body.query.length>200||!body.query.trim())return reply(400,{error:"Câu hỏi không hợp lệ."});
    // Only public, reviewed, current knowledge; no model call or persistence of query.
