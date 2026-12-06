@@ -115,8 +115,9 @@ Deno.serve(async(req)=>{
     if(!row||row.status!=="pending"||row.visibility!=="public"||row.source_hash!==item.hash||!["faq","product","service"].includes(row.category))return reply(409,{error:"Có phiên bản không còn đủ điều kiện. Không duyệt mục nào."});
     candidates.push(row);
    }
-   const snapshots=await Promise.all(candidates.map(r=>snapshot(r.source_url)));
-   if(candidates.some((r,i)=>r.source_hash!==snapshots[i]))return reply(409,{error:"Có nguồn đã thay đổi. Không duyệt mục nào."});
+   const snapshots=await Promise.allSettled(candidates.map(r=>snapshot(r.source_url)));
+   const issues=candidates.flatMap((r,i)=>{const s=snapshots[i];return s.status!=="fulfilled"||r.source_hash!==s.value?[{id:r.id,code:s.status!=="fulfilled"?"SOURCE_UNAVAILABLE":"SOURCE_CHANGED"}]:[];});
+   if(issues.length)return reply(409,{code:"REVIEW_SOURCE_CHECK",issues,error:"Có nguồn đã thay đổi hoặc chưa xác minh được. Chưa duyệt mục nào; làm mới các nguồn chờ duyệt rồi kiểm tra lại.",sent:false});
    const outcome=await db.begin(async(tx)=>{
     const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
     const [control]=await tx`select live_enabled from fanpage_care_v1.controls where id for update`;
@@ -148,12 +149,12 @@ Deno.serve(async(req)=>{
     if(!["faq","product","service"].includes(candidate.category))return reply(409,{error:"Chính sách nhạy cảm cần quy trình kiểm duyệt chuyên biệt."});
     if(typeof body.validUntil!=="string"||!Number.isFinite(Date.parse(body.validUntil))||Date.parse(body.validUntil)<=Date.now()||Date.parse(body.validUntil)>Date.now()+30*86400000)return reply(400,{error:"Chọn thời hạn hiệu lực trong 30 ngày tới."});
     until=new Date(body.validUntil).toISOString();
-    if(await snapshot(candidate.source_url)!==body.hash)return reply(409,{error:"Nguồn đã thay đổi. Tạo đề xuất mới."});
+    if(await snapshot(candidate.source_url)!==body.hash)return reply(409,{code:"SOURCE_CHANGED",error:"Nguồn đã thay đổi. Chọn Làm mới nguồn các mục chờ duyệt, sau đó đối chiếu phiên bản mới.",sent:false});
    }
    const out=await db.begin(async(tx)=>{
     const [actor]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR SHARE`;
     if(!actor?.is_active||!["owner","admin"].includes(actor.role))return "forbidden";
-    await tx`SELECT id FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
+    const [control]=await tx`SELECT live_enabled FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;if(control?.live_enabled!==false)return "forbidden";
     const [k]=await tx`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${body.id}::uuid FOR UPDATE`;
     if(!k||k.source_hash!==body.hash||k.visibility!=="public")return "stale";
     if(body.action==="revoke"){
@@ -178,13 +179,17 @@ Deno.serve(async(req)=>{
   }
   const source=sources.find(s=>s.id===body.source);
   if(!source)return reply(400,{error:"Nguồn chưa nằm trong danh mục."});
+  const refresh=body.id!==undefined||body.hash!==undefined;
+  if(refresh&&(m.role!=="owner"||!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||"")))return reply(403,{error:"Chỉ Owner được làm mới đúng phiên bản chờ duyệt."});
   const hash=await snapshot(source.url);
   const result=await db.begin(async(tx)=>{
    const [actor]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR SHARE`;
    if(!actor?.is_active||!["owner","admin"].includes(actor.role))return {forbidden:true};
-   const [c]=await tx`SELECT learning,verify_online FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
-   if(!c?.learning||!c?.verify_online)return {disabled:true};
+   const [c]=await tx`SELECT learning,verify_online,live_enabled FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
+   if(!c?.learning||!c?.verify_online||c.live_enabled!==false)return {disabled:true};
+   if(refresh&&actor.role!=="owner")return {forbidden:true};
    const [previous]=await tx`SELECT id,family_id,version,source_hash,status,scope,valid_until FROM fanpage_care_v1.knowledge WHERE source_url=${source.url} AND question=${source.question} ORDER BY version DESC LIMIT 1`;
+   if(refresh&&(!previous||previous.id!==body.id||previous.source_hash!==body.hash||previous.status!=="pending"))return {stale:true};
    if(previous?.source_hash===hash&&(previous.status==="pending"||(previous.status==="approved"&&previous.scope?.conditions_verified===true&&previous.scope?.source_monitor_hold!==true&&Date.parse(previous.valid_until)>Date.now())))return {id:previous.id,unchanged:true};
    // No approval: source reachability/hash does not establish factual support or policy validity.
    // Dates are provisional review bounds only; approved validity must be set by authorized reviewer.
@@ -198,6 +203,7 @@ Deno.serve(async(req)=>{
   });
   if("forbidden" in result)return reply(403,{error:"Quyền đã thay đổi."});
   if("disabled" in result)return reply(409,{error:"Chức năng nghiên cứu chưa bật."});
+  if("stale" in result)return reply(409,{code:"VERSION_CHANGED",error:"Phiên bản đã thay đổi. Tải lại kho tri thức.",sent:false});
   return reply(200,{...result,status:"pending_review",sent:false});
  }catch(e){
   const code=e instanceof KnowledgeError?e.code:typeof (e as {code?:unknown})?.code==="string"&&/^[0-9A-Z]{5}$/.test((e as {code:string}).code)?"DB_"+(e as {code:string}).code:"KNOWLEDGE_BACKEND_ERROR";

@@ -21,7 +21,7 @@ class CareProductionBrowser(unittest.TestCase):
         cls.browser.close();cls.p.stop()
     def setUp(self):
         self.ctx=self.browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
-        self.calls=[];self.errors=[]
+        self.calls=[];self.errors=[];self.pending=False;self.refreshed=False;self.approved=False
         self.ctx.add_init_script("""if(location.origin==='https://tpbank-ai-fanpage-manager.netlify.app'&&!sessionStorage.getItem('care.production.session.v1'))sessionStorage.setItem('care.production.session.v1',JSON.stringify({access_token:'synthetic-fixture-only',expires_at:Date.now()+3600000,last:Date.now()}));""")
         self.ctx.route("**/*",self.route)
         self.page=self.ctx.new_page();self.page.on("pageerror",lambda e:self.errors.append(str(e)))
@@ -44,7 +44,19 @@ class CareProductionBrowser(unittest.TestCase):
             data=req.post_data_json;action=data.get("action");self.calls.append(action)
             assert "/fanpage-care-v1-prod-" in req.url, req.url
             if action=="overview":payload=OVERVIEW
-            elif action=="list":payload={"sources":[SOURCE],"rows":[FAQ]}
+            elif action=="list":
+                row={**FAQ,"status":"approved" if self.approved else "pending","is_latest":True,"draft_eligible":self.approved,"source_hash":"b"*64 if self.refreshed else FAQ["source_hash"]} if self.pending else FAQ
+                payload={"sources":[SOURCE],"rows":[row]}
+            elif action=="approve":
+                route.fulfill(status=409,headers=headers,json={"code":"SOURCE_CHANGED","error":"Nguồn đã thay đổi."});return
+            elif action=="propose":
+                assert data["id"]==FAQ["id"] and data["hash"]==FAQ["source_hash"]
+                self.refreshed=True;payload={"sent":False,"unchanged":False,"id":FAQ["id"]}
+            elif action=="batch_approve":
+                if not self.refreshed:
+                    route.fulfill(status=409,headers=headers,json={"code":"REVIEW_SOURCE_CHECK","error":"Nguồn đã thay đổi. Chưa duyệt mục nào.","issues":[{"id":FAQ["id"],"code":"SOURCE_CHANGED"}]});return
+                assert data["items"][0]["hash"]=="b"*64
+                self.approved=True;payload={"sent":False,"count":1}
             elif action=="feedback":payload={"saved":True,"sent":False,"external_calls":0}
             elif action=="local_draft":payload={"sent":False,"review_required":True,"draft":FAQ["answer"],"source":{"id":FAQ["id"],"version":1},"quality":"approved_source_fallback","cached":True,"local_only":True,"external_calls":0,"reserved_vnd":0}
             elif action=="readiness":payload={"provider_approved":False,"free_ready":False}
@@ -77,4 +89,36 @@ class CareProductionBrowser(unittest.TestCase):
         expect(self.page.locator("#rows")).to_contain_text("Đã ghi nhận đánh giá")
         self.assertEqual(self.calls.count("feedback"),1)
         self.assertNotIn("draft",self.calls)
+    def test_single_review_conflict_is_inline_and_no_repeat(self):
+        self.pending=True
+        self.page.goto(ORIGIN+"/customer-service-v1/knowledge.html")
+        date=self.page.get_by_label("Ngày hết hiệu lực",exact=True)
+        expect(date).to_be_visible(timeout=10000)
+        date.fill(date.get_attribute("max"))
+        self.page.get_by_role("button",name="Phê duyệt phiên bản",exact=True).click()
+        expect(self.page.locator("#rows .review-result")).to_contain_text("Nguồn đã thay đổi")
+        self.assertEqual(self.calls.count("approve"),1)
+        expect(self.page.get_by_role("button",name="Phê duyệt phiên bản",exact=True)).to_be_enabled()
+    def test_batch_refresh_and_confirm_once(self):
+        self.pending=True
+        self.page.goto(ORIGIN+"/customer-service-v1/knowledge.html")
+        select=self.page.locator("#select-pending")
+        expect(select).to_be_visible(timeout=10000)
+        select.click()
+        date=self.page.locator("#batch-until")
+        date.fill(date.get_attribute("max"))
+        self.page.locator("#batch-approve").click()
+        expect(self.page.locator("#batch-result")).to_contain_text("Chưa duyệt mục nào")
+        expect(self.page.locator("#batch-result")).to_contain_text(FAQ["question"])
+        self.page.locator("#refresh-pending").click()
+        expect(self.page.locator("#batch-result")).to_contain_text("Có phiên bản mới chờ duyệt")
+        expect(self.page.locator("#rows")).to_contain_text("b"*64)
+        self.assertFalse(self.approved)
+        select.click()
+        self.page.locator("#batch-until").fill(date.get_attribute("max"))
+        self.page.locator("#batch-approve").click()
+        expect(self.page.locator("#batch-result")).to_contain_text("Đã duyệt 1 phiên bản")
+        expect(self.page.locator("#rows")).to_contain_text("approved")
+        self.assertEqual(self.calls.count("propose"),1)
+        self.assertEqual(self.calls.count("batch_approve"),2)
 if __name__=="__main__":unittest.main(verbosity=2)
