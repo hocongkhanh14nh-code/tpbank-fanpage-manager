@@ -39,5 +39,5 @@ export function createRelaunchPanel({ el, toast,api,openItem,fmtDate,statusLabel
         },
       }))));
   root.replaceChildren(title,planStatus,plan,fold(el,"Ý tưởng và bài mẫu (không phải lịch thực tế)",el("div",{},note,el("h3",{text:"14 ý tưởng nội dung"}),table,el("h3",{text:"3 bài viết mẫu — cần duyệt trước khi sử dụng"}),draftList,el("p",{text:"Cổng duyệt: xác minh chính sách sản phẩm → duyệt nội dung và hình ảnh → duyệt ngày giờ → mới được phép đăng."}))));
-  return {mount:host=>host.replaceChildren(root),load};
+  return {mount:host=>host.replaceChildren(root),load,reset(){seq++;lastKey="";plan.replaceChildren();planStatus.textContent="Chưa tải lịch thực tế.";}};
 }
