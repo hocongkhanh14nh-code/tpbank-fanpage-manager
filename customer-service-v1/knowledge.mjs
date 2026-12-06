@@ -49,8 +49,8 @@ el('retrieve').addEventListener('click',async()=>{const b=el('retrieve');b.disab
 function showSession(){
  const signed=!!getSession();
  el('login-panel').hidden=signed;el('logout').hidden=!signed;
- el('load').disabled=!signed||busy;el('retrieve').disabled=!signed||busy;
- if(!signed){el('sources').replaceChildren();el('rows').textContent='Chưa đăng nhập.';el('results').textContent='Chưa tra cứu.';el('notice').textContent='Đăng nhập trực tiếp tại đây để tiếp tục.';}
+ el('load').disabled=!signed||busy;el('retrieve').disabled=!signed||busy;el('route-run').disabled=!signed||busy;
+ if(!signed){el('sources').replaceChildren();el('rows').textContent='Chưa đăng nhập.';el('results').textContent='Chưa tra cứu.';el('route-result').textContent='Chưa kiểm thử.';el('notice').textContent='Đăng nhập trực tiếp tại đây để tiếp tục.';}
 }
 el('login').addEventListener('click',async()=>{
  const b=el('login');b.disabled=true;el('login-notice').textContent='Đang xác thực...';
@@ -61,3 +61,7 @@ el('login').addEventListener('click',async()=>{
 el('logout').addEventListener('click',()=>{clearSession();showSession();});
 window.addEventListener('pageshow',()=>{showSession();});
 showSession();if(getSession())load();
+
+const routeLabels={faq:'FAQ đã duyệt',review:'Cần kiểm duyệt / bổ sung tri thức',policy_review:'Bắt buộc kiểm duyệt chính sách',urgent:'Ưu tiên hỗ trợ khẩn cấp',handoff:'Chuyển hỗ trợ an toàn',lead_review:'Cần xác nhận đồng ý và chuyển RBO'};
+const routeReasons={approved_exact_text:'Khớp chính xác với nguồn đã duyệt',ambiguous_sources:'Nhiều nguồn trùng khớp, chưa chọn câu trả lời',lexical_candidates_only:'Chỉ tìm thấy nguồn tương tự về từ khóa',knowledge_gap:'Chưa có nguồn đủ điều kiện',mandatory_human_review:'Chưa được tự trả lời thông tin chính sách nhạy cảm',official_support_handoff:'Không bán chéo; cần hướng dẫn kênh hỗ trợ chính thức',consent_and_rbo_review:'Chưa được chuyển khi chưa có sự đồng ý',privacy_or_personalized:'Không đưa dữ liệu nhạy cảm vào AI'};
+el('route-run').addEventListener('click',async()=>{if(busy)return;busy=true;showSession();const out=el('route-result');out.textContent='Đang kiểm tra...';try{const d=await api({action:'route',query:el('route-query').value});if(d.sent!==false||d.external_calls!==0||d.review_required!==true)throw Error('Phản hồi định tuyến không hợp lệ.');out.textContent=(routeLabels[d.route]||'Cần kiểm duyệt')+' — '+(routeReasons[d.reason]||d.reason)+(d.answer?' · '+d.answer:'')+(d.source?' · Nguồn phiên bản '+d.source.version:'')+(d.candidates?.length?' · '+d.candidates.map(c=>c.question).join('; '):'')+' · Không gửi tin, không gọi AI.';}catch(e){out.textContent=e instanceof Error?e.message:'Không kiểm tra được.';}finally{busy=false;showSession();}});
