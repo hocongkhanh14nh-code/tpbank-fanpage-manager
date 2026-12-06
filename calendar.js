@@ -421,5 +421,13 @@ export function createCalendar(deps) {
     update();
   }
 
-  return { mount, load, reset, render };
+  async function sync(){
+    if(!root?.isConnected||cal.loading||cal.editingId||dragId||!cal.loaded)return;
+    try{
+      const res=await api("list_content",{});if(!root?.isConnected||!cal.loaded||cal.editingId||dragId||cal.loading)return;
+      const rows=Array.isArray(res.items)?res.items:[],fp=a=>JSON.stringify(a.map(i=>[i.id,i.updated_at,i.scheduled_at,i.status,i.title]));
+      if(fp(rows)!==fp(cal.items)){cal.items=rows;cal.error="";render();}
+    }catch{/* keep existing data on transient read errors */}
+  }
+  return { mount, load, reset, render, sync };
 }
