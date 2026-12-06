@@ -42,7 +42,9 @@ Deno.serve(async(req)=>{
       }catch{connection="network_error";}
     }
     const [probe]=await db`SELECT state,http_status,started_at,finished_at FROM fanpage_care_v1.provider_probe WHERE id`;
-    return reply(200,{probe:probe??null,connection,model_available:modelAvailable,model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:false,free_only:true,free_ready:!!(p&&p.enabled&&p.data_authorized&&c?.external_data_authorized&&c?.live_enabled===false&&Date.parse(p.price_valid_until)>Date.now()&&freeState(p.price_bound,keyFp).ok),free_reason:freeState(p?.price_bound,keyFp).reason??null,free_expires_at:freeState(p?.price_bound,keyFp).expiresAt??null,cap_vnd:c?.cap_vnd??null,live_send:false});
+    const [budget]=await db`SELECT cap_vnd,spent_vnd,reserved_vnd FROM fanpage_care_v1.monthly_budget WHERE month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
+    const remaining=Math.min(Number(c?.cap_vnd??0),Number(budget?.cap_vnd??c?.cap_vnd??0))-Number(budget?.spent_vnd??0)-Number(budget?.reserved_vnd??0);
+    return reply(200,{probe:probe??null,connection,model_available:modelAvailable,model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:false,free_only:true,free_ready:!!(p&&p.enabled&&p.data_authorized&&c?.external_data_authorized&&c?.live_enabled===false&&Date.parse(p.price_valid_until)>Date.now()&&freeState(p.price_bound,keyFp).ok&&remaining>=1000),free_reason:freeState(p?.price_bound,keyFp).reason??null,free_expires_at:freeState(p?.price_bound,keyFp).expiresAt??null,cap_vnd:c?.cap_vnd??null,live_send:false});
   }
 
 
