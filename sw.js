@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-v51-preview-r8";
+const CACHE = "fm-shell-v51-preview-r9";
 const SHELL = [
   "./",
   "./index.html",
@@ -11,6 +11,7 @@ const SHELL = [
   "./v51-skill-runtime.js",
   "./v51-kb-server.js",
   "./v51-kb-extract.js",
+  "./v51-kb-pdf.js",
   "./v51-qa-policy.js",
   "./v51-qa-panel.js",
   "./v51-realtime.js",
