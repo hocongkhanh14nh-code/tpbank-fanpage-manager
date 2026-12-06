@@ -1,5 +1,7 @@
 name: Customer service V1 isolated regression
 on:
+  push:
+    branches: ["feat/customer-service-sales-v1-preview"]
   pull_request:
     branches: [main]
     paths:
