@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {verifySignature,verificationToken,safeEqual,hmacHex} from "./signature.js";
 import {classify} from "./policy.js";
-import {eligibleFaq,switches,sourceProof,verifyContext} from "./live-faq.mjs";
+import {eligibleFaq,switches,sourceProofDetails,verifyContext} from "./live-faq.mjs";
 import {priorBot,handoffReason} from "./followup.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
 const secret=Deno.env.get("META_APP_SECRET")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
@@ -123,7 +123,7 @@ async function liveReserve(a:any,e:any,permit:boolean){
 async function liveDispatch(a:any,e:any,job:any){
  const page=String(a.external_page_id);
  // Prove the exact public source before obtaining a Page token; no external inference.
- const verifiedSource=await sourceProof(job.knowledge);
+ const proof=await sourceProofDetails(job.knowledge);
  await sql().begin(async(tx:any)=>{
   const [legacy]=await tx`select * from fanpage_preview_v40.controls where id=true for update`;
   const [v1]=await tx`select * from fanpage_care_v1.controls where id for share`;
@@ -135,7 +135,8 @@ async function liveDispatch(a:any,e:any,job:any){
   const current=await account(tx);
   if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("handoff","meta_scope_unverified");return;}
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
-  if(!verifiedSource||!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer){await finish("handoff","source_unverified_or_changed");return;}
+  if(proof!=="verified"){await finish("handoff",proof);return;}
+  if(!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer||k.source_url!==job.knowledge.source_url||(k.scope?.source_proof_mode??'raw_v1')!==(job.knowledge.scope?.source_proof_mode??'raw_v1')){await finish("handoff","source_unverified_or_changed");return;}
   const tok=await token(tx,current);
   if(!tok){await finish("handoff","page_token_unavailable");return;}
   const appId=Deno.env.get("META_APP_ID")||"1563133192319503";
@@ -145,7 +146,7 @@ async function liveDispatch(a:any,e:any,job:any){
   // Re-check source approval under shared row lock and strict event freshness immediately before send.
   const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
   const final=eligibleFaq(e,[locked].filter(Boolean),Date.now(),c.public_query_variants===true);
-  if(!final||!fresh(e.timestamp)||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}
+  if(!final||!fresh(e.timestamp)||final.source_hash!==k.source_hash||final.answer!==k.answer||final.source_url!==k.source_url||(final.scope?.source_proof_mode??'raw_v1')!==(k.scope?.source_proof_mode??'raw_v1')){await finish("handoff","approval_changed");return;}
   const sent=await sendOnce({version,page,event:e,answer:"Trợ lý tự động TPBank Phú Quốc: "+k.answer+"\nNguồn: "+k.source_url,token:tok});
   await finish(sent.state,sent.reason,sent.code??null);
   if(sent.state==="sent"&&e.channel==="messenger"&&sent.messageId){await tx`update fanpage_care_v1.faq_live_dispatches set outbound_hash=${await hmacHex(secret,"faq-live-outbound:"+page+":"+sent.messageId)} where event_key=${job.key} and state='sent'`;}
