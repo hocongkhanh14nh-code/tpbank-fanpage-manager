@@ -843,7 +843,19 @@ function renderDetail() {
     el("div", { class: "body", text: str(item.body) }),
     el("div", { class: "section-title", text: "Hình ảnh trong bài đăng" }),
     renderImagePreview(item, meta),
-    ISOLATED_V51&&canSubmit()?mediaReviewPanel({el,assets:[],isCurrent:()=>state.selectedId===item.id&&state.items.find(x=>x.id===item.id)?.updated_at===item.updated_at}):null,
+    ISOLATED_V51&&canSubmit()?mediaReviewPanel({el,assets:mediaAssets(item).filter(a=>a.bucket===ORIGINALS&&validAsset(item.id,a)&&/\.(png|jpg)$/i.test(a.path)),loadAsset:async a=>{
+      if(!a||a.bucket!==ORIGINALS||!validAsset(item.id,a))throw Error("Ảnh không thuộc bản nháp Preview.");
+      const r=await mediaCall("sign",{id:item.id,bucket:a.bucket,path:a.path});
+      const u=new URL(r.url),origin=new URL(CONFIG.supabaseUrl).origin;
+      if(u.origin!==origin||u.protocol!=="https:"||!u.pathname.startsWith("/storage/v1/object/sign/"))throw Error("Sai địa chỉ ảnh.");
+      const res=await fetch(u.href,{cache:"no-store",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(15000)});
+      if(!res.ok||Number(res.headers.get("content-length")||0)>8388608||!res.body)throw Error("Không tải được ảnh gốc.");
+      const reader=res.body.getReader(),chunks=[];let size=0;
+      try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>8388608){await reader.cancel();throw Error("Ảnh quá 8 MiB.");}chunks.push(value);}}finally{reader.releaseLock();}
+      const blob=new Blob(chunks),digest=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()),hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+      if(hash!==a.sha256)throw Error("Ảnh không khớp SHA-256.");
+      return new File([blob],a.path.endsWith(".png")?"anh-goc.png":"anh-goc.jpg",{type:a.path.endsWith(".png")?"image/png":"image/jpeg"});
+    },isCurrent:()=>state.selectedId===item.id&&state.items.find(x=>x.id===item.id)?.updated_at===item.updated_at}):null,
     canSubmit()&&SUBMITTABLE.includes(item.status)?renderBatchImages([item],item.id):null,
     tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
