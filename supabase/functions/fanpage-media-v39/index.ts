@@ -72,6 +72,33 @@ Deno.serve(async(req:Request)=>{
  }
  if(!EDITORS.includes(member.role))throw Error("FORBIDDEN");
  if(!DRAFT.includes(item.status))throw Error("LOCKED");
+ if(b.action==="remove_image"){
+ if(item.status!=="draft")throw Error("LOCKED");
+ if(typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at)))throw Error("INVALID");
+ const [fresh]=await tx`SELECT date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS ok FROM fanpage.content_items WHERE id=${item.id}::uuid`;
+ if(!fresh.ok)throw Error("STALE");
+ const m=metadataObject(item.metadata);
+ let removed=0;
+ const privateSelection=typeof b.bucket==="string"&&typeof b.path==="string"&&["fanpage-draft-media",ORIGINALS].includes(b.bucket)&&!b.image_url;
+ const publicSelection=typeof b.image_url==="string"&&!b.bucket&&!b.path;
+ if(!privateSelection&&!publicSelection)throw Error("INVALID");
+ let selectedUrl="";
+ if(publicSelection){try{const u=new URL(b.image_url);if(u.protocol!=="https:"||u.username||u.password||!["canva.link","canva.com","www.canva.com",new URL(url).hostname,"tpb.vn"].includes(u.hostname))throw Error();selectedUrl=u.href;}catch{throw Error("INVALID");}}
+ const matchesUrl=(a:any)=>{try{const v=typeof a==="string"?a:a?.url||a?.src||"";return !!selectedUrl&&new URL(v).href===selectedUrl;}catch{return false;}};
+ const next=assets.filter((a:any)=>{const hit=privateSelection?a?.bucket===b.bucket&&a?.path===b.path:matchesUrl(a);if(hit)removed++;return !hit;});
+ if(publicSelection){
+ for(const k of ["image_url","imageUrl","cover_url","thumbnail_url"]){if(matchesUrl(m[k])){delete m[k];removed++;}}
+ for(const k of ["images","media"]){if(Array.isArray(m[k]))m[k]=m[k].filter((a:any)=>{if(matchesUrl(a)){removed++;return false;}return true;});}
+ }
+ if(!removed)throw Error("NOT_FOUND");
+ m.requires_compliance_check=true;
+ m.image_status="Đã gỡ ảnh khỏi bản nháp; kiểm tra lại ảnh và tuân thủ";
+ if(m.compliance&&typeof m.compliance==="object"&&!Array.isArray(m.compliance))m.compliance={...m.compliance,stale_since:new Date().toISOString()};
+ const [updated]=await tx`UPDATE fanpage.content_items SET media_assets=${JSON.stringify(next)}::jsonb,metadata=${JSON.stringify(m)}::jsonb,updated_by=${user.id}::uuid,updated_at=now() WHERE id=${item.id}::uuid AND status='draft' RETURNING *`;
+ if(!updated)throw Error("STALE");
+ // Detach only: content-addressed originals may be referenced by other posts.
+ return {item:updated,removed:true,removed_count:removed};
+ }
  if(b.action==="require_image"){
  const m=metadataObject(item.metadata);m.media_v39_required=true;
  await tx`INSERT INTO fanpage_preview_v39.image_requirements(content_id,required) VALUES(${item.id}::uuid,true) ON CONFLICT(content_id) DO UPDATE SET required=true`;
