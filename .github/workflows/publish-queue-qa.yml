@@ -1,0 +1,51 @@
+name: Publishing queue guard — real local backend
+on:
+  push:
+    branches: ['fix/publish-queue-guard']
+    paths:
+      - 'tests/e2e/**'
+      - 'supabase/functions/fanpage-publish-live-v45/**'
+      - '.github/workflows/publish-queue-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-queue-guard
+  cancel-in-progress: true
+jobs:
+  local-e2e:
+    if: github.ref == 'refs/heads/fix/publish-queue-guard' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '2.39.2'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: '2.5.6'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser and PostgreSQL client
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Start disposable Supabase, never link a hosted project
+        run: |
+          mkdir -p "$RUNNER_TEMP/fanpage-qa-db"
+          cd "$RUNNER_TEMP/fanpage-qa-db"
+          supabase init
+          supabase start -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/qa-supabase-start.log" 2>&1 || { tail -50 "$RUNNER_TEMP/qa-supabase-start.log"; exit 1; }
+      - name: Real Auth / browser / Storage / Edge / PostgreSQL E2E
+        env:
+          QA_SUPABASE_DIR: ${{ runner.temp }}/fanpage-qa-db
+        run: python tests/e2e/publish_queue_backend.py
+      - name: Tear down local stack
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/fanpage-qa-db/supabase" ]; then cd "$RUNNER_TEMP/fanpage-qa-db" && supabase stop --no-backup; fi

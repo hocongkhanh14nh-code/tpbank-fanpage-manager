@@ -1,0 +1,87 @@
+"""Actual queue handler + local Supabase Auth and PostgreSQL. No worker tick or Meta call."""
+import datetime,json,os,pathlib,re,secrets,shutil,subprocess,tempfile,time,unittest,uuid
+import local_stack as qa
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+ORIGIN='https://tpbank-ai-fanpage-manager.netlify.app'
+EDGE='http://127.0.0.1:8810'
+S='fanpage_publish_v45'
+USERS={};TOKENS={}
+def api(role,action,expected=200,**b):
+    status,d=qa.request(EDGE,{'action':action,**b},{'Origin':ORIGIN,'Authorization':'Bearer '+TOKENS[role],'apikey':qa.ENV['ANON_KEY']})
+    if status!=expected:raise AssertionError(f'{role} {action}: {status} != {expected}; {d.get("code","")}')
+    return d
+def seed():
+    assert qa.sql("select count(*) from pg_namespace where nspname in ('fanpage','fanpage_publish_v45');")=='0'
+    qa.sql((ROOT/'tests/e2e/publish_queue_schema.sql').read_text())
+    for role in ('owner','approver','unassigned'):
+        email='qa-'+role+'@example.com';pw=secrets.token_urlsafe(24)
+        c,u=qa.request(qa.API+'/auth/v1/admin/users',{'email':email,'password':pw,'email_confirm':True},{'Authorization':'Bearer '+qa.ENV['SERVICE_ROLE_KEY'],'apikey':qa.ENV['SERVICE_ROLE_KEY']})
+        assert c in (200,201);uid=u['id'];USERS[role]=uid
+        c,t=qa.request(qa.API+'/auth/v1/token?grant_type=password',{'email':email,'password':pw},{'apikey':qa.ENV['ANON_KEY']});assert c==200;TOKENS[role]=t['access_token']
+        if role!='unassigned':qa.sql(f"insert into fanpage.members(user_id,role,is_active) values('{uid}','{role}',true);")
+    qa.sql(f"insert into {S}.settings(singleton,auto_enabled,enabled_at,enabled_by) values(true,true,now(),'{USERS['owner']}');")
+    qa.sql("insert into fanpage.publishing_accounts(platform,external_page_id,connection_status,token_vault_id,granted_scopes,page_tasks) values('facebook','103251161490806','connected',gen_random_uuid(),array['pages_manage_posts','pages_read_engagement'],array['CREATE_CONTENT']);")
+def item(status='pending_approval',level='PASS',date="now()+interval '2 hours'"):
+    id=str(uuid.uuid4());sha='a'*64
+    media=json.dumps([{'type':'image','bucket':'fanpage-originals-v39','path':sha+'.png','sha256':sha}]);meta=json.dumps({'compliance':{'overall':level}})
+    owner=USERS['owner'];approved=f"'{owner}',now()" if status=='approved' else 'null,null'
+    qa.sql(f"insert into fanpage.content_items(id,title,body,status,scheduled_at,media_assets,metadata,approved_by,approved_at) values('{id}','QA article','Synthetic text only','{status}',{date},'{media}'::jsonb,'{meta}'::jsonb,{approved});")
+    if status=='approved':qa.sql(f"insert into fanpage.approval_events(content_id,action,reviewer_id,note) values('{id}','approved','{owner}','QA initial approval');")
+    version=qa.sql(f"select to_char(updated_at at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') from fanpage.content_items where id='{id}';")
+    return dict(id=id,expected_updated_at=version,note='QA confirmation',acknowledge_override=True,confirm=True)
+class Queue(unittest.TestCase):
+    def test_01_future_approval_atomic_and_single_job(self):
+        d=item();id=d['id'];r=api('owner','approve_queue',**d)
+        self.assertEqual(r['job']['state'],'queued')
+        self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{id}';"),'approved')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{id}';"),'1')
+        api('owner','approve_queue',409,**d);api('owner','queue_approved',409,**d)
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{id}';"),'1')
+    def test_02_missing_queue_recovery_explicit_and_no_retry(self):
+        d=item('approved');id=d['id']
+        r=api('owner','status',content_id=id);self.assertEqual([x['id'] for x in r['unqueued']],[id]);self.assertEqual(r['items'],[])
+        api('approver','queue_approved',403,**d);api('owner','queue_approved',400,**{**d,'confirm':False})
+        api('owner','queue_approved',409,**{**d,'expected_updated_at':'2000-01-01T00:00:00Z'})
+        r=api('owner','queue_approved',**d);j=r['job'];self.assertEqual(j['state'],'queued')
+        self.assertEqual(qa.sql(f"select count(*) from fanpage.approval_events where content_id='{id}';"),'2')
+        self.assertEqual(api('owner','status',content_id=id)['unqueued'],[])
+        api('owner','cancel',id=j['id'],revision=j['revision'],confirm=True)
+        d['expected_updated_at']=qa.sql(f"select to_char(updated_at at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') from fanpage.content_items where id='{id}';")
+        api('owner','queue_approved',409,**d)
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{id}';"),'1')
+    def test_03_disabled_expired_and_roles_fail_closed(self):
+        d=item();id=d['id'];api('unassigned','approve_queue',403,**d);api('approver','approve_queue',403,**d)
+        api('owner','set_enabled',enabled=False,confirm=True)
+        api('owner','approve_queue',409,**d)
+        self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{id}';"),'pending_approval')
+        api('owner','set_enabled',enabled=True,confirm=True)
+        old=item('approved',date="now()+interval '5 minutes'");api('owner','queue_approved',409,**old)
+        warn=item('approved','WARNING');api('owner','queue_approved',400,**{**warn,'acknowledge_override':False})
+        self.assertEqual(qa.sql(f"select coalesce(sum(attempts),0) from {S}.jobs;"),'0')
+if __name__=='__main__':
+    qa.ENV=qa.status_env(os.environ['QA_SUPABASE_DIR']);seed()
+    with tempfile.TemporaryDirectory(prefix='publish-queue-local-') as tmp:
+        dst=pathlib.Path(tmp);shutil.copytree(ROOT/'supabase/functions/fanpage-publish-live-v45',dst,dirs_exist_ok=True)
+        f=dst/'index.ts';s=f.read_text().replace('import "jsr:@supabase/functions-js/edge-runtime.d.ts";','').replace('ssl:"require"','ssl:false')
+        s,n=re.subn(r'Deno\.serve\(','Deno.serve({hostname:"127.0.0.1",port:8810},',s,count=1);assert n==1;f.write_text(s)
+        env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','USER','LANG','DENO_DIR','TMPDIR','SSL_CERT_FILE')}
+        env.update(SUPABASE_URL=qa.API,SUPABASE_DB_URL=qa.ENV['DB_URL'],SUPABASE_ANON_KEY=qa.ENV['ANON_KEY'])
+        subprocess.run(['deno','cache',str(f)],env=env,check=True)
+        with open(dst/'edge.log','w') as log:
+            proc=subprocess.Popen(['deno','run','--cached-only','--no-check','--allow-env','--allow-read='+str(dst),'--allow-net=127.0.0.1:54321,127.0.0.1:54322,127.0.0.1:8810',str(f)],env=env,stdout=log,stderr=log)
+            try:
+                for _ in range(60):
+                    if proc.poll() is not None:raise RuntimeError('Edge exited')
+                    try:
+                        c,_=qa.request(EDGE,headers={'Origin':ORIGIN},method='GET')
+                        if c==405:break
+                    except OSError:pass
+                    time.sleep(.5)
+                else:raise RuntimeError('Edge failed startup')
+                result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Queue))
+                if not result.wasSuccessful():raise SystemExit(1)
+            finally:
+                proc.terminate()
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+                print((dst/'edge.log').read_text()[-1500:])
