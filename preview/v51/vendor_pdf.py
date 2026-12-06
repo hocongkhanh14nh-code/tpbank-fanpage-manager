@@ -14,7 +14,7 @@ meta=json.loads(fetch("https://registry.npmjs.org/pdfjs-dist/"+VERSION,1024*1024
 url="https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-"+VERSION+".tgz"
 integrity=meta["dist"]["integrity"]
 if meta["version"]!=VERSION or meta["dist"]["tarball"]!=url or not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==",integrity):raise RuntimeError("Unexpected package metadata")
-if LOCK.exists() and LOCK.read_text().strip()!=integrity:raise RuntimeError("Vendor lock mismatch")
+if not LOCK.is_file() or LOCK.read_text().strip()!=integrity:raise RuntimeError("Vendor lock mismatch")
 blob=fetch(url,40*1024*1024)
 if "sha512-"+base64.b64encode(hashlib.sha512(blob).digest()).decode()!=integrity:raise RuntimeError("Vendor integrity mismatch")
 print("PDF_VENDOR_INTEGRITY="+integrity,flush=True)
