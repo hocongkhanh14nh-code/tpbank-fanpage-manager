@@ -2,6 +2,7 @@ import base64,json,os,unittest,hashlib,zlib,struct
 from playwright.sync_api import sync_playwright,expect
 BASE="http://127.0.0.1:4173/"
 PROD="https://tpbank-ai-fanpage-manager.netlify.app/"
+UNSUPPORTED="https://candidate-unapproved--tpbank-ai-fanpage-manager.netlify.app/"
 SB="https://dxoxpgudpuespexthacv.supabase.co"
 PNG=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=")
 def solid_png(rgb):
@@ -29,6 +30,7 @@ class TestWorkspace(unittest.TestCase):
         url=r.request.url
         if url.startswith(BASE):return r.continue_()
         if self.live_test and url.startswith(PROD):return r.fulfill(response=r.fetch(url=BASE+url[len(PROD):]))
+        if url.startswith(UNSUPPORTED):return r.fulfill(response=r.fetch(url=BASE+url[len(UNSUPPORTED):]))
         if not url.startswith(SB+"/"):return r.abort()
         headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,GET,OPTIONS"}
         def ok(d,status=200):return r.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(d))
@@ -118,6 +120,8 @@ class TestWorkspace(unittest.TestCase):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="preflight":return ok({"mode":"preview_read_only","ready":True,"errors":[],"review_exception":True,"confirmed":False,"live_enabled":False,"remote":"clear","images_verified":1,"images_expected":1,"sent":False})
             return ok({"error":"not allowed"},403)
+        if url.endswith("/fanpage-care-v1-prod-status"):
+            return ok({"mode":"isolated_read_only","faq_live":{"enabled":True,"messenger_effective":True,"comment_effective":False,"stats":[{"state":"sent","n":2},{"state":"handoff","n":1}]},"knowledge":{"effective":6}})
         if url.endswith("/fanpage-care-v37"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="schedule_diagnostics":return ok({"verified":True,"has_more":False,"items":[],"read_only":True})
@@ -183,7 +187,10 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#view-dashboard h2").first).to_have_text("Tổng quan")
         expect(self.page.locator(".workspace-metric")).to_have_count(4)
     def tab(self,t):
-        self.page.locator("#tab-"+t).click()
+        if t in ("review","posts"):
+            self.page.locator("#tab-content").click()
+            self.page.locator("#filters [data-filter="+("pending_approval" if t=="review" else "published")+"]").click()
+        else:self.page.locator("#tab-"+t).click()
     def select(self,id):
         self.page.locator('#list [data-id="'+id+'"]').click()
     def tearDown(self):
@@ -202,6 +209,51 @@ class TestWorkspace(unittest.TestCase):
             for v in ["dashboard","content","review","calendar","media","posts","facebook","ai","settings","relaunch"]:
                 self.tab(v)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),w+1,v)
+    def test_approved_premium_design(self):
+        # This flow needs an actual attachable draft, unlike the legacy numeric-ID fixtures.
+        self.items[2]["id"]=NEW_ID
+        self.login();self.tab("content")
+        expect(self.page.locator("#counts .count")).to_have_count(4)
+        expect(self.page.locator(".premium-post-actions").first).to_be_visible()
+        self.tab("calendar");expect(self.page.locator(".premium-segment")).to_be_visible()
+        self.page.locator(".premium-segment").get_by_role("button",name="Tuần",exact=True).click()
+        expect(self.page.locator(".cal-week")).to_have_count(1)
+        self.page.locator(".premium-segment").get_by_role("button",name="Tháng",exact=True).click()
+        self.assertGreaterEqual(self.page.locator(".cal-week").count(),4)
+        self.tab("media");expect(self.page.locator(".premium-library")).to_be_visible()
+        expect(self.page.locator(".media-guide")).to_have_count(1)
+        expect(self.page.locator(".media-guide")).not_to_have_attribute("open","")
+        expect(self.page.locator("#media-batch-destination option[value=\""+NEW_ID+"\"]")).to_have_count(1)
+        self.page.locator(".media-guide summary").click()
+        expect(self.page.locator(".media-guide")).to_have_attribute("open","")
+        self.page.locator(".media-guide summary").click()
+        for width in [320,390,430,768]:
+            self.page.set_viewport_size({"width":width,"height":844})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),width+1)
+    def test_media_without_attachable_draft(self):
+        self.items=[i for i in self.items if i["status"]!="draft"]
+        self.login();self.tab("media")
+        expect(self.page.locator(".premium-library")).to_be_visible()
+        expect(self.page.get_by_text("Cần có bản nháp trước khi gắn ảnh.")).to_be_visible()
+        expect(self.page.locator("#media-batch-upload, .media-guide")).to_have_count(0)
+    def test_unknown_origin_blocks_auth_and_api(self):
+        requests=[]
+        self.page.on("request",lambda r: requests.append(r.url) if r.url.startswith(SB+"/") else None)
+        self.page.goto(UNSUPPORTED)
+        expect(self.page.get_by_role("alert")).to_contain_text("Tên miền chưa được cấp phép")
+        expect(self.page.locator("#email")).to_be_disabled()
+        expect(self.page.locator("button[type=submit]")).to_be_disabled()
+        self.assertEqual(requests,[])
+    def test_unified_editorial_no_structural_null(self):
+        self.live_test=True;self.login()
+        expect(self.page.locator("#tab-review, #tab-posts, .release-strip, .topbar .env")).to_have_count(0)
+        self.tab("content");expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
+        self.page.locator("#filters [data-filter=pending_approval]").click()
+        expect(self.page.locator("#tab-content")).to_have_attribute("aria-selected","true")
+        expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
+        self.select("1")
+        self.assertEqual(self.page.locator("#view-review").evaluate("""root=>{const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;const bad=[];while(n=w.nextNode())if(/^(null|undefined)$/i.test(n.textContent.trim())&&n.parentElement.getClientRects().length)bad.push(n.textContent);return bad;}"""),[])
+        self.tab("posts");expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
     def test_owner_override_without_note(self):
         self.login();self.tab("review");expect(self.page.locator("#list .item")).to_have_count(3)
         for ix,id in enumerate(["1","2","5"]):
@@ -303,6 +355,25 @@ class TestWorkspace(unittest.TestCase):
         self.select("6");self.page.locator('[data-lifecycle="restore_post"]').click();self.page.fill("#lifecycle-reason","QA khôi phục");self.page.click("#lifecycle-confirm")
         expect(self.page.locator('#list [data-id="6"]')).to_have_count(0)
         self.assertEqual(self.items[-1]["status"],"draft");self.assertEqual(self.items[-1]["body"],"Synthetic content");self.assertEqual(len(self.items[-1]["media_assets"]),1)
+    def test_care_stable_position_and_lazy_requests(self):
+        self.live_test=True;self.login();self.tab("care")
+        expect(self.page.locator("#care-status")).to_contain_text("Messenger BẬT")
+        self.assertEqual(self.page.locator(".tabs .tab").nth(2).get_attribute("data-view"),"care")
+        expect(self.page.locator("#care-operations-link")).to_be_visible()
+        self.assertTrue(self.page.locator("#view-care").evaluate("e=>e.firstElementChild.id==='care-heading' && e.lastElementChild.id==='live-publish-v45'"))
+        self.assertEqual(sum(url=="fanpage-care-v1-prod-status" and action=="status" for url,action,_ in self.calls),1)
+        self.assertFalse(any(a in ("knowledge_list","care_history") for _,a,_ in self.calls))
+        for width in (320,390,430,768):
+            self.page.set_viewport_size({"width":width,"height":844})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),width+1)
+        self.page.locator("#automation-control details summary").click()
+        expect(self.page.locator("#auto-test-messenger")).to_be_visible()
+    def test_live_care_displays_effective_state(self):
+        self.live_test=True;self.login();self.tab("care")
+        expect(self.page.locator("#care-status")).to_contain_text("Messenger BẬT")
+        expect(self.page.locator("#care-status")).to_contain_text("Bình luận TẮT")
+        expect(self.page.locator("#auto-status")).to_contain_text("Messenger BẬT")
+        expect(self.page.locator("#care-summary")).to_contain_text("Meta xác nhận gửi")
     def test_care_knowledge_and_synthetic_only(self):
         self.login();self.tab("care")
         expect(self.page.locator("#care-status")).to_contain_text("Tự trả lời: TẮT")
@@ -494,6 +565,7 @@ class TestWorkspace(unittest.TestCase):
         hero.get_by_role("button",name="Mở Content Studio",exact=True).click()
         self.select("3")
         detail=self.page.locator("#detail")
+        detail.locator(".editorial-info > summary").click()
         expect(detail.locator(".facts")).not_to_contain_text("null")
         expect(detail.locator(".facts")).not_to_contain_text("undefined")
         expect(detail.locator(".facts")).not_to_contain_text("Mục tiêu")
@@ -501,6 +573,6 @@ class TestWorkspace(unittest.TestCase):
         expect(detail.locator(".facts")).to_contain_text("QR")
         expect(detail.locator(".facts")).to_contain_text("0")
         expect(detail.locator(".body")).to_have_text(self.items[2]["body"])
-        expect(detail.locator(".v51-fold")).to_have_count(0)
+        expect(detail.locator(".v51-fold:not(.editorial-info):not(.policy-guide):not(.media-guide)")).to_have_count(0)
         self.assertFalse(any(a in ["save_content","submit_content","review_content","approve_queue","schedule","publish"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)

@@ -19,5 +19,8 @@
       "type": "image/png",
       "purpose": "any"
     }
-  ]
+  ],
+  "theme_color": "#5b2a86",
+  "background_color": "#f6f4f9",
+  "orientation": "portrait"
 }

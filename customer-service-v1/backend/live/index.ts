@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {verifySignature,verificationToken,safeEqual,hmacHex} from "./signature.js";
 import {classify} from "./policy.js";
-import {eligibleFaq,switches,sourceProof,contextProof} from "./live-faq.mjs";
+import {eligibleFaq,switches,sourceEvidence,contextProof} from "./live-faq.mjs";
 import {fallbackAllowed,chooseReply} from "./safe-fallback.mjs";
 import {priorBot,handoffReason} from "./followup.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
@@ -125,7 +125,7 @@ async function liveReserve(a:any,e:any,permit:boolean){
 async function liveDispatch(a:any,e:any,job:any){
  const page=String(a.external_page_id);
  // Prove the exact public source before obtaining a Page token; no external inference.
- const verifiedSource=job.knowledge?await sourceProof(job.knowledge):false;
+ const proofSource=job.knowledge?await sourceEvidence(job.knowledge):null;
  await sql().begin(async(tx:any)=>{
   const [legacy]=await tx`select * from fanpage_preview_v40.controls where id=true for update`;
   const [v1]=await tx`select * from fanpage_care_v1.controls where id for share`;
@@ -138,7 +138,7 @@ async function liveDispatch(a:any,e:any,job:any){
   if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("handoff","meta_scope_unverified");return;}
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
   if(job.knowledge?(!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer):!!k){await finish("handoff","approval_changed");return;}
-  const reply=chooseReply({event:e,knowledge:k,verifiedSource,allowFallback:v1.allow_fallback===true});
+  const reply=chooseReply({event:e,knowledge:k,verifiedSource:proofSource?.exact===true,verifiedExistence:proofSource?.existence===true,allowFallback:v1.allow_fallback===true});
   if(!reply){await finish("handoff",k?"source_unverified_or_changed":handoffReason(e.text));return;}
   if(reply.mode==="fallback"){
    const [priorFallback]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} and created_at>now()-interval '24 hours' and (reason in ('fallback_source_unverified','fallback_no_approved_answer','awaiting_fallback_proof') or state='uncertain') limit 1`;
@@ -157,7 +157,7 @@ async function liveDispatch(a:any,e:any,job:any){
    if(!final||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}}
   if(!fresh(e.timestamp)||e.timestamp>Date.now()||reply.mode==="fallback"&&(v1.allow_fallback!==true||!fallbackAllowed(e))){await finish("handoff","approval_changed");return;}
   const sent=await sendOnce({version,page,event:e,answer:reply.answer,token:tok});
-  await finish(sent.state,sent.state==="sent"&&reply.mode==="fallback"?reply.reason:sent.reason,sent.code??null);
+  await finish(sent.state,sent.state==="sent"&&reply.mode!=="faq"?reply.reason:sent.reason,sent.code??null);
   if(sent.state==="sent"&&e.channel==="messenger"&&sent.messageId){await tx`update fanpage_care_v1.faq_live_dispatches set outbound_hash=${await hmacHex(secret,"faq-live-outbound:"+page+":"+sent.messageId)} where event_key=${job.key} and state='sent'`;}
   if(sent.state!=="sent"){
    await tx`update fanpage_care_v1.faq_live_controls set enabled=false,generation=generation+1,updated_at=now(),stop_reason='meta_send_failed_or_uncertain' where id`;

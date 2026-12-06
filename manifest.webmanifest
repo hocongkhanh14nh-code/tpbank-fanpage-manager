@@ -1,7 +1,7 @@
 {
   "name": "Fanpage Manager – TPBank Phú Quốc",
   "short_name": "Fanpage Manager",
-  "description": "Duyệt bài fanpage TPBank Phú Quốc do Claude soạn. Bài chỉ được đăng sau khi người duyệt đồng ý.",
+  "description": "Quản lý nội dung và chăm sóc khách hàng TPBank Phú Quốc.",
   "lang": "vi",
   "start_url": "./",
   "scope": "./",

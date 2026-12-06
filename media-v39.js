@@ -1,4 +1,5 @@
-import {MAX_FILE,MAX_BATCH,UUID,validAsset,formatOf,destinationFor,retryable,normalizedAssets} from "./media-v39-policy.js";
+import {MAX_FILE,MAX_BATCH,UUID,formatOf,destinationFor,retryable,normalizedAssets} from "./media-v39-policy.js";
+import {validAsset} from "./preview-media-policy.js";
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function retryMedia(task,attempts=3){
  let last;
@@ -31,12 +32,12 @@ export function originalImagePanel({el,item,asset,call,origin}){
  const box=el("figure",{class:"draft-media-item"}),caption=el("figcaption",{text:"Đang kiểm tra ảnh gốc…",role:"status"});box.append(caption);
  let busy=false;
  async function load(){
-  if(busy)return;busy=true;caption.textContent="Đang kiểm tra ảnh gốc…";box.replaceChildren(caption);
+  if(busy)return;busy=true;caption.hidden=false;caption.textContent="Đang kiểm tra ảnh gốc…";box.replaceChildren(caption);
   try{
    const result=await signedImage({item,asset,call,origin});if(!box.isConnected)return;
    const img=el("img",{alt:asset.label||"Ảnh gốc",class:"workspace-image",referrerpolicy:"no-referrer","data-media-verified":"false"});
-   img.addEventListener("load",()=>{img.dataset.mediaVerified="true";caption.textContent=(asset.label||"Ảnh gốc")+" · "+img.naturalWidth+" × "+img.naturalHeight+" · Hiển thị OK";});
-   img.addEventListener("error",()=>{img.dataset.mediaVerified="false";caption.textContent="Ảnh không hiển thị. Bấm Thử lại.";});
+   img.addEventListener("load",()=>{img.dataset.mediaVerified="true";caption.textContent="";caption.hidden=true;});
+   img.addEventListener("error",()=>{img.dataset.mediaVerified="false";caption.hidden=false;caption.textContent="Ảnh không hiển thị. Bấm Thử lại.";});
    box.replaceChildren(img,caption,el("div",{class:"row"},el("a",{href:result.url,target:"_blank",rel:"noopener noreferrer",text:"Mở file gốc"}),el("button",{type:"button",class:"btn btn-ghost",text:"Thử lại",onclick:load})));
    img.src=result.url;
   }catch(e){if(box.isConnected){caption.textContent=e.message;box.replaceChildren(caption,el("button",{type:"button",class:"btn btn-ghost",text:"Thử lại",onclick:load}));}}
@@ -75,7 +76,7 @@ export function batchMediaPanel({el,items,selectedId=null,call,origin,onItem,onF
  const submit=el("button",{class:"btn btn-primary",id:"media-batch-upload",type:"button",disabled:true,text:"Xác nhận tải ảnh"});
  const again=el("button",{class:"btn btn-ghost",id:"media-batch-retry",type:"button",hidden:true,text:"Thử lại các ảnh lỗi"});
  const zone=el("div",{class:"workspace-card",id:"media-drop-zone"},el("p",{class:"hint",text:"Chọn nhiều tệp hoặc kéo thả ảnh gốc vào đây."}),input,el("label",{for:"media-chatgpt-bundle",text:"Nhập gói ảnh ChatGPT (.json)"}),bundleInput);
- const panel=el("section",{class:"workspace-card hybrid-import",id:"media-batch-panel"},el("h3",{text:"Nhập ảnh gốc hàng loạt"}),el("p",{class:"hint",text:"Tối đa 12 tệp/lượt, 8 MiB/tệp. Giữ nguyên byte ảnh, không nén. Tự gắn theo tên <ID bài>__tên-ảnh.png nếu ID khớp bản nháp; nếu không, phải chọn bài đích. Không lấy ảnh từ đường dẫn chia sẻ tùy ý."}),el("label",{for:"media-batch-destination",text:"Bài đích"}),select,zone,hint,mapping,submit,again,report);
+ const panel=el("section",{class:"workspace-card hybrid-import",id:"media-batch-panel"},el("h3",{text:"Nhập ảnh gốc hàng loạt"}),el("p",{class:"hint",text:"Tải ảnh gốc hoặc gói ảnh vào bài viết."}),el("details",{class:"v51-fold media-guide"},el("summary",{text:"Quy cách tệp"}),el("p",{class:"hint",text:"Tối đa 12 tệp/lượt, 8 MiB/tệp. Giữ nguyên byte ảnh. Tự gắn theo mã bài trong tên tệp hoặc chọn bài đích. Không nhận đường dẫn chia sẻ tùy ý."})),el("label",{for:"media-batch-destination",text:"Bài đích"}),select,zone,hint,mapping,submit,again,report);
  let files=[],plan=[],failed=[],busy=false;
  const known=drafts.map(x=>x.id);
  function buildPlan(){
@@ -125,7 +126,7 @@ export function batchMediaPanel({el,items,selectedId=null,call,origin,onItem,onF
     onItem?.(res.item);
     const verified=await signedImage({item:res.item,asset:res.asset,call,origin});
     if(verified.width!==payload.width||verified.height!==payload.height)throw Error("Độ phân giải sau lưu không khớp file nguồn.");
-    status.textContent=x.file.name+" · "+(res.duplicate?"Đã có, không tải trùng":"Đã lưu file gốc")+" · "+verified.width+" × "+verified.height+" · Hiển thị OK";
+    status.textContent="Ảnh "+(i+1)+" · "+(res.duplicate?"Đã có, không tải trùng":"Đã lưu ảnh gốc");
     status.dataset.result="success";ok++;
    }catch(e){failed.push(x);status.textContent=x.file.name+" · "+e.message;status.dataset.result="error";if(e.status===401)break;}
   }

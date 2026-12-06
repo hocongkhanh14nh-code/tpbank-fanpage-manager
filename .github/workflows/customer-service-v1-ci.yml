@@ -30,7 +30,7 @@ jobs:
           node --experimental-strip-types --check supabase/functions/fanpage-webhook-v38/index.ts
           node --experimental-strip-types --check supabase/functions/fanpage-publish-live-v45/index.ts
           node --experimental-strip-types --check supabase/functions/fanpage-marketing-skill-v13/index.ts
-          node --test tests/marketing_skill_v13.test.mjs
+          node --test tests/marketing_skill_v13.test.mjs tests/premium_analytics.test.mjs tests/preview_media_adapter.test.mjs
           node --check customer-service-v1/status.mjs
           node --check customer-service-v1/preview-auth.mjs
           node --check customer-service-v1/knowledge.mjs

@@ -58,6 +58,18 @@ class Queue(unittest.TestCase):
         old=item('approved',date="now()+interval '5 minutes'");api('owner','queue_approved',409,**old)
         warn=item('approved','WARNING');api('owner','queue_approved',400,**{**warn,'acknowledge_override':False})
         self.assertEqual(qa.sql(f"select coalesce(sum(attempts),0) from {S}.jobs;"),'0')
+    def test_04_two_distinct_posts_queue_independently(self):
+        a=item();b=item()
+        ja=api('owner','approve_queue',**a)['job'];jb=api('owner','approve_queue',**b)['job']
+        self.assertNotEqual(ja['id'],jb['id'])
+        for d,j in ((a,ja),(b,jb)):
+            self.assertEqual(j['state'],'queued')
+            r=api('owner','status',content_id=d['id'])
+            self.assertEqual([x['id'] for x in r['items']],[j['id']])
+            self.assertEqual(r['unqueued'],[])
+            api('owner','approve_queue',409,**d)
+            self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id in ('{a['id']}','{b['id']}') and state='queued';"),'2')
 if __name__=='__main__':
     qa.ENV=qa.status_env(os.environ['QA_SUPABASE_DIR']);seed()
     with tempfile.TemporaryDirectory(prefix='publish-queue-local-') as tmp:

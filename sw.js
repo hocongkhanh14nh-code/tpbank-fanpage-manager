@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-recovery-v1-skill-r3";
+const CACHE = "fm-shell-premium-approved-r6";
 const SHELL = [
   "./",
   "./index.html",
@@ -19,7 +19,9 @@ const SHELL = [
   "./publish-live-v45.js",
   "./media-v39.js",
   "./media-v39-policy.js",
+  "./preview-media-policy.js",
   "./workspace.css",
+  "./premium.css",
   "./config.js",
   "./manifest.webmanifest",
   "./icons/fanpage-home-v1-192.png",
@@ -54,6 +56,8 @@ self.addEventListener("fetch", (event) => {
   const rootNavigation = request.mode === "navigate" && (rel === "./" || rel === "./index.html");
   const isShell = rootNavigation || (request.mode !== "navigate" && SHELL.includes(rel));
   if (!isShell) return;
+  // Versioned, unchanged approved PNG assets can use cache first. HTML/JS/CSS remain network first.
+  if(request.mode!=="navigate"&&/^\.\/icons\/fanpage-home-v1-[a-z0-9-]+\.png$/.test(rel)){event.respondWith(caches.open(CACHE).then(async cache=>{const hit=await cache.match(request);if(hit)return hit;const r=await fetch(request);if(r.ok&&r.type==="basic")await cache.put(request,r.clone());return r;}));return;}
   // Mạng trước để luôn có bản mới; mất mạng thì dùng bản đã lưu.
   event.respondWith(
     fetch(request)
