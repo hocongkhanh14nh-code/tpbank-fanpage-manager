@@ -36,6 +36,8 @@ jobs:
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps chromium
           command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Build local OCR assets
+        run: bash scripts/build-ocr-assets.sh
       - name: Start disposable Supabase, never link a hosted project
         run: |
           mkdir -p "$RUNNER_TEMP/fanpage-qa-db"

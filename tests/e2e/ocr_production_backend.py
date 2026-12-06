@@ -61,7 +61,62 @@ class OCRBackend(unittest.TestCase):
         self.assertFalse(any(x['id']==id for x in api('owner','evidence',query='QR thanh toán cho cửa hàng là gì?')['hits']))
         self.assertEqual(qa.sql(f"select count(*) from {S}.image_originals where document_id='{id}';"),'1')
         api('owner','doc_upload',409,**payload())
-    def test_03_legacy_text_and_overview(self):
+    def test_03_browser_real_ocr_to_local_database(self):
+        import mimetypes,json
+        from urllib.parse import urlsplit
+        from playwright.sync_api import sync_playwright,expect
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch()
+            ctx=browser.new_context(viewport={'width':390,'height':844},service_workers='block')
+            # Browser uses the exact production origin contract, but every request is intercepted.
+            # All operations calls reach the real local Deno handler; no response mocks.
+            ctx.add_init_script("sessionStorage.setItem('care.production.session.v1',JSON.stringify({access_token:"+json.dumps(TOKENS['owner'])+",expires_at:Date.now()+3600000,last:Date.now()}));")
+            calls=[];blocked=[];errors=[]
+            def route(r):
+                req=r.request;u=urlsplit(req.url)
+                if req.url.startswith(ORIGIN+'/'):
+                    f=(ROOT/u.path.lstrip('/')).resolve()
+                    if not f.is_relative_to(ROOT) or not f.is_file():r.fulfill(status=404,body='not found');return
+                    ct='text/javascript' if f.suffix in ('.js','.mjs') else ('application/wasm' if f.suffix=='.wasm' else mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
+                    h={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}
+                    if '/ocr-assets/' in u.path:h['Content-Security-Policy']="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'"
+                    r.fulfill(status=200,content_type=ct,headers=h,body=f.read_bytes());return
+                if req.url=='https://dxoxpgudpuespexthacv.supabase.co/functions/v1/fanpage-care-v1-prod-operations':
+                    h={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS'}
+                    if req.method=='OPTIONS':r.fulfill(status=204,headers=h,body='');return
+                    data=req.post_data_json;calls.append(data['action'])
+                    if data['action'] not in ('overview','doc_upload','image_get','doc_get','doc_review','evidence'):r.fulfill(status=403,headers=h,json={'error':'QA blocked action'});return
+                    status,result=qa.request(EDGE,data,{'Origin':ORIGIN,'Authorization':req.headers.get('authorization',''),'apikey':qa.ENV['ANON_KEY']})
+                    r.fulfill(status=status,headers=h,json=result);return
+                if req.url.startswith(('blob:','data:')):r.continue_();return
+                blocked.append(u.hostname);r.abort()
+            ctx.route('**/*',route)
+            page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+            try:
+                page.goto(ORIGIN+'/customer-service-v1/operations.html')
+                expect(page.locator('#upload-panel')).to_be_visible(timeout=20000)
+                expect(page.locator('#file')).to_have_attribute('accept',re.compile(r'png'))
+                png=page.evaluate("""()=>{const c=document.createElement('canvas');c.width=1500;c.height=250;const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,c.width,c.height);x.fillStyle='black';x.font='bold 52px sans-serif';x.fillText('QR hỗ trợ thanh toán cho cửa hàng.',40,130);return c.toDataURL('image/png').split(',')[1];}""")
+                page.locator('#file').set_input_files([{'name':'qa-browser-ocr.png','mimeType':'image/png','buffer':base64.b64decode(png)}])
+                expect(page.locator('#image-transcript-panel')).to_be_visible()
+                page.locator('#ocr-public').check();page.locator('#ocr-layout').select_option('block');page.locator('#ocr-run').click()
+                expect(page.locator('#ocr-result')).to_contain_text('Đã nhận diện.',timeout=120000)
+                expect(page.locator('#image-transcript')).to_have_value(re.compile(r'QR.*thanh toán',re.I))
+                page.locator('#image-transcript').fill(CONTENT);page.locator('#ocr-reviewed').check()
+                page.locator('#doc-source').fill('https://tpb.vn/qa-ocr-browser')
+                page.locator('#doc-category').select_option('product');page.locator('#doc-until').fill(str(DAY+datetime.timedelta(days=7)))
+                page.locator('#doc-consent').check();page.locator('#upload').click()
+                expect(page.locator('#notice')).to_contain_text('Đã lưu văn bản trích xuất',timeout=30000)
+                card=page.locator('#doc-list article').filter(has=page.get_by_role('heading',name='qa-browser-ocr.png',exact=True))
+                expect(card).to_contain_text('Chờ duyệt')
+                self.assertEqual(qa.sql(f"select count(*) from {S}.documents d join {S}.image_originals i on i.document_id=d.id where d.name='qa-browser-ocr.png' and d.status='pending' and i.sha256=d.original_sha;"),'1')
+                card.get_by_role('button',name='Xem và xác minh ảnh gốc').click();expect(card).to_contain_text('SHA-256 khớp')
+                card.get_by_role('button',name='Duyệt tài liệu').click();expect(card).to_contain_text('Đã duyệt')
+                self.assertEqual(qa.sql(f"select status from {S}.documents where name='qa-browser-ocr.png';"),'approved')
+                self.assertFalse(blocked,blocked);self.assertFalse(errors,errors)
+                self.assertEqual(calls.count('doc_upload'),1)
+            finally:ctx.close();browser.close()
+    def test_04_legacy_text_and_overview(self):
         text='Synthetic legacy text.'
         r=api('owner','doc_upload',name='qa.txt',format='txt',source_url='https://tpb.vn/qa-text',category='service',valid_from=str(DAY),valid_until=str(DAY+datetime.timedelta(days=7)),content=text,original_sha=digest(text),confirm=True)
         self.assertEqual(r['status'],'pending')
