@@ -33,7 +33,7 @@ async function pdfText(b64:string,withLayout=false){
   }
   if(JSON.stringify(pages).length>900000)throw Error("LIMIT");
  }
- return {content,original,pages,bytes};
+ return {content,original,pages};
  }finally{if(pdf)await pdf.destroy().catch(()=>{});}
 }
 const OFFICIAL_PDF="https://tpb.vn/wps/wcm/connect/56b36cb3-596d-4fd8-b477-7480b0e42023/BieuLaiSuat_upwweb_14h%2B-%2B19.10.2026.pdf?CVID=p-Nk-.A&CVID=pRTihT0&CVID=pVIBjqg&CVID=pVdozUo&CVID=q2ggRJo&CVID=q6MOwA5&CVID=q7zMEl7&MOD=AJPERES";
@@ -47,7 +47,7 @@ async function officialPdf(withLayout=false){
  const extracted=await pdfText(btoa(raw),withLayout);
  const normalized=extracted.content.normalize("NFC").replace(/\s+/g," ");
  if(!/lãi suất huy động tiền gửi/i.test(normalized)||!/khách hàng cá nhân/i.test(normalized)||!/16\s*\/\s*11\s*\/\s*2026/.test(normalized))throw Error("SOURCE");
- return extracted;
+ return {...extracted,bytes};
 }
 const errors:Record<string,[number,string]>={LAYOUT:[422,"Không thể bảo toàn tọa độ PDF. Cần đối chiếu bản gốc."],SOURCE_CHANGED:[409,"PDF hiện tại khác mã băm bản đã lưu. Không dùng để phê duyệt."],STRUCTURED_REQUIRED:[409,"Khóa duyệt chính sách PDF: chưa có ánh xạ ô và xác nhận hiệu lực nguồn."],SOURCE:[422,"Nguồn PDF không khớp nội dung hoặc ngày áp dụng dự kiến; cần đối chiếu lại."],INVALID:[400,"Dữ liệu hoặc xác nhận không hợp lệ."],FORBIDDEN:[403,"Không đủ quyền."],LOCKED:[409,"Trạng thái đã thay đổi hoặc không đủ điều kiện."],LIMIT:[413,"Vượt giới hạn xử lý Preview."],EXTRACTION:[422,"Không trích xuất đầy đủ được văn bản PDF; tệp scan cần OCR và đối chiếu riêng."],DUPLICATE:[409,"Đã có bản ghi cùng nguồn."],MISSING:[404,"Không tìm thấy bản ghi đủ điều kiện."]};
 Deno.serve(async(req)=>{
