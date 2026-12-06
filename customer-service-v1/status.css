@@ -2,3 +2,5 @@
 [hidden]{display:none!important}label{display:block;margin:10px 0 5px}input{width:100%;padding:12px;border:1px solid #c8bdd4;border-radius:9px;font:inherit;background:white;color:#252131}
 
 main,section{min-width:0;max-width:100%}main{max-width:780px}p,dd,a{overflow-wrap:anywhere}input{min-width:0;max-width:100%}
+
+.confirm-line{display:flex;align-items:flex-start;gap:10px;line-height:1.5;margin:14px 0}.confirm-line input{width:20px;height:20px;flex:0 0 20px;margin:2px 0;accent-color:#562a80}
