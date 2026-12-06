@@ -15,3 +15,6 @@ Verified code commit: db5fa0fd9d644ecff6a4b6dff75065491289924e; CI https://githu
 
 ## Real inference smoke entry and source-preservation fix
 Verified commit b5a661f5ed4ff76027f853a5ac8ae7c2bb49d685. CI 47602791359: 33 AI policy assertions, 19 legacy and 9 isolated mocked browser tests passed. Both sandbox APIs v10 preserve source conditions. Real V5.1 inference remains untested until an authenticated Owner clicks the synthetic smoke test. No real Facebook calls, no paid upgrade, no Production release.
+
+## PDF reader and Vietnamese retrieval
+Verified code commit 8f79647559d7e71ae89da14b71f4de0307725f8f. CI 47603940443: locked PDF.js 6.5.438, browser local PDF extraction fixtures, 15 Vietnamese retrieval and conflict assertions, legacy and isolated browser regression passed. PDF only extracts text (not scan/image content); requires manual comparison before approval. 8 MiB/50 pages/200 KB limits. Same-origin vendored assets, no external inference, no production data changes. OCR, true vector RAG and full multimedia checks remain incomplete. API sandbox v12, JWT retained. This documentation-only commit triggers PR 4 Deploy Preview.
