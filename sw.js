@@ -8,6 +8,8 @@ const SHELL = [
   "./styles.css",
   "./app.js",
   "./v51-tools.js",
+  "./v51-kb-policy.js",
+  "./v51-kb-preview.js",
   "./calendar.js",
   "./facebook.js",
   "./relaunch.js",
