@@ -25,7 +25,20 @@ async function pdfText(b64:string){
  const content=result.text.map((x,i)=>"[Trang "+(i+1)+"]\n"+x).join("\n\n");return {content,original};
  }finally{if(pdf)await pdf.destroy().catch(()=>{});}
 }
-const errors:Record<string,[number,string]>={INVALID:[400,"Dữ liệu hoặc xác nhận không hợp lệ."],FORBIDDEN:[403,"Không đủ quyền."],LOCKED:[409,"Trạng thái đã thay đổi hoặc không đủ điều kiện."],LIMIT:[413,"Vượt giới hạn xử lý Preview."],EXTRACTION:[422,"Không trích xuất đầy đủ được văn bản PDF; tệp scan cần OCR và đối chiếu riêng."],DUPLICATE:[409,"Đã có bản ghi cùng nguồn."],MISSING:[404,"Không tìm thấy bản ghi đủ điều kiện."]};
+const OFFICIAL_PDF="https://tpb.vn/wps/wcm/connect/56b36cb3-596d-4fd8-b477-7480b0e42023/BieuLaiSuat_upwweb_14h%2B-%2B19.10.2026.pdf?CVID=p-Nk-.A&CVID=pRTihT0&CVID=pVIBjqg&CVID=pVdozUo&CVID=q2ggRJo&CVID=q6MOwA5&CVID=q7zMEl7&MOD=AJPERES";
+async function officialPdf(){
+ const r=await fetch(OFFICIAL_PDF,{redirect:"error",headers:{Accept:"application/pdf"},signal:AbortSignal.timeout(12000)});
+ if(!r.ok||!r.body||!/^application\/pdf\b/i.test(r.headers.get("content-type")||""))throw Error("SOURCE");
+ const reader=r.body.getReader(),chunks:Uint8Array[]=[];let n=0;
+ try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>2097152)throw Error("LIMIT");chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
+ const bytes=new Uint8Array(n);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+ let raw="";for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+ const extracted=await pdfText(btoa(raw));
+ const normalized=extracted.content.normalize("NFC").replace(/\s+/g," ");
+ if(!/lãi suất huy động tiền gửi/i.test(normalized)||!/khách hàng cá nhân/i.test(normalized)||!/16\s*\/\s*11\s*\/\s*2026/.test(normalized))throw Error("SOURCE");
+ return extracted;
+}
+const errors:Record<string,[number,string]>={SOURCE:[422,"Nguồn PDF không khớp nội dung hoặc ngày áp dụng dự kiến; cần đối chiếu lại."],INVALID:[400,"Dữ liệu hoặc xác nhận không hợp lệ."],FORBIDDEN:[403,"Không đủ quyền."],LOCKED:[409,"Trạng thái đã thay đổi hoặc không đủ điều kiện."],LIMIT:[413,"Vượt giới hạn xử lý Preview."],EXTRACTION:[422,"Không trích xuất đầy đủ được văn bản PDF; tệp scan cần OCR và đối chiếu riêng."],DUPLICATE:[409,"Đã có bản ghi cùng nguồn."],MISSING:[404,"Không tìm thấy bản ghi đủ điều kiện."]};
 Deno.serve(async(req)=>{
  const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===ORIGIN?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
@@ -42,15 +55,25 @@ Deno.serve(async(req)=>{
   if(!member?.is_active||!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
   const b=await bodyOf(req);
   if(!b||typeof b.action!=="string")throw Error("INVALID");
-  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],evidence:["query"],lead_sources:[],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],lead_create:["source_id","product","priority","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],lead_create:["source_id","product","priority","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
   if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
   const read=["overview","doc_get","evidence","lead_sources"].includes(b.action);
   if(!read&&(member.role!=="owner"||b.confirm!==true))throw Error("FORBIDDEN");
+  if(b.action==="doc_official"){
+   const limit=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+   if(!validDay(b.valid_until)||b.valid_until<day()||b.valid_until>limit)throw Error("INVALID");
+   // Fixed source, not a caller supplied URL. Preserve normal document review and actor audit.
+   const [guard]=await db`select live_enabled from fanpage_care_v1.controls where id`;
+   if(guard?.live_enabled!==false)throw Error("LOCKED");
+   const result=await officialPdf();
+   b.action="doc_upload";b.name="Biểu lãi suất tiền gửi KHCN - nguồn 16-11-2026";b.format="pdf";b.source_url=OFFICIAL_PDF;b.category="deposit_rate";b.valid_from="2026-11-16";
+   b.official_extracted=result;
+  }
   // Only attested public uploads; no internal or customer files, no external AI.
   let extracted:any=null;
   if(b.action==="doc_upload"){
    if(!safeText(b.name,160)||!officialUrl(b.source_url)||!["docx","xlsx","pdf","txt","csv"].includes(b.format)||!["product","faq","service",...POLICIES].includes(b.category)||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until||b.valid_until<day())throw Error("INVALID");
-   if(b.format==="pdf")extracted=await pdfText(b.pdf_base64);
+   if(b.format==="pdf")extracted=b.official_extracted??await pdfText(b.pdf_base64);
    else{if(typeof b.original_sha!=="string"||!hex.test(b.original_sha))throw Error("INVALID");extracted={content:b.content,original:b.original_sha};}
    if(!safeText(extracted.content)||enc.encode(extracted.content).length>MAX_TEXT)throw Error("EXTRACTION");extracted.textHash=await hash(enc.encode(extracted.content));
   }
