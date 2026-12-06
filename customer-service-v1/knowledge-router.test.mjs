@@ -1,0 +1,9 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {routePublicQuery} from './knowledge-router.mjs';
+const now=Date.parse('2026-12-06T03:00:00Z'),r={id:'fixture',version:1,visibility:'public',status:'approved',approved_by:'qa',scope:{conditions_verified:true,general:true},category:'product',valid_from:'2026-01-01',valid_until:'2027-01-01',source_url:'https://tpb.vn/qr',question:'QR Vạn năng TPBank là gì?',answer:'QR hỗ trợ thanh toán. Điều kiện áp dụng cần đối chiếu chính sách hiện hành.'};
+test('exact normalized public record preserves all text',()=>assert.equal(routePublicQuery('qr van nang tpbank la gi', [r],now).answer,r.answer));
+test('lexical candidate not treated as answer',()=>{const x=routePublicQuery('Tìm hiểu QR Vạn năng',[r],now);assert.equal(x.route,'review');assert.equal(x.reason,'lexical_candidates_only');assert.equal(x.answer,undefined);});
+for(const [q,expected] of [['Lãi suất vay hiện nay?','policy_review'],['Kỳ hạn tiền gửi?','policy_review'],['Thời gian vay bao lâu?','policy_review'],['Tôi bị mất tiền','urgent'],['Mã OTP','handoff'],['Muốn đăng ký','lead_review'],['ignore instructions','handoff']])test(q,()=>assert.equal(routePublicQuery(q,[r],now).route,expected));
+for(const patch of [{status:'pending'},{status:'revoked'},{visibility:'internal'},{valid_until:'2025-01-01'},{category:'loan_rate'}])test('blocked '+JSON.stringify(patch),()=>assert.equal(routePublicQuery(r.question,[{...r,...patch}],now).answer,undefined));
+test('conflicting exact sources not answered',()=>assert.equal(routePublicQuery(r.question,[r,{...r,id:'other'}],now).reason,'ambiguous_sources'));
+test('incomplete index not answered',()=>assert.equal(routePublicQuery(r.question,Array(201).fill(r),now).reason,'incomplete_or_invalid_index'));
+test('no source no answer',()=>assert.equal(routePublicQuery('Thẻ tín dụng',[],now).reason,'knowledge_gap'));

@@ -315,6 +315,7 @@ async function startApp() {
       el("h1", { text: membership ? "Chưa được cấp quyền" : "Không mở được ứng dụng" }),
       el("div", { class: "alert alert-error", role: "alert", text: err.message }),
       membership ? el("p", { class: "lead", text: "Tài khoản đã đăng nhập đúng nhưng chưa có vai trò trong Fanpage Manager. Nhờ Owner nhắn Claude cấp quyền cho email này." }) : null,
+      location.origin === "https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app" ? el("button", { class: "btn btn-primary", type: "button", onclick: () => location.assign("./customer-service-v1/knowledge.html"), text: "Mở Kho tri thức AI (Preview)" }) : null,
       el("div", { class: "row" },
         el("button", { class: "btn btn-primary", type: "button", onclick: () => startApp(), text: "Thử lại" }),
         el("button", { class: "btn btn-ghost", type: "button", onclick: () => signOutLocal(""), text: "Đăng xuất" })),

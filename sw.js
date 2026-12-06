@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-v51-ui-production-r1";
+const CACHE = "fm-shell-v51-ui-care-controlled-r1";
 const SHELL = [
   "./",
   "./index.html",
@@ -49,7 +49,10 @@ self.addEventListener("fetch", (event) => {
   const scopePath = new URL(self.registration.scope).pathname;
   if (!url.pathname.startsWith(scopePath)) return;
   const rel = "./" + url.pathname.slice(scopePath.length);
-  const isShell = request.mode === "navigate" || SHELL.includes(rel);
+  // Never intercept or cache authenticated Customer Center subpages. Do not substitute the root page for an unknown route.
+  if (rel.startsWith("./customer-service-v1/")) return;
+  const rootNavigation = request.mode === "navigate" && (rel === "./" || rel === "./index.html");
+  const isShell = rootNavigation || (request.mode !== "navigate" && SHELL.includes(rel));
   if (!isShell) return;
   // Mạng trước để luôn có bản mới; mất mạng thì dùng bản đã lưu.
   event.respondWith(
@@ -57,10 +60,10 @@ self.addEventListener("fetch", (event) => {
       .then((response) => {
         if (response.ok && response.type === "basic") {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request.mode === "navigate" ? "./index.html" : request, copy));
+          caches.open(CACHE).then((cache) => cache.put(rootNavigation ? "./index.html" : request, copy));
         }
         return response;
       })
-      .catch(() => caches.match(request.mode === "navigate" ? "./index.html" : request).then((hit) => hit || caches.match("./index.html"))),
+      .catch(() => caches.match(rootNavigation ? "./index.html" : request).then((hit) => hit || Response.error())),
   );
 });

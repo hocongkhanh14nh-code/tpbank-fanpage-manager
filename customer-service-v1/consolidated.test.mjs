@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {routePublicQuery} from './knowledge-router.mjs';import {intentKeys,bilingualCandidates} from './operations-policy.mjs';import {channelEnabled} from './meta-test-policy.mjs';
+const now=Date.parse('2026-12-06T03:00:00Z');
+const qs=['QR Vạn năng là gì?','TPBank SoftPOS là gì?','Vay mua ô tô','Vay mua nhà','Vay vốn kinh doanh','Sản phẩm tiết kiệm','Thẻ tín dụng quốc tế','Tài khoản Shopname'];
+const eng=['QR code','Tap to pay','Car loan','Home loan','Working capital','Savings','Credit card','Shop account'];
+const rows=qs.map((question,i)=>({id:String(i),version:1,visibility:'public',status:'approved',approved_by:'fixture',scope:{conditions_verified:true,general:true},category:'product',valid_from:'2026-01-01',valid_until:'2027-01-01',source_url:'https://tpb.vn/fixture',question,answer:'Điều kiện áp dụng cần được đối chiếu với quy định hiện hành.'}));
+for(let i=0;i<eng.length;i++)test('bilingual review only '+eng[i],()=>{const r=routePublicQuery(eng[i],rows,now);assert.equal(r.route,'review');assert.equal(r.answer,undefined);assert.equal(r.sent,false);assert.ok(r.candidates?.some(c=>c.id===String(i)));});
+test('ambiguous intent does not get bilingual candidate',()=>assert.deepEqual(bilingualCandidates('car loan and credit card',rows),[]));
+test('high risk beats retrieval',()=>{for(const q of ['Credit card number','Car loan interest rate','Lost card','QR password'])assert.notEqual(routePublicQuery(q,rows,now).reason,'bilingual_concept_candidates');});
+test('held source never appears as candidate',()=>{assert.equal(routePublicQuery('Car loan',[{...rows[2],scope:{conditions_verified:false,general:true}}],now).candidates,undefined);});
+for(const live_enabled of [true,false,undefined])for(const messenger of [true,false,undefined])for(const comment of [true,false,undefined])for(const ch of ['messenger','comment'])test('channel switch '+[live_enabled,messenger,comment,ch],()=>{assert.equal(channelEnabled({live_enabled,messenger,comment},ch),live_enabled===false&&({messenger,comment}[ch]===true));});
