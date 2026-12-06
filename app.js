@@ -6,6 +6,8 @@ import {orderDrafts,draftScheduleLabel,fold,liveRiskPanel} from "./v51-tools.js"
 import {createKnowledgePreview} from "./v51-kb-preview.js";
 import {validateSkill,buildSkillPrompt} from "./v51-skill-runtime.js";
 import {knowledgeServerPanel} from "./v51-kb-server.js";
+import {previewQaPanel} from "./v51-qa-panel.js";
+import {vnToday} from "./v51-qa-policy.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
@@ -125,7 +127,7 @@ function parseMeta(value) {
 function complianceOf(item) {
   const metadata = parseMeta(item.metadata);
   const c = metadata.compliance;
-  const overall = (metadata.requires_compliance_check === true || metadata.requires_compliance_check === "true") || c?.stale_since ? "NONE" : String(c?.overall ?? "").toUpperCase();
+  const overall = (ISOLATED_V51&&metadata.preview_qa?.day!==vnToday()) || (metadata.requires_compliance_check === true || metadata.requires_compliance_check === "true") || c?.stale_since ? "NONE" : String(c?.overall ?? "").toUpperCase();
   return { level: ["PASS", "WARNING", "FAIL"].includes(overall) ? overall : "NONE", data: c && typeof c === "object" ? c : null };
 }
 function str(value) { return typeof value === "string" ? value.trim() : (typeof value === "number" ? String(value) : ""); }
@@ -239,7 +241,7 @@ async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content","qa_record"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes){invalidateReads();v51Writes++;}
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes){v51Writes=Math.max(0,v51Writes-1);invalidateReads();v51Channel?.postMessage("refresh");if(state.view==="relaunch"&&state.session)void relaunch.load();}}
@@ -845,6 +847,7 @@ function renderDetail() {
     lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
     renderDraftEditor(item),
     policyPanel(el,item),
+    ISOLATED_V51?previewQaPanel({el,item,call:(a,p)=>api(a,p),canRecord:["owner","admin"].includes(role()),onChanged:async(updated)=>{mergeItem(updated);toast("Đã lưu biên bản QA thủ công.");await refresh();}}):null,
     renderActions(item, c.level, str(c.data?.notes)),
     role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onRefresh:()=>{invalidateReads();void refresh();}}):null,
     role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:LIVE_ORIGIN,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
@@ -937,7 +940,7 @@ function renderActions(item, level, warningText = "") {
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
+          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false,...(ISOLATED_V51?{expected_updated_at:item.updated_at}:{}) });
           toast(queue?"Đã duyệt và đưa vào hàng đợi. Chưa xác nhận lịch Meta.":decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
@@ -960,8 +963,8 @@ function renderActions(item, level, warningText = "") {
 
   if (SUBMITTABLE.includes(item.status) && canSubmit()) {
     const missingRequired=requiresImage(item)&&!mediaAssets(item).some(a=>validAsset(item.id,a));
-    const send = el("button", { class: "btn btn-primary", type: "button", "data-action": "submit", disabled:missingRequired||ISOLATED_V51||undefined, text: "Gửi duyệt" });
-    if(ISOLATED_V51)box.append(el("p",{class:"note note-WARNING",text:"Cổng QA đầy đủ V1.3 chưa nghiệm thu; Preview không gửi duyệt hoặc xuất bản."}));
+    const send = el("button", { class: "btn btn-primary", type: "button", "data-action": "submit", disabled:missingRequired||(ISOLATED_V51&&level!=="PASS")||undefined, text: "Gửi duyệt" });
+    if(ISOLATED_V51&&level!=="PASS")box.append(el("p",{class:"note note-WARNING",text:"Cần biên bản QA thủ công đầy đủ, đúng phiên bản và ngày kiểm tra. Preview chỉ duyệt nội bộ, không xuất bản."}));
     const confirmBox = el("div", { class: "confirm", hidden: true });
     send.addEventListener("click", () => {
       error.hidden = true;
