@@ -149,7 +149,7 @@ Deno.serve(async(req:Request)=>{
     if(a==="kb_upload"){
      if(b.confirm_authorized!==true||!["public","internal"].includes(b.classification))throw Error("FORBIDDEN");
      const name=clean(b.name,160,true),group=clean(b.product_group,80,true),source=sourceOf(b.source,b.classification),content=b.content;
-     if(!/\.(txt|csv|docx|xlsx)$/i.test(name)||!safeDocument(content)||!content.trim()||new TextEncoder().encode(content).length>200000||!HASH.test(b.sha256??"")||await digest(new TextEncoder().encode(content))!==b.sha256||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until)throw Error("INVALID");
+     if(!/\.(txt|csv|docx|xlsx|pdf)$/i.test(name)||!safeDocument(content)||!content.trim()||new TextEncoder().encode(content).length>200000||!HASH.test(b.sha256??"")||await digest(new TextEncoder().encode(content))!==b.sha256||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until)throw Error("INVALID");
      await lockOwner();const [n]=await tx`SELECT count(*)::int n FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid`;if(n.n>=30)throw Error("LIMIT");
      const [dup]=await tx`SELECT id FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND sha256=${b.sha256}`;if(dup)throw Error("DUPLICATE");
      const [last]=await tx`SELECT coalesce(max(version),0)::int version FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND original_name=${name} AND source=${source}`;
