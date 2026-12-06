@@ -31,7 +31,16 @@ Deno.serve(async(req)=>{
   if(body.action==="readiness"){
     const [c]=await db`SELECT external_data_authorized,cap_vnd FROM fanpage_care_v1.controls WHERE id`;
     const [p]=await db`SELECT enabled,data_authorized,price_valid_until,price_bound FROM fanpage_care_v1.providers WHERE provider='groq' AND model=${MODEL}`;
-    return reply(200,{model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:!!(p&&Date.parse(p.price_valid_until)>Date.now()&&costCeiling(p.price_bound)),cap_vnd:c?.cap_vnd??null,live_send:false});
+    let connection="missing_key",modelAvailable=false;
+    if(apiKey){
+      try{
+        // Metadata-only: no inference, prompts, customer data or database records sent.
+        const check=await fetch("https://api.groq.com/openai/v1/models",{method:"GET",redirect:"error",headers:{Authorization:"Bearer "+apiKey,Accept:"application/json"},signal:AbortSignal.timeout(6500)});
+        if(check.ok){const models=await check.json();if(!Array.isArray(models?.data)){connection="invalid_response";}else{connection="connected";modelAvailable=models.data.some((x:{id?:string})=>x?.id===MODEL);}}
+        else connection=check.status===401||check.status===403?"key_rejected":check.status===429?"rate_limited":"provider_error";
+      }catch{connection="network_error";}
+    }
+    return reply(200,{connection,model_available:modelAvailable,model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:!!(p&&Date.parse(p.price_valid_until)>Date.now()&&costCeiling(p.price_bound)),cap_vnd:c?.cap_vnd??null,live_send:false});
   }
   if(!apiKey||body.confirm!==true||!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||""))return reply(409,{error:"Thiếu khóa riêng hoặc xác nhận nguồn."});
   const requestId=crypto.randomUUID();
