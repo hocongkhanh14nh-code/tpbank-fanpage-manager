@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'customer-service-v1/**'
+      - 'sw.js'
+      - 'app.js'
       - '.github/workflows/customer-service-v1-ci.yml'
 permissions:
   contents: read
@@ -21,4 +23,4 @@ jobs:
           node --check customer-service-v1/status.mjs
           node --check customer-service-v1/preview-auth.mjs
           node --check customer-service-v1/knowledge.mjs
-          node --test customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs
+          node --test customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs
