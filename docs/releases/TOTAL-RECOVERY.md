@@ -10,3 +10,5 @@ Production baseline cb81f074959ac0ced2583fbbb55a8e9c93853e69. Consolidated publi
 - P08: KHCN-TASK separate private repo; no deployment, no paid runner. QA remains blocked on complete baseline and free runner availability.
 Release requires green final gates, exact main/hosted function versions, verified Netlify allowance, rollback evidence, post-deploy read-only verification. Do not treat mocked Meta or browser emulation as live proof.
 - P05: integrated restricted read-only V1.3 skill endpoint and Production UI with mandatory three pinned SHA-256 hashes, active Owner/Admin/Editor membership, fail-closed copy. No private Skill contents in Git. Source storage currently fanpage_v51_preview.skill_files (approved immutable bytes); not yet deployed or accepted.
+
+- The older control module mirror lacked two already-deployed additive webhook fields (comment post/parent IDs and confirmed Messenger message ID). Synchronized it to the exact deployed v6 shared module; do not change deployed control endpoint automatically. Full regression remains mandatory.
