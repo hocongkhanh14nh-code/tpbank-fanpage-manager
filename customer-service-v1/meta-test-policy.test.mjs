@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {TEST_TEXT,testEvents,scopesReady,metaRequest} from './meta-test-policy.mjs';
+const now=Date.parse('2026-12-06T03:00:00Z'),page='100',actors={messenger:'200',comment:'300'};
+const msg={sender:{id:'200'},recipient:{id:'100'},timestamp:now,message:{mid:'test-event',text:TEST_TEXT}};
+const comment={field:'feed',value:{item:'comment',verb:'add',comment_id:'100_400',from:{id:'300'},message:TEST_TEXT,created_time:now/1000}};
+const payload=(entry={})=>({object:'page',entry:[{id:page,messaging:[msg],changes:[comment],...entry}]});
+test('both exact test events accepted',()=>assert.equal(testEvents(payload(),page,actors,now).length,2));
+test('other page excluded',()=>assert.equal(testEvents(payload({id:'101'}),page,actors,now).length,0));
+for(const patch of [{sender:{id:'999'}},{recipient:{id:'999'}},{timestamp:now-700000},{message:{...msg.message,is_echo:true}},{message:{...msg.message,text:'Normal customer message'}}])test('messenger reject '+JSON.stringify(patch),()=>assert.equal(testEvents(payload({messaging:[{...msg,...patch}],changes:[]}),page,actors,now).length,0));
+test('comment missing verified actor rejected',()=>assert.equal(testEvents(payload({messaging:[],changes:[{...comment,value:{...comment.value,from:null}}]}),page,actors,now).length,0));
+test('comment edit rejected',()=>assert.equal(testEvents(payload({messaging:[],changes:[{...comment,value:{...comment.value,verb:'edited'}}]}),page,actors,now).length,0));
+test('messenger scope strict',()=>{assert.equal(scopesReady('messenger',['pages_manage_metadata','pages_messaging']),true);assert.equal(scopesReady('messenger',['pages_messaging']),false);});
+test('comment scope strict',()=>assert.equal(scopesReady('comment',['pages_manage_metadata','pages_read_engagement','pages_read_user_content']),false));
+test('test message targets exact actor',()=>{const event=testEvents(payload(),page,actors,now)[0];assert.match(metaRequest('v27.0',page,event,'Approved text',actors).url,/\/100\/messages$/);assert.equal(metaRequest('v27.0',page,{...event,target:'999'},'Approved text',actors),null);});
+test('comment reply path exact target',()=>{const event=testEvents(payload(),page,actors,now)[1];assert.match(metaRequest('v27.0',page,event,'Approved text',actors).url,/\/100_400\/comments$/);assert.equal(metaRequest('v27.0',page,{...event,target:'evil.test'},'Approved text',actors),null);});
