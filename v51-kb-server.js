@@ -1,6 +1,7 @@
 import {safeDocument,validDay} from "./v51-kb-policy.js";
 import {vnDay,fold} from "./v51-tools.js";
 import {hashText} from "./v51-skill-runtime.js";
+import {advisoryResult} from "./v51-shared-ai-ui.js";
 import {extractKbText} from "./v51-kb-extract.js";
 export function knowledgeServerPanel({el,call,canManage}){
  if(!canManage())return null;
@@ -63,8 +64,18 @@ export function knowledgeServerPanel({el,call,canManage}){
    results.replaceChildren(el("p",{class:"note note-WARNING",text:r.status==="handoff"?"Không đủ căn cứ – chuyển nhân viên.":r.status==="review_conflict"?"Nhiều nguồn liên quan – cần đối chiếu, không tự trả lời.":"Trích đoạn tham khảo; chưa tạo câu trả lời AI."}),...(r.hits||[]).map(h=>el("article",{class:"workspace-card"},el("strong",{text:h.name+" · V"+h.version+" · "+(h.classification==="internal"?"NỘI BỘ":"Công khai")}),el("p",{text:h.excerpt}),el("small",{text:h.source}))));
   }catch(e){if(v===qSeq&&alive())results.textContent=e.message;}
  }});
- audience.addEventListener("change",clearResults);query.addEventListener("input",clearResults);
- root.append(el("h3",{text:"Kho tri thức AI · Preview riêng"}),el("p",{class:"note note-WARNING",text:"Chỉ nhập tài liệu đã được ngân hàng cho phép lưu tại hạ tầng này. Không nhập hồ sơ khách hàng, thông tin định danh hoặc tài liệu mật. TXT/CSV và văn bản trích xuất từ DOCX/XLSX được lưu riêng theo tài khoản. Không tải bản gốc Office lên máy chủ; không chạy macro, công thức hoặc theo liên kết ngoài. Cần kiểm tra văn bản và giá trị ô trước khi duyệt. PDF/DOC/XLS/ảnh, OCR, truy xuất ngữ nghĩa và phản hồi AI thật chưa nghiệm thu."}),classification,source,group,el("label",{text:"Có hiệu lực từ"}),from,el("label",{text:"Hết hiệu lực"}),until,el("label",{class:"ack",for:"kb-v51-consent"},consent," Tôi xác nhận được phép lưu và xử lý tài liệu này tại kho Preview; không chứa dữ liệu bị cấm."),drop,upload,status,search,el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách",onclick:()=>{clearResults();void load();}}),list,el("h4",{text:"Thử nghiệm truy xuất có dẫn nguồn"}),audience,query,run,results);
+ const aiConsent=el("input",{type:"checkbox",id:"kb-v51-ai-public"}),aiBtn=el("button",{class:"btn btn-ghost",type:"button",text:"Soạn câu trả lời thử bằng AI",disabled:true});
+ function resetAi(){aiConsent.checked=false;aiBtn.disabled=true;clearResults();}
+ aiConsent.addEventListener("change",()=>{aiBtn.disabled=!aiConsent.checked||audience.value!=="public"||busy;});
+ aiBtn.addEventListener("click",async()=>{
+  if(!alive()||busy||audience.value!=="public"||!aiConsent.checked)return;
+  const revision=++qSeq;busy=true;aiBtn.disabled=true;aiConsent.disabled=true;results.textContent="Đang kiểm tra nguồn và ngân sách chung…";
+  try{const r=await call("ai_kb_answer",{query:query.value.trim(),confirm_public:true});if(revision===qSeq&&alive()&&audience.value==="public")results.replaceChildren(advisoryResult(el,r));}
+  catch(e){if(revision===qSeq&&alive())results.textContent=e.message+" Không tự thử lại.";}
+  finally{busy=false;aiConsent.checked=false;aiConsent.disabled=false;aiBtn.disabled=true;}
+ });
+ audience.addEventListener("change",()=>{resetAi();aiConsent.disabled=audience.value!=="public";});query.addEventListener("input",resetAi);
+ root.append(el("h3",{text:"Kho tri thức AI · Preview riêng"}),el("p",{class:"note note-WARNING",text:"Chỉ nhập tài liệu đã được ngân hàng cho phép lưu tại hạ tầng này. Không nhập hồ sơ khách hàng, thông tin định danh hoặc tài liệu mật. TXT/CSV và văn bản trích xuất từ DOCX/XLSX được lưu riêng theo tài khoản. Không tải bản gốc Office lên máy chủ; không chạy macro, công thức hoặc theo liên kết ngoài. Cần kiểm tra văn bản và giá trị ô trước khi duyệt. PDF/DOC/XLS/ảnh, OCR, truy xuất ngữ nghĩa và phản hồi AI thật chưa nghiệm thu."}),classification,source,group,el("label",{text:"Có hiệu lực từ"}),from,el("label",{text:"Hết hiệu lực"}),until,el("label",{class:"ack",for:"kb-v51-consent"},consent," Tôi xác nhận được phép lưu và xử lý tài liệu này tại kho Preview; không chứa dữ liệu bị cấm."),drop,upload,status,search,el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách",onclick:()=>{clearResults();void load();}}),list,el("h4",{text:"Thử nghiệm truy xuất có dẫn nguồn"}),audience,query,run,el("div",{class:"note note-NONE"},el("small",{text:"Chỉ dùng nguồn công khai còn hiệu lực. Không gửi tài liệu nội bộ; AI chỉ soạn nháp, không trả lời khách thật."}),el("label",{class:"ack",for:"kb-v51-ai-public"},aiConsent," Tôi xác nhận câu hỏi không có dữ liệu cá nhân hoặc nội bộ."),aiBtn),results);
  queueMicrotask(load);
  return root;
 }
