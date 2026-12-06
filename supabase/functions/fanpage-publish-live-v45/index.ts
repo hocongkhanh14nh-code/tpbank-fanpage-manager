@@ -112,10 +112,11 @@ Deno.serve(async(req:Request)=>{
  if(req.method!=="POST")return reply(405,{error:"POST only"});
  try{
  const raw=await req.text();if(raw.length>12000)return reply(413,{error:"Yêu cầu quá lớn"});let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID")}
- if(b?.action==="tick"){
+ if(["tick","probe"].includes(b?.action)){
   const secret=req.headers.get("x-publish-worker")||"";if(origin||!(/^[0-9a-f]{64}$/.test(secret)))return reply(403,{error:"Forbidden"});
   const [v]=await sql()`SELECT EXISTS(SELECT 1 FROM vault.decrypted_secrets WHERE name='fanpage_publish_v45_worker' AND extensions.digest(decrypted_secret,'sha256')=extensions.digest(${secret},'sha256')) AS valid`;
   if(v?.valid!==true)return reply(403,{error:"Forbidden"});
+  if(b.action==="probe"){const sa=await secretAccount(),provider=createProvider({page:PAGE,token:sa.token,version:VERSION,environment:"production",writeEnabled:false});const result=await provider.preflight({message:"QA-read-only-"+crypto.randomUUID(),at:Math.floor(Date.now()/1000)+86400});return reply(200,{result:result.state,read_only:true});}
   return reply(200,{result:await tick()});
  }
  if(origin!==ORIGIN)return reply(403,{error:"Chỉ dành cho Production"});
