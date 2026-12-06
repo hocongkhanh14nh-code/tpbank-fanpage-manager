@@ -309,7 +309,7 @@ class V51(unittest.TestCase):
   self.assertEqual(sum(b["action"]=="ai_marketing_review" for b in self.calls),1)
   expect(self.page.locator("#v51-auto-review-result")).to_be_hidden()
  def test_video_sample_ocr_real(self):
-  import base64,subprocess,tempfile,pathlib
+  import base64,subprocess,tempfile,pathlib,imageio_ffmpeg
   self.login()
   png=base64.b64decode(self.page.evaluate("""()=>{
    const c=document.createElement('canvas');c.width=960;c.height=320;
@@ -318,7 +318,7 @@ class V51(unittest.TestCase):
   }"""))
   with tempfile.TemporaryDirectory() as t:
    root=pathlib.Path(t);(root/"qa.png").write_bytes(png)
-   subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-loop","1","-i",str(root/"qa.png"),"-t","1.6","-r","10","-c:v","libvpx","-pix_fmt","yuv420p","-an",str(root/"qa.webm")],check=True,timeout=20)
+   subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),"-hide_banner","-loglevel","error","-loop","1","-i",str(root/"qa.png"),"-t","1.6","-r","10","-c:v","libvpx","-pix_fmt","yuv420p","-an",str(root/"qa.webm")],check=True,timeout=20)
    data=base64.b64encode((root/"qa.webm").read_bytes()).decode()
   rows=self.page.evaluate("""async data=>{
    const {scanVideo}=await import('/v51-media-review.js');
@@ -327,5 +327,19 @@ class V51(unittest.TestCase):
   self.assertEqual(len(rows),3)
   self.assertTrue(all("100%" in x["text"] for x in rows),rows)
   self.assertFalse(any(b["action"] in ("ai_marketing_review","ai_kb_answer","kb_upload") for b in self.calls))
+
+
+ def test_semantic_scope_consent(self):
+  self.login();self.tab("ai");root=self.page.locator("#v51-kb-server")
+  root.get_by_label("Câu hỏi thử nghiệm").fill("Cách trả tiền qua mã")
+  consent=root.locator("#kb-v51-ai-public");semantic=root.locator("#kb-v51-semantic")
+  consent.check();semantic.check();expect(consent).not_to_be_checked()
+  btn=root.get_by_role("button",name="Soạn câu trả lời thử bằng AI")
+  expect(btn).to_be_disabled();consent.check();btn.click()
+  expect(root).to_contain_text("Không gọi AI")
+  calls=[b for b in self.calls if b["action"]=="ai_kb_answer"]
+  self.assertEqual(len(calls),1);self.assertTrue(calls[0]["semantic"])
+  root.get_by_label("Phạm vi truy xuất").select_option("staff")
+  expect(semantic).to_be_disabled();expect(semantic).not_to_be_checked();expect(btn).to_be_disabled()
 
 if __name__=="__main__":unittest.main(verbosity=2)
