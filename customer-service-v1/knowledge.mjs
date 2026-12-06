@@ -22,7 +22,7 @@ if(r.status==='approved'&&Date.parse(r.valid_until)>Date.now()&&['faq','product'
  b.addEventListener('click',async()=>{
  if(busy)return;busy=true;b.disabled=true;
  try{const p=await api({action:'readiness'},'fanpage-care-v1-provider');
- if(!p.provider_approved||!p.external_data_authorized||!p.billing_ready||p.connection!=='connected'||!p.model_available){result.textContent='Chưa đủ điều kiện gọi AI. Kiểm tra phê duyệt nhà cung cấp, quyền xử lý dữ liệu và xác minh ngân sách tại AI Customer Center. Không gọi suy luận.';return;}
+ if(!p.provider_approved||!p.external_data_authorized||!p.free_ready||p.connection!=='connected'||!p.model_available){result.textContent='Chưa đủ điều kiện gọi AI. Kiểm tra quyền dữ liệu, ngân sách và xác nhận Groq Free tại Preview 4. Không gọi suy luận.';return;}
  if(!window.confirm('Tạo bản nháp từ kiến thức công khai đã duyệt, có giữ chỗ ngân sách? Không gửi tin.'))return;
  result.textContent='Đang tạo bản nháp...';
  const d=await api({action:'draft',id:r.id,hash:r.source_hash,confirm:true},'fanpage-care-v1-provider');
