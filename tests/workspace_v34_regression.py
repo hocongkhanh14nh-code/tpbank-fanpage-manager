@@ -515,6 +515,6 @@ class TestWorkspace(unittest.TestCase):
         expect(detail.locator(".facts")).to_contain_text("QR")
         expect(detail.locator(".facts")).to_contain_text("0")
         expect(detail.locator(".body")).to_have_text(self.items[2]["body"])
-        expect(detail.locator(".v51-fold")).to_have_count(0)
+        expect(detail.locator(".v51-fold:not(.editorial-info)")).to_have_count(0)
         self.assertFalse(any(a in ["save_content","submit_content","review_content","approve_queue","schedule","publish"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)

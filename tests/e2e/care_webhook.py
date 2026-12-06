@@ -58,7 +58,14 @@ class Webhook(unittest.TestCase):
         qa.sql(f"update {S}.controls set allow_fallback=true;update {S}.faq_live_controls set comment=false;")
         self.assertEqual(post(comment('992','123_92'))[0],200);self.assertEqual(len(writes()),n)
         qa.sql(f"update {S}.faq_live_controls set comment=true;")
-    def test_07_ambiguous_send_circuit_breaker(self):
+    def test_07_product_existence_when_html_hash_changes(self):
+        qa.sql("""insert into fanpage_care_v1.knowledge(family_id,version,category,visibility,question,answer,source_url,source_hash,scope,valid_from,valid_until,status,created_by,approved_by,approved_at) values(gen_random_uuid(),1,'product','public','TPBank có sản phẩm vay mua ô tô không?','TPBank có sản phẩm vay mua ô tô. Điều kiện cấp tín dụng và hồ sơ cần được xác minh theo quy định hiện hành và từng trường hợp cụ thể.','https://tpb.vn/khach-hang-ca-nhan/vay-the-chap/vay-mua-o-to',repeat('b',64),'{"conditions_verified":true,"general":true}'::jsonb,now()-interval '1 day',now()+interval '1 day','approved',gen_random_uuid(),gen_random_uuid(),now());""")
+        n=len(writes())
+        self.assertEqual(post(msg('909','m909','TPBank có sản phẩm vay mua ô tô không?'))[0],200)
+        self.assertEqual(count("state='sent' and reason='meta_confirmed_product_existence'"),1)
+        self.assertIn('TPBank có sản phẩm vay mua ô tô',writes()[-1]['text'])
+        self.assertEqual(len(writes()),n+1)
+    def test_08_ambiguous_send_circuit_breaker(self):
         n=len(writes());d=msg('908','m908','Xin chào')
         self.assertEqual(post(d)[0],200)
         self.assertEqual(count("state='uncertain'"),1)
@@ -77,7 +84,7 @@ const log=new URL('./fake-writes.jsonl',import.meta.url);
 const out=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'content-type':'application/json'}});
 globalThis.fetch=async(input,init={})=>{
  const u=new URL(String(input)),path=u.pathname;
- if(u.hostname==='tpb.vn')return new Response('QR Vạn năng',{headers:{'content-type':'text/html'}});
+ if(u.hostname==='tpb.vn')return new Response(path.endsWith('/vay-mua-o-to')?'<title>Vay ngân hàng mua xe ô tô tại TPBank</title><h1>Vay mua ô tô</h1><p>TPBank đồng hành với gói vay mua ô tô.</p>':'QR Vạn năng',{headers:{'content-type':'text/html'}});
  if(u.hostname!=='graph.facebook.com'||new Headers(init.headers).get('Authorization')!=='Bearer synthetic-local-token')throw Error('blocked transport');
  if(init.method==='POST'){
   const b=JSON.parse(init.body),channel=path.endsWith('/messages')?'messenger':'comment',text=channel==='messenger'?b.message.text:b.message;

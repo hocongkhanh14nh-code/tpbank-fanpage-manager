@@ -861,8 +861,7 @@ function renderDraftEditor(item) {
     el("div", { class: "row" }, save, cancel), error);
   const toggle = (editing) => {
     form.hidden = !editing; edit.hidden = editing;
-    const actions = box.nextElementSibling;
-    if (actions) actions.hidden = editing;
+    for(let sibling=box.nextElementSibling;sibling;sibling=sibling.nextElementSibling){if(editing){sibling.dataset.editorPreviouslyHidden=String(sibling.hidden);sibling.hidden=true;}else if("editorPreviouslyHidden" in sibling.dataset){sibling.hidden=sibling.dataset.editorPreviouslyHidden==="true";delete sibling.dataset.editorPreviouslyHidden;}}
   };
   edit.addEventListener("click", () => { toggle(true); title.focus(); });
   cancel.addEventListener("click", () => { title.value = str(item.title); body.value = str(item.body); error.hidden = true; toggle(false); });
@@ -950,7 +949,7 @@ function renderActions(item, level, warningText = "") {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    box.append(ackRow, autoRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    appendNodes(box,ackRow, autoRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
@@ -980,7 +979,7 @@ function renderActions(item, level, warningText = "") {
       confirmBox.hidden = false;
     });
     appendNodes(box,missingRequired?el("p",{class:"alert alert-error",text:"Thiếu ảnh bắt buộc. Hãy tải ảnh gốc trước khi gửi duyệt."}):null,el("div", { class: "row" }, send), confirmBox, error,
-      el("p", { class: "hint", text: canSelfApprove() ? "Bạn có quyền gửi và tự duyệt bài. Để đổi ngày đăng, mở tab Lịch đăng." : "Bạn có thể chỉnh sửa bản nháp ngay tại đây hoặc đổi ngày đăng trong tab Lịch đăng." }));
+      el("p", { class: "hint", text: canSelfApprove() ? "Có thể duyệt ngay sau khi gửi." : "Gửi cho người có quyền duyệt." }));
     return box;
   }
 

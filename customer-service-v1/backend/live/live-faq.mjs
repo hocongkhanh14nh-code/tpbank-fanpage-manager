@@ -29,7 +29,25 @@ export function metaReady(me,apps,page,appId,ch){
  return String(me?.id)===page&&Array.isArray(apps?.data)&&!apps.paging?.next&&apps.data.some(a=>String(a.id)===appId&&Array.isArray(a.subscribed_fields)&&a.subscribed_fields.includes(ch==='messenger'?'messages':'feed'));
 }
 export function graphPathSafe(path){return /^(?:me|\d{1,30}(?:_[0-9]{1,30})?)(?:\/(?:conversations|subscribed_apps))?$/.test(path);}
-export async function sourceProof(k,fetcher=fetch){
+const existenceRules=Object.freeze({
+ "auto-product":{heading:/\bvay\b.{0,70}\bmua\b.{0,25}\b(?:o\s*to|oto)\b/,body:/\b(?:goi|san pham|giai phap)\s+vay\s+mua\s+(?:o\s*to|oto)\b/},
+ "home-product":{heading:/\bvay\b.{0,60}\bmua nha\b.{0,65}\b(?:sua nha|xay sua)\b/,body:/\b(?:goi|san pham|giai phap)\s+(?:san pham\s+)?vay mua nha\b/},
+ "card-product":{heading:/\bthe tin dung quoc te\b|\bthe tin dung\b/,body:/\btpbank\s+(?:vietnam airlines\s+)?(?:visa|mastercard|jcb)\b/},
+ "business-product":{heading:/\bvay\b.{0,50}\bkinh doanh\b/,body:/\btpbank\s+mang den giai phap vay the chap\b/}
+});
+const visibleText=s=>s.replace(/<[^>]*>/g,' ').replace(/&(?:nbsp|amp|quot|apos);/gi,' ').replace(/&#(\d{1,6});/g,(_,n)=>{const v=Number(n);return v>0&&v<=0x10ffff?String.fromCodePoint(v):' ';}).replace(/&#x([a-f0-9]{1,6});/gi,(_,n)=>{const v=parseInt(n,16);return v>0&&v<=0x10ffff?String.fromCodePoint(v):' ';}).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase().replace(/\s+/g,' ').trim();
+export function existenceEvidence(k,html,now=Date.now()){
+ if(!k||!publicPrompt(k,now)||!validateDraft(k.answer)||k.scope?.source_monitor_hold===true||typeof html!=='string'||html.length>2000000)return false;
+ const catalog=sources.find(s=>s.url===k.source_url&&s.question===k.question&&s.answer===k.answer),rule=catalog&&existenceRules[catalog.id];
+ if(!rule)return false;
+ const cleaned=html.replace(/<!--[\s\S]*?-->/g,' ').replace(/<(script|style|template|noscript|nav|footer)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
+ const headings=[...cleaned.matchAll(/<(title|h1|h2)\b[^>]*>([\s\S]{1,500}?)<\/\1\s*>/gi)].map(m=>visibleText(m[2]));
+ const body=visibleText(cleaned.replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi,' '));
+ // Positive current publication, never infer availability from menu links, scripts, or withdrawn-product pages.
+ if(/(?:ngung|tam dung|dung|khong con)\s+(?:cung cap|trien khai|ap dung|kinh doanh)|(?:san pham|dich vu)\s+da\s+(?:ngung|dung)|\b404\b.{0,30}\bnot found\b|khong tim thay trang/.test(body))return false;
+ return headings.some(h=>rule.heading.test(h))&&rule.body.test(body);
+}
+export async function sourceEvidence(k,fetcher=fetch){
  try{
   let u=new URL(k.source_url);
   if(!sources.some(s=>s.url===u.href))return false;
@@ -45,11 +63,14 @@ export async function sourceProof(k,fetcher=fetch){
   const reader=r.body.getReader(),parts=[];let n=0;
   try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>2000000)return false;parts.push(value);}}finally{await reader.cancel().catch(()=>{});}
   if(!n)return false;const bytes=new Uint8Array(n);let at=0;for(const chunk of parts){bytes.set(chunk,at);at+=chunk.length;}
-  if(!sourceMatches(k.source_url,new TextDecoder().decode(bytes)))return false;
+  const html=new TextDecoder().decode(bytes);
+  if(!sourceMatches(k.source_url,html))return {exact:false,existence:false};
   const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
-  return h===k.source_hash;
- }catch{return false;}
+  const exact=h===k.source_hash;
+  return {exact,existence:!exact&&existenceEvidence(k,html)};
+ }catch{return {exact:false,existence:false};}
 }
+export async function sourceProof(k,fetcher=fetch){return (await sourceEvidence(k,fetcher))?.exact===true;}
 export async function contextProof({version,page,appId,e,token,fetcher=fetch,priorHash=null,hashOutbound=null}){
  try{
   if(!ID.test(page)||!ID.test(appId)||!/^v\d+\.\d+$/.test(version))return {ok:false,reason:'meta_invalid_context_config'};

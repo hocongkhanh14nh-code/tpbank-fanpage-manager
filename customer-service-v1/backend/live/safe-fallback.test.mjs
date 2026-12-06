@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {fallbackAllowed,chooseReply} from './safe-fallback.mjs';
-import {contextProof,firstInbound,sourceProof,eligibleFaq} from './live-faq.mjs';
+import {contextProof,firstInbound,sourceProof,sourceEvidence,existenceEvidence,eligibleFaq} from './live-faq.mjs';
 import {extractEvents,sendOnce} from './automation.js';
 import {sources} from './source-catalog.mjs';
 const now=Date.now(),page='123',sender='789',appId='456',ev={channel:'messenger',key:'m:qa-mid',sender,target:sender,text:'QR Vạn năng là gì?',timestamp:now-1000};
@@ -26,3 +26,16 @@ test('mock transport E2E: receive, exact source or acknowledgement, context and 
  }
 });
 test('missing scope/subscription or human reply never qualifies for sending',async()=>{const fake=async u=>new Response(JSON.stringify(u.includes('/me?')?{id:page}:u.includes('subscribed_apps')?{data:[{id:appId,subscribed_fields:['messages']}]}:conv([latest,{...older,from:{id:page}}])));assert.equal((await contextProof({version:'v26.0',page,appId,e:ev,token:'fake',fetcher:fake})).reason,'meta_messenger_history_unverified');assert.equal((await contextProof({version:'v26.0',page,appId,e:ev,token:'fake',fetcher:async()=>new Response('{}',{status:403})})).reason,'meta_context_read_failed');});
+
+test('approved car product existence stays answerable when only dynamic source bytes change',async()=>{
+ const c=sources.find(s=>s.id==='auto-product'),record={...k,...c,source_url:c.url};const event={...ev,text:c.question};
+ const html='<html><head><title>Vay ngân hàng mua xe ô tô tại TPBank</title></head><body><h1>Vay mua ô tô</h1><p>TPBank đồng hành với gói vay mua ô tô.</p></body></html>';
+ const proof=await sourceEvidence(record,async()=>new Response(html,{headers:{'content-type':'text/html'}}));
+ assert.deepEqual(proof,{exact:false,existence:true});
+ const reply=chooseReply({event,knowledge:eligibleFaq(event,[record],now,true),verifiedSource:false,verifiedExistence:proof.existence,allowFallback:true,now});
+ assert.equal(reply.mode,'existence');assert.ok(reply.answer.includes('TPBank có sản phẩm vay mua ô tô'));assert.ok(reply.answer.includes(record.source_url));
+ assert.equal(await sourceProof(record,async()=>new Response(html,{headers:{'content-type':'text/html'}})),false);
+ for(const bad of ['<title>TPBank</title><nav>Vay mua ô tô</nav>','<title>Vay mua ô tô</title><script>gói vay mua ô tô</script>','<title>Vay mua ô tô</title><p>Gói vay mua ô tô đã ngừng cung cấp</p>'])assert.equal(existenceEvidence(record,bad,now),false);
+ for(const row of [{...record,status:'pending'},{...record,scope:{...record.scope,source_monitor_hold:true}},{...record,answer:'Vay lãi suất 1%'}])assert.equal(existenceEvidence(row,html,now),false);
+ assert.notEqual(chooseReply({event:{...event,text:'Lãi suất vay mua ô tô?'},knowledge:record,verifiedExistence:true,allowFallback:true,now})?.mode,'existence');
+});

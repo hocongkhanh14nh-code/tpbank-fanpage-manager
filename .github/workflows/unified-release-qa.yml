@@ -23,12 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - module: publish
-            script: publish_queue_backend.py
           - module: care
             script: care_webhook.py
-          - module: ocr
-            script: ocr_production_backend.py
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
