@@ -71,3 +71,28 @@ jobs:
           exit 1
       - name: Existing browser regression (all external calls intercepted)
         run: python tests/workspace_v34_regression.py
+      - name: Isolated Edge API syntax
+        run: node --experimental-strip-types --check preview/v51/edge/index.ts
+      - name: V5.1 isolated browser regression (mock transport)
+        run: python tests/v51_isolated_regression.py
+      - name: Live sandbox anonymous denial and CORS (no writes)
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.error
+          url='https://dxoxpgudpuespexthacv.supabase.co/functions/v1/fanpage-v51-sandbox'
+          good='https://deploy-preview-4--tpbank-ai-fanpage-manager.netlify.app'
+          def request(method,origin,data=None):
+              headers={'Origin':origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,apikey,content-type','Content-Type':'application/json'}
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,data=data,headers=headers,method=method),timeout=25) as r:
+                      return r.status,r.headers
+              except urllib.error.HTTPError as e:
+                  return e.code,e.headers
+          status,headers=request('OPTIONS',good)
+          assert status in (200,204) and headers.get('Access-Control-Allow-Origin')==good,(status,headers.get('Access-Control-Allow-Origin'))
+          status,headers=request('OPTIONS','https://example.invalid')
+          assert headers.get('Access-Control-Allow-Origin') not in ('*','https://example.invalid'),status
+          status,headers=request('POST',good,b'{"scope":"fanpage-ai","action":"skill_read"}')
+          assert status in (401,403),status
+          print('Live sandbox: approved origin, foreign origin blocked, anonymous request denied.')
+          PY
