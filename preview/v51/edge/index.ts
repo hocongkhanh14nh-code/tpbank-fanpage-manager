@@ -4,6 +4,7 @@ import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 import {MAX_FILE,MAX_BATCH,UUID,HASH,formatOf} from "./media-policy.js";
 import {validDay,safeDocument,retrieve} from "./kb-policy.js";
 import {canonicalQa,contentHash,gateReady,vnToday} from "./qa-policy.js";
+import {handleSharedAi} from "./shared-ai.ts";
 const ORIGIN="https://deploy-preview-4--tpbank-ai-fanpage-manager.netlify.app", BUCKET="fanpage-v51-preview-media";
 const url=Deno.env.get("SUPABASE_URL")||"", dbUrl=Deno.env.get("SUPABASE_DB_URL")||"", service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
 const anon=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
@@ -44,6 +45,7 @@ Deno.serve(async(req:Request)=>{
   let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID");}
   if(!b||typeof b!=="object"||Array.isArray(b)||typeof b.action!=="string")throw Error("INVALID");
   const a=b.action,scope=b.scope;
+  if(scope==="fanpage-ai"&&["ai_readiness","ai_marketing_review","ai_kb_answer"].includes(a)){return reply(200,await handleSharedAi(sql(),uid,b));}
   const result=await sql().begin(async(tx:any)=>{
    const [member]=await tx`SELECT role,is_active,display_name FROM fanpage.members WHERE user_id=${uid}::uuid`;
    if(!member?.is_active||!ROLES.includes(member.role))throw Error("FORBIDDEN");
