@@ -24,3 +24,6 @@ Verified code commit f5b14af116a1510eda57457e5dd8790e4d9a065d. CI 47605459235: 3
 
 ## Compact header
 Verified code commit 930deff0d39ddbdc8584e212cbcca5e06d6b2d38. CI 47606446207: full regression passed, including five viewport header checks and mocked schedule synchronization with hidden status. Presentation only; Realtime module, database, API, offline warnings and production deployment unchanged. This documentation-only commit triggers PR 4 Deploy Preview. Rollback: previous Preview b4b6c87.
+
+## Compact overview
+Verified code commit 69a9e034e444d556d03fadf91380dbd280476a23. CI 47607753172 passed full regression. Isolated Preview only: dashboard heading no longer shows duplicate subtitle or Content Studio button, including loading state. Hero, metrics, navigation and other functionality retained; layout tested at 320/390/430/768/1280 px. Cache r12. No API, database or Production changes. Rollback: 91be308. Documentation-only commit triggers PR 4 Deploy Preview.
