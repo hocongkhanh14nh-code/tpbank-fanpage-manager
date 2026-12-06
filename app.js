@@ -3,6 +3,7 @@
 // kiểm tra ở giao diện chỉ để hướng dẫn người dùng sớm hơn.
 import { CONFIG } from "./config.js";
 import {orderDrafts,draftScheduleLabel,fold,liveRiskPanel} from "./v51-tools.js";
+import {createKnowledgePreview} from "./v51-kb-preview.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
@@ -250,6 +251,7 @@ function signOutLocal(message) {
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
   facebook.reset();
+  relaunch.reset();knowledgePreview.reset();
   clearSession();
   if (token) authRequest("logout", {}, token); // thu hồi phiên trên máy chủ, không chờ kết quả
   renderLogin(message);
@@ -358,6 +360,7 @@ const facebook = createFacebookPanel({
   api: (action, payload) => api(action, payload, META_FN_URL),
 });
 
+const knowledgePreview=createKnowledgePreview({el,canManage:()=>["owner","admin"].includes(role())});
 const relaunch = createRelaunchPanel({ el, toast, api: (...args)=>api(...args), openItem: id=>openInReview(id), fmtDate, statusLabels:STATUS });
 
 function enableNavSwipe(tabs) {
@@ -523,7 +526,7 @@ async function renderOverview(){
     const [dash,list]=await Promise.all([api("dashboard"),api("list_content")]);
     if(epoch!==sessionEpoch||state.view!=="dashboard"||!target.isConnected)return;
     const items=Array.isArray(list.items)?list.items:[],c=dash.counts||{};
-    const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),);
+    const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}));
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
     target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")})),
       el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Tập trung vào bản nháp, hình ảnh và phê duyệt trước khi chuyển sang lịch đăng."})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
@@ -576,7 +579,7 @@ function renderAiWorkspace(){
     try{validated=parseHybridDraft(input.value);preview.replaceChildren(el("h3",{text:validated.title}),el("p",{class:"body",text:validated.body}),fold(el,"Nguồn xác minh",el("p",{class:"sources",text:validated.source_notes||"Chưa có"})),el("p",{class:"hint",text:"Hashtag: "+validated.tags.join(", ")}));preview.hidden=false;transfer.disabled=false;status.textContent="Định dạng hợp lệ; nội dung vẫn cần kiểm tra tuân thủ.";}catch(e){status.textContent=e.message;}
   }});
   transfer.addEventListener("click",async()=>{if(!canSubmit()||!validated)return;const draft=validated;transfer.disabled=true;await showView("content");openNewDraft(draft);});
-  target.replaceChildren(viewHeading("AI Agent Hybrid",""),el("div",{class:"workspace-card"},el("h3",{text:"1. Tạo yêu cầu cho ChatGPT"}),fold(el,"Thông tin kết nối",el("p",{class:"hint",text:"Dùng gói ChatGPT hiện tại. Không tự đồng bộ cuộc trò chuyện, không gửi dữ liệu PWA ra ngoài. Không gọi OpenAI API từ PWA."})),el("label",{for:"hybrid-brief",text:"Yêu cầu nội dung"}),brief,el("small",{class:"hint",text:"Chỉ nhập thông tin công khai; không nhập dữ liệu khách hàng."}),el("label",{for:"hybrid-prompt",text:"Prompt"}),prompt,el("div",{class:"row"},copy,el("a",{class:"btn btn-ghost",href:"https://chatgpt.com/",target:"_blank",rel:"noopener noreferrer",text:"Mở ChatGPT"})),status),canSubmit()?el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"2. Nhập kết quả ChatGPT"}),el("p",{class:"hint",text:"Chỉ nhập nội dung công khai; kiểm tra JSON, chuyển sang Content Studio, tự kiểm tra và bấm Lưu nháp. Không tự gửi duyệt."}),el("label",{for:"hybrid-json",text:"JSON bản nháp"}),input,el("div",{class:"row"},validate,transfer),preview):el("p",{class:"hint",text:"Tài khoản chỉ đọc/duyệt không có quyền nhập bản nháp."}),el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"3. Phân tích và lập kế hoạch"}),el("p",{text:"Tác vụ Fanpage AI trong ChatGPT hỗ trợ báo cáo tuần. Xem thống kê qua Facebook hoặc Metricool đã kết nối trong ChatGPT; dữ liệu thiếu sẽ không được tự suy đoán."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Facebook / Thống kê",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Kế hoạch 30 ngày",onclick:()=>showView("relaunch")}))));
+  target.replaceChildren(viewHeading("AI Agent Hybrid",""),el("div",{class:"workspace-card"},el("h3",{text:"1. Tạo yêu cầu cho ChatGPT"}),fold(el,"Thông tin kết nối",el("p",{class:"hint",text:"Dùng gói ChatGPT hiện tại. Không tự đồng bộ cuộc trò chuyện, không gửi dữ liệu PWA ra ngoài. Không gọi OpenAI API từ PWA."})),el("label",{for:"hybrid-brief",text:"Yêu cầu nội dung"}),brief,el("small",{class:"hint",text:"Chỉ nhập thông tin công khai; không nhập dữ liệu khách hàng."}),el("label",{for:"hybrid-prompt",text:"Prompt"}),prompt,el("div",{class:"row"},copy,el("a",{class:"btn btn-ghost",href:"https://chatgpt.com/",target:"_blank",rel:"noopener noreferrer",text:"Mở ChatGPT"})),status),canSubmit()?el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"2. Nhập kết quả ChatGPT"}),el("p",{class:"hint",text:"Chỉ nhập nội dung công khai; kiểm tra JSON, chuyển sang Content Studio, tự kiểm tra và bấm Lưu nháp. Không tự gửi duyệt."}),el("label",{for:"hybrid-json",text:"JSON bản nháp"}),input,el("div",{class:"row"},validate,transfer),preview):el("p",{class:"hint",text:"Tài khoản chỉ đọc/duyệt không có quyền nhập bản nháp."}),el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"3. Phân tích và lập kế hoạch"}),el("p",{text:"Tác vụ Fanpage AI trong ChatGPT hỗ trợ báo cáo tuần. Xem thống kê qua Facebook hoặc Metricool đã kết nối trong ChatGPT; dữ liệu thiếu sẽ không được tự suy đoán."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Facebook / Thống kê",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Kế hoạch 30 ngày",onclick:()=>showView("relaunch")}))),knowledgePreview.panel());
 }
 function renderWorkspaceSettings(){
   const target=document.getElementById("view-settings"),member=state.me?.member||{};
@@ -1027,7 +1030,7 @@ async function syncVisible(){
  v51SyncBusy=true;
  try{
    if(view==="relaunch"){await relaunch.load();return;}
-   if(view==="calendar"){await calendar.load();return;}
+   if(view==="calendar"){await calendar.sync();return;}
    const list=await api("list_content",filter?{status:filter}:{});
    if(epoch!==sessionEpoch||view!==state.view||filter!==state.filter||seq!==refreshSeq||state.selectedId||!document.getElementById("draft-create")?.hidden)return;
    const next=Array.isArray(list.items)?list.items:[],fingerprint=rows=>JSON.stringify(rows.map(i=>[i.id,i.updated_at,i.scheduled_at,i.status,i.title]));
