@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {routePublicQuery} from "./knowledge-router.mjs";
+import {sources,sourceMatches} from "./source-catalog.mjs";
 const originAllowed="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
@@ -8,7 +9,7 @@ const dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 let db:ReturnType<typeof postgres>|undefined;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Curated public source only. No customer text, no arbitrary URL, no model call.
-const sources=[{id:"qr-product",url:"https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang",question:"QR Vạn năng TPBank là gì?",answer:"QR Vạn năng là giải pháp giúp nhận thanh toán từ nhiều nền tảng và hỗ trợ thanh toán đa quốc gia qua một mã QR. Điều kiện và phạm vi sử dụng cần được đối chiếu với chính sách hiện hành.",category:"product"}];
+
 class KnowledgeError extends Error {
  constructor(public code:string){super(code);}
 }
@@ -38,7 +39,7 @@ async function snapshot(source:string){
  if(n===0)throw new KnowledgeError("SOURCE_EMPTY");
  // Validate expected product evidence; do not hash a generic home, CAPTCHA, or error page.
  const html=new TextDecoder().decode(bytes).normalize("NFC");
- if(!/QR\s*Vạn\s*năng/i.test(html)&&!/QR\s*V&#(?:7841|x1ea1);n\s*n&#(?:259|x103);ng/i.test(html))throw new KnowledgeError("SOURCE_PRODUCT_NOT_FOUND");
+ if(!sourceMatches(source,html))throw new KnowledgeError("SOURCE_PRODUCT_NOT_FOUND");
  return [...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(x=>x.toString(16).padStart(2,"0")).join("");
 }
 Deno.serve(async(req)=>{
