@@ -34,6 +34,8 @@ class V51(unittest.TestCase):
   if a=="ai_free_activate":
    self.assertEqual({k for k,v in b.items() if v is True},{"confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"});return ok({"status":"ACTIVATED","called":False,"expires_at":iso(0)})
   if a=="ai_free_pause":return ok({"status":"PAUSED","called":False})
+  if a=="create_draft" and b.get("title","").startswith("[QA PREVIEW]"):
+   self.assertFalse(b["image_required"]);return ok({"item":{"id":IDS[0],"updated_at":iso(0)},"duplicate":False})
   if a=="ai_readiness":return ok({"shared":True,"ready":False,"cap_vnd":150000,"spent_vnd":0,"reserved_vnd":5000,"remaining_vnd":145000,"reasons":["provider_unapproved"],"provider":"groq","model":"openai/gpt-oss-20b"})
   if a in ("ai_marketing_review","ai_kb_answer"):
    self.assertTrue(b["confirm_public"]);return ok({"status":"BLOCKED","reasons":["provider_unapproved"],"called":False})
@@ -183,5 +185,13 @@ class V51(unittest.TestCase):
   root.get_by_role("button",name="Tạm dừng API dùng chung").click()
   expect(root).to_contain_text("Đã tạm dừng API dùng chung.")
   self.assertEqual(sum(b["action"]=="ai_free_pause" for b in self.calls),1)
+
+
+ def test_real_smoke_button_blocks_before_creating_fixture(self):
+  self.login();self.tab("ai")
+  root=self.page.locator("#v51-shared-ai")
+  root.get_by_role("button",name="Kiểm thử AI thật").click()
+  expect(root).to_contain_text("Không gọi AI")
+  self.assertFalse(any(b["action"] in ("create_draft","ai_marketing_review") for b in self.calls))
 
 if __name__=="__main__":unittest.main(verbosity=2)
