@@ -1,13 +1,13 @@
 import {CONFIG} from '../config.js';
-import {requireSession,clearSession} from './preview-auth.mjs';
+import {getSession,requireSession,clearSession,login} from './preview-auth.mjs';
 const el=id=>document.getElementById(id);
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
 async function api(body){if(location.origin!=='https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app')throw Error('Chỉ sử dụng Preview 5.');
 const s=requireSession();
 const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/fanpage-care-v1-knowledge',{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(20000)});
-if(r.status===401)clearSession();const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
+if(r.status===401){clearSession();showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
 let busy=false;
-async function load(propose,review){if(busy)return;busy=true;el('load').disabled=true;el('notice').textContent='Đang xử lý...';el('sources').replaceChildren();el('rows').replaceChildren();
+async function load(propose,review){if(busy)return;if(!getSession()){showSession();return;}busy=true;el('load').disabled=true;el('notice').textContent='Đang xử lý...';el('sources').replaceChildren();el('rows').replaceChildren();
 try{if(review)await api(review);if(propose)await api({action:'propose',source:propose});const d=await api({action:'list'});
 for(const s of d.sources){const section=node('div','');section.append(node('p',s.question));const a=node('a','Xem nguồn chính thức');a.href=s.url;a.target='_blank';a.rel='noopener noreferrer';section.append(a);const b=node('button','Xác minh và tạo đề xuất chờ duyệt');b.type='button';b.addEventListener('click',()=>load(s.id));section.append(b);el('sources').append(section);}
 if(!d.rows.length)el('rows').append(node('p','Chưa có kiến thức được lưu.'));
@@ -17,7 +17,23 @@ if(r.status==='pending'||r.status==='approved'){
  if(r.status==='pending'){if(['faq','product','service'].includes(r.category)){const l=node('label','Ngày hết hiệu lực (tối đa 30 ngày)');const d=document.createElement('input');d.type='date';d.setAttribute('aria-label','Ngày hết hiệu lực');l.append(d);box.append(l);reviewBtn('approve','Phê duyệt phiên bản');}reviewBtn('reject','Từ chối');}else reviewBtn('revoke','Thu hồi kiến thức');}
 el('rows').append(box);}
 el('notice').textContent=propose?'Đã xử lý đề xuất. Không tự động duyệt.':'Đã đọc dữ liệu thực tế.';
-}catch(e){el('notice').textContent=e instanceof Error?e.message:'Không đọc được dữ liệu.';}finally{busy=false;el('load').disabled=false;}}
+}catch(e){el('notice').textContent=e instanceof Error?e.message:'Không đọc được dữ liệu.';}finally{busy=false;showSession();}}
 el('load').addEventListener('click',()=>load());
 
-el('retrieve').addEventListener('click',async()=>{const b=el('retrieve');b.disabled=true;el('results').textContent='Đang tra cứu...';try{const d=await api({action:'retrieve',query:'QR Vạn năng'});el('results').replaceChildren();if(!d.rows?.length)el('results').append(node('p','Chưa có tri thức đã duyệt và còn hiệu lực.'));for(const r of d.rows||[]){const p=node('p',r.question+' — '+r.answer+' · Phiên bản '+r.version);el('results').append(p);}}catch(e){el('results').textContent=e instanceof Error?e.message:'Không tra cứu được.';}finally{b.disabled=false;}});
+el('retrieve').addEventListener('click',async()=>{const b=el('retrieve');b.disabled=true;el('results').textContent='Đang tra cứu...';try{const d=await api({action:'retrieve',query:'QR Vạn năng'});el('results').replaceChildren();if(!d.rows?.length)el('results').append(node('p','Chưa có tri thức đã duyệt và còn hiệu lực.'));for(const r of d.rows||[]){const p=node('p',r.question+' — '+r.answer+' · Phiên bản '+r.version);el('results').append(p);}}catch(e){el('results').textContent=e instanceof Error?e.message:'Không tra cứu được.';}finally{showSession();}});
+
+function showSession(){
+ const signed=!!getSession();
+ el('login-panel').hidden=signed;el('logout').hidden=!signed;
+ el('load').disabled=!signed||busy;el('retrieve').disabled=!signed||busy;
+ if(!signed){el('sources').replaceChildren();el('rows').textContent='Chưa đăng nhập.';el('results').textContent='Chưa tra cứu.';el('notice').textContent='Đăng nhập trực tiếp tại đây để tiếp tục.';}
+}
+el('login').addEventListener('click',async()=>{
+ const b=el('login');b.disabled=true;el('login-notice').textContent='Đang xác thực...';
+ try{await login(el('email').value.trim(),el('password').value);el('password').value='';el('login-notice').textContent='';showSession();await load();}
+ catch(e){el('password').value='';el('login-notice').textContent=e instanceof Error?e.message:'Đăng nhập thất bại.';}
+ finally{b.disabled=false;}
+});
+el('logout').addEventListener('click',()=>{clearSession();showSession();});
+window.addEventListener('pageshow',()=>{showSession();});
+showSession();if(getSession())load();
