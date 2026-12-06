@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const client=readFileSync(new URL("../media-v39-policy.js",import.meta.url),"utf8");
-assert.equal(client,readFileSync(new URL("../supabase/functions/fanpage-media-v39/policy.js",import.meta.url),"utf8"));
+// Only the origin-specific bucket and item prefix may differ in V5.1.
+const server=readFileSync(new URL("../supabase/functions/fanpage-media-v39/policy.js",import.meta.url),"utf8");
+const legacy=client.split("\n").filter(l=>!l.startsWith("const V51_MEDIA=")).map(l=>l.startsWith("export const ORIGINALS=")?server.split("\n").find(s=>s.startsWith("export const ORIGINALS=")):l.startsWith(" if(asset.bucket===ORIGINALS)")?server.split("\n").find(s=>s.startsWith(" if(asset.bucket===ORIGINALS)")):l).join("\n");
+assert.equal(legacy,server);
 const {formatOf,requiresImage,validAsset,attachAsset,destinationFor,retryable,normalizedAssets,ORIGINALS,MAX_FILE}=await import("data:text/javascript;base64,"+Buffer.from(client).toString("base64"));
 const id="11111111-2222-4333-8444-555555555555",other="99999999-2222-4333-8444-555555555555",hash="a".repeat(64);
 const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=","base64"));
@@ -29,3 +32,13 @@ assert.equal(retryable({status:429}),true);
 assert.equal(retryable({status:403}),false);
 assert.equal(normalizedAssets(JSON.stringify(JSON.stringify([a]))).length,1);
 console.log("PASS: 23 original media policy assertions");
+globalThis.location={origin:"https://deploy-preview-4--tpbank-ai-fanpage-manager.netlify.app"};
+const preview=await import("data:text/javascript;base64,"+Buffer.from(client+"\n// isolated test").toString("base64"));
+assert.equal(preview.ORIGINALS,"fanpage-v51-preview-media");
+const isolated={...a,bucket:preview.ORIGINALS,path:id+"/"+hash+".png"};
+assert.equal(preview.validAsset(id,isolated),true);
+assert.equal(preview.validAsset(other,isolated),false);
+assert.equal(preview.validAsset(id,{...isolated,path:hash+".png"}),false);
+assert.equal(preview.validAsset(id,a),false);
+delete globalThis.location;
+console.log("PASS: 5 isolated media path assertions");
