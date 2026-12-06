@@ -118,6 +118,8 @@ class TestWorkspace(unittest.TestCase):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="preflight":return ok({"mode":"preview_read_only","ready":True,"errors":[],"review_exception":True,"confirmed":False,"live_enabled":False,"remote":"clear","images_verified":1,"images_expected":1,"sent":False})
             return ok({"error":"not allowed"},403)
+        if url.endswith("/fanpage-care-v1-prod-status"):
+            return ok({"mode":"isolated_read_only","faq_live":{"enabled":True,"messenger_effective":True,"comment_effective":False,"stats":[{"state":"sent","n":2},{"state":"handoff","n":1}]},"knowledge":{"effective":6}})
         if url.endswith("/fanpage-care-v37"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="schedule_diagnostics":return ok({"verified":True,"has_more":False,"items":[],"read_only":True})
@@ -316,6 +318,12 @@ class TestWorkspace(unittest.TestCase):
         self.select("6");self.page.locator('[data-lifecycle="restore_post"]').click();self.page.fill("#lifecycle-reason","QA khôi phục");self.page.click("#lifecycle-confirm")
         expect(self.page.locator('#list [data-id="6"]')).to_have_count(0)
         self.assertEqual(self.items[-1]["status"],"draft");self.assertEqual(self.items[-1]["body"],"Synthetic content");self.assertEqual(len(self.items[-1]["media_assets"]),1)
+    def test_live_care_displays_effective_state(self):
+        self.live_test=True;self.login();self.tab("care")
+        expect(self.page.locator("#care-status")).to_contain_text("Messenger BẬT")
+        expect(self.page.locator("#care-status")).to_contain_text("Bình luận TẮT")
+        expect(self.page.locator("#auto-status")).to_contain_text("Messenger BẬT")
+        expect(self.page.locator("#care-summary")).to_contain_text("Meta xác nhận gửi")
     def test_care_knowledge_and_synthetic_only(self):
         self.login();self.tab("care")
         expect(self.page.locator("#care-status")).to_contain_text("Tự trả lời: TẮT")
