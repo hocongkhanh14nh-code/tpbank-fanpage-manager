@@ -232,16 +232,17 @@ async function rawApi(action, payload = {}, url = FN_URL) {
 }
 
 const readCache = new Map(), readPending = new Map();
-let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0;
+let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0,v51Writes=0;
+const v51Channel=ISOLATED_V51&&typeof BroadcastChannel!=="undefined"?new BroadcastChannel("v51-isolated-changes"):null;
 function invalidateReads() { dataEpoch++; readCache.clear(); readPending.clear(); }
 async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
     const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
-    if(changes)invalidateReads();
+    if(changes){invalidateReads();v51Writes++;}
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
-    finally {if(changes){invalidateReads();if(state.view==="relaunch"&&state.session)void relaunch.load();}}
+    finally {if(changes){v51Writes=Math.max(0,v51Writes-1);invalidateReads();v51Channel?.postMessage("refresh");if(state.view==="relaunch"&&state.session)void relaunch.load();}}
   }
   const key=action+":"+JSON.stringify(payload), cached=readCache.get(key), generation=dataEpoch;
   if(cached&&Date.now()-cached.at<20000)return cached.result;
@@ -357,7 +358,7 @@ function canManageReviewers(){return role()==="owner"&&state.me?.owner_v36?.mana
 const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
   complianceOf, str, statusLabels: STATUS, canEdit: () => canSubmit(),
-  openInReview: (id) => openInReview(id),
+  openInReview: (id) => openInReview(id),isolatedPreview:ISOLATED_V51,
   renderCalendarImages: (item) => renderImagePreview(item,parseMeta(item.metadata)),
   calendarImageCount: (item) => mediaAssets(item).filter(a=>validAsset(item.id,a)).length,
   calendarMediaEditor: (item,onItem,onFinish) => batchMediaPanel({el,items:[item],selectedId:item.id,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:updated=>{mergeItem(updated);onItem(updated);},onFinish}),
@@ -727,7 +728,7 @@ const LEGACY_MEDIA_MANIFEST = [{"index":1,"id":"b9b8443a-c15f-414a-a48b-62d15edf
 function mediaCall(action,payload={}){return api(action,payload,MEDIA_V39_URL);}
 function renderBatchImages(items,selectedId=null){return batchMediaPanel({el,items,selectedId,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:mergeItem,onFinish:({ok,failed})=>{toast("Đã kiểm tra "+ok+" ảnh"+(failed?"; còn "+failed+" ảnh lỗi":" hiển thị OK")+".");if(!failed&&selectedId)refresh();}});}
 function renderMediaImport() {
-  if (!["owner","admin"].includes(state.me?.member?.role)) return null;
+  if (ISOLATED_V51||!["owner","admin"].includes(state.me?.member?.role)) return null;
   const status = el("p", { class: "hint", role: "status", text: "" });
   const input = el("input", { type: "file", accept: ".json,application/json", hidden: true });
   const button = el("button", { class: "btn btn-ghost", type: "button", text: "Đồng bộ bộ 6 ảnh", onclick: () => input.click() });
@@ -1034,24 +1035,25 @@ watchNetwork();
 watchActivity();
 let v51SyncBusy=false;
 async function syncVisible(){
- if(v51SyncBusy||!state.session||!state.me||!navigator.onLine||document.hidden||readPending.size||state.loading)return;
+ if(v51SyncBusy||v51Writes||!state.session||!state.me||!navigator.onLine||document.hidden||readPending.size||state.loading)return;
  const view=state.view,epoch=sessionEpoch,filter=state.filter,seq=refreshSeq;
  if(!["relaunch","calendar","content","review","posts"].includes(view))return;
  // The foreground polling path is read-only; don't replace open editors or in-flight actions.
- if(view==="calendar"&&!document.getElementById("cal-drawer-host")?.hidden)return;
- if(sharedReview(view)&&(!document.getElementById("draft-create")?.hidden||state.selectedId))return;
+ if(!ISOLATED_V51&&view==="calendar"&&!document.getElementById("cal-drawer-host")?.hidden)return;
+ if(!ISOLATED_V51&&sharedReview(view)&&(!document.getElementById("draft-create")?.hidden||state.selectedId))return;
  v51SyncBusy=true;
  try{
+   if(ISOLATED_V51)invalidateReads();
    if(view==="relaunch"){await relaunch.load();return;}
    if(view==="calendar"){await calendar.sync();return;}
    const list=await api("list_content",filter?{status:filter}:{});
-   if(epoch!==sessionEpoch||view!==state.view||filter!==state.filter||seq!==refreshSeq||state.selectedId||!document.getElementById("draft-create")?.hidden)return;
+   if(epoch!==sessionEpoch||view!==state.view||filter!==state.filter||seq!==refreshSeq||v51Writes||(!ISOLATED_V51&&(state.selectedId||!document.getElementById("draft-create")?.hidden)))return;
    const next=Array.isArray(list.items)?list.items:[],fingerprint=rows=>JSON.stringify(rows.map(i=>[i.id,i.updated_at,i.scheduled_at,i.status,i.title]));
-   if(fingerprint(next)!==fingerprint(state.items)){state.items=next;renderList();}
+   if(fingerprint(next)!==fingerprint(state.items)){const prev=state.items.find(i=>i.id===state.selectedId);state.items=next;renderList();if(ISOLATED_V51&&state.selectedId){const editing=document.getElementById("draft-title")?.closest(".confirm")?.hidden===false;const updated=next.find(i=>i.id===state.selectedId);if(editing&&prev?.updated_at!==updated?.updated_at){const form=document.getElementById("draft-title")?.closest(".confirm");if(form&&!form.querySelector(".v51-sync-warning"))form.prepend(el("p",{class:"note note-WARNING v51-sync-warning",text:"Bài đã đổi trên thiết bị khác. Nội dung bạn đang sửa được giữ lại; lưu sẽ kiểm tra phiên bản."}));}else if(!editing){if(!updated)state.selectedId=null;renderDetail();}}}
  }catch(e){/* Keep visible data; existing explicit refresh remains available. */}
  finally{v51SyncBusy=false;}
 }
-window.addEventListener("online",()=>void syncVisible());document.addEventListener("visibilitychange",()=>void syncVisible());setInterval(()=>void syncVisible(),45000);
+window.addEventListener("online",()=>void syncVisible());document.addEventListener("visibilitychange",()=>void syncVisible());setInterval(()=>void syncVisible(),ISOLATED_V51?12000:45000);v51Channel?.addEventListener("message",e=>{if(e.data==="refresh")void syncVisible();});
 state.session = loadSession();
 if (state.session && idleExpired()) {
   signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
