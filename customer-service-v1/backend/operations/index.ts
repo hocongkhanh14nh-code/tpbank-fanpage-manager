@@ -86,9 +86,9 @@ Deno.serve(async(req)=>{
     if(!row)throw Error("DUPLICATE");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
    }
    if(b.action==="doc_review"){
-    const [doc]=await tx`select * from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for update`;
+    const [doc]=await tx`select *,valid_until::text as until_text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for update`;
     if(!doc||doc.text_sha!==b.text_sha)throw Error("LOCKED");
-    if(b.op==="approve"&&doc.status==="pending"&&String(doc.valid_until).slice(0,10)>=day()){
+    if(b.op==="approve"&&doc.status==="pending"&&doc.until_text>=day()){
      await tx`update fanpage_care_v1.documents set status='approved',approved_by=${uid}::uuid,approved_at=now() where id=${doc.id}::uuid`;
     }else if(b.op==="reject"&&doc.status==="pending")await tx`update fanpage_care_v1.documents set status='rejected' where id=${doc.id}::uuid`;
     else if(b.op==="revoke"&&doc.status==="approved"){
