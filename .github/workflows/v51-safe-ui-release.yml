@@ -1,0 +1,33 @@
+name: Safe V5.1 UI production release QA
+on:
+  push:
+    branches: ["release/v51-safe-ui-null-cleanup"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax
+        run: for f in *.js; do node --input-type=module --check < "$f"; done
+      - name: Policy regression
+        run: |
+          for f in owner_v36_policy care_v37_policy webhook_v38 media_v39 automation_v40 publishing_v43 publishing_v44 publishing_v45; do node "tests/$f.mjs"; done
+      - name: Browser setup
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Existing and production UI tests (all API calls intercepted)
+        run: |
+          python -m http.server 4173 --bind 127.0.0.1 > "$RUNNER_TEMP/ui-http.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          python tests/workspace_v34_regression.py
