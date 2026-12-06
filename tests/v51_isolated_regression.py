@@ -194,4 +194,45 @@ class V51(unittest.TestCase):
   expect(root).to_contain_text("Không gọi AI")
   self.assertFalse(any(b["action"] in ("create_draft","ai_marketing_review") for b in self.calls))
 
+
+ def test_pdf_local_extraction_and_rejects(self):
+  # Minimal, self-contained PDF fixtures with a valid xref, no external fonts or files.
+  def pdf(streams):
+   objects=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Count '+str(len(streams)).encode()+b' /Kids ['+b' '.join(str(4+2*i).encode()+b' 0 R' for i in range(len(streams)))+b'] >>',b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+   for i,stream in enumerate(streams):
+    objects.append(b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+str(5+2*i).encode()+b' 0 R >>')
+    objects.append(b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'\nendstream')
+   out=bytearray(b'%PDF-1.4\n');offsets=[]
+   for i,obj in enumerate(objects,1):
+    offsets.append(len(out));out+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+   xref=len(out);out+=b'xref\n0 '+str(len(objects)+1).encode()+b'\n0000000000 65535 f \n'
+   for off in offsets:out+=f'{off:010d} 00000 n \n'.encode()
+   out+=b'trailer\n<< /Size '+str(len(objects)+1).encode()+b' /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n';return bytes(out)
+  text1=b'BT /F1 12 Tf 50 700 Td (QR test - condition applies.) Tj ET'
+  text2=b'BT /F1 12 Tf 50 700 Td (Second page: staff verification.) Tj ET'
+  source=pdf([text1,text2])
+  self.login();self.tab("ai")
+  def extract(data):
+   return self.page.evaluate("""async data=>{const {extractKbText}=await import('/v51-kb-extract.js');return await extractKbText(new File([new Uint8Array(data)],'qa.pdf'));}""",list(data))
+  result=extract(source)
+  self.assertIn("[Trang 1]",result);self.assertIn("QR test - condition applies.",result)
+  self.assertIn("[Trang 2]",result);self.assertIn("Second page: staff verification.",result)
+  with self.assertRaisesRegex(Exception,"Trang 2"):extract(pdf([text1,b'']))
+  with self.assertRaisesRegex(Exception,"50 trang"):extract(pdf([text1]*51))
+  with self.assertRaises(Exception):extract(b"fake pdf")
+  root=self.page.locator("#v51-kb-server")
+  root.get_by_label("Nguồn tài liệu",exact=True).fill("https://tpb.vn/")
+  root.get_by_label("Nhóm sản phẩm",exact=True).fill("QR")
+  root.get_by_label("Có hiệu lực từ",exact=True).fill((datetime.now(timezone.utc)-timedelta(days=2)).date().isoformat())
+  root.get_by_label("Hết hiệu lực",exact=True).fill((datetime.now(timezone.utc)+timedelta(days=10)).date().isoformat())
+  root.get_by_label("Phân loại tài liệu").select_option("public")
+  root.locator("#kb-v51-consent").check()
+  root.get_by_label("Chọn tệp TXT hoặc CSV, Word DOCX, Excel XLSX hoặc PDF").set_input_files({"name":"qa.pdf","mimeType":"application/pdf","buffer":source})
+  root.get_by_role("button",name="Tải tài liệu vào kho Preview").click()
+  expect(root).to_contain_text("qa.pdf · V1",timeout=35000)
+  upload=next(b for b in self.calls if b["action"]=="kb_upload")
+  self.assertIn("QR test - condition applies.",upload["content"]);self.assertIn("Second page: staff verification.",upload["content"])
+  self.assertNotIn("base64",upload)
+  self.assertFalse(any(b["action"] in ("ai_marketing_review","ai_kb_answer") for b in self.calls))
+
 if __name__=="__main__":unittest.main(verbosity=2)
