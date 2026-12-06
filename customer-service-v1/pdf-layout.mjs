@@ -26,3 +26,21 @@ export function pageGeometry(items,viewport,page){
 // a separate verified cell-mapping workflow is available.
 export function requiresStructuredReview(format,category){return format==='pdf'&&['loan_rate','loan_duration','deposit_rate','promo_rate','installment','fee'].includes(category);}
 export function sourceHashMatches(a,b){return typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&a===b;}
+
+// The operator selects original fragments. We retain the source positions rather
+// than invent labels or infer missing cells. Still NOT an approved rate.
+export function cellEvidence(page,selection){
+ if(!page||!Array.isArray(page.fragments)||!selection||!Number.isInteger(selection.value)||!Array.isArray(selection.row)||!Array.isArray(selection.column)||!Array.isArray(selection.conditions))return null;
+ const {value,row,column,conditions}=selection;
+ if(row.length<1||row.length>12||column.length<1||column.length>12||conditions.length<1||conditions.length>30)return null;
+ const ids=[value,...row,...column,...conditions];
+ if(new Set(ids).size!==ids.length||ids.some(i=>!Number.isInteger(i)||i<0||i>=page.fragments.length))return null;
+ const f=page.fragments[value];
+ if(typeof f.text!=='string'||!/^\d{1,2}(?:[.,]\d{1,4})?\s*%?$/.test(f.text.trim()))return null;
+ const n=Number(f.text.trim().replace('%','').replace(',','.'));
+ if(!Number.isFinite(n)||n<0||n>100)return null;
+ const pick=arr=>arr.map(i=>({index:i,...page.fragments[i]}));
+ const out={page:page.page,value:{index:value,...f},row:pick(row),column:pick(column),conditions:pick(conditions),source_conflict:true,review_only:true};
+ if(JSON.stringify(out).length>12000)return null;
+ return out;
+}
