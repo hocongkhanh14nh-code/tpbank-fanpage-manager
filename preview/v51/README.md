@@ -12,3 +12,6 @@ Tested code: 39b2d4f074665c245ce8213f3a29060d5817fbef; CI: https://github.com/ho
 
 ## Shared Groq Free-first Preview
 Verified code commit: db5fa0fd9d644ecff6a4b6dff75065491289924e; CI https://github.com/hocongkhanh14nh-code/tpbank-fanpage-manager/actions/runs/47600431384. The owner must attest current Groq Free, dedicated key, retention and no-upgrade conditions in Preview 4; expiry is 12 hours and the server binds to the key fingerprint. No paid fallback; 429/provider errors trigger shared cooldown. The 150000 VND ledger retains a conservative 1000 VND reservation per accepted inference until independently reconciled, and the prior 5000 VND probe reservation is retained. This is not a provider hard-cap guarantee; plan changes outside the application invalidate the assumptions. No new inference or production release. This documentation commit triggers only the authorized Deploy Preview.
+
+## Real inference smoke entry and source-preservation fix
+Verified commit b5a661f5ed4ff76027f853a5ac8ae7c2bb49d685. CI 47602791359: 33 AI policy assertions, 19 legacy and 9 isolated mocked browser tests passed. Both sandbox APIs v10 preserve source conditions. Real V5.1 inference remains untested until an authenticated Owner clicks the synthetic smoke test. No real Facebook calls, no paid upgrade, no Production release.
