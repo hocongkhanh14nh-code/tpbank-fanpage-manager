@@ -457,7 +457,7 @@ function renderShell() {
     },
     text: "Cài ứng dụng",
   });
-  const header = el("header", { class: "topbar" },
+  const header = el("header", { class: ISOLATED_V51?"topbar v51-topbar":"topbar" },
     el("div", { class: "brand-lockup" },
       el("img", {
         class: "tpbank-official-logo",
@@ -468,7 +468,7 @@ function renderShell() {
       }),
       el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V5.1" }))),
     el("span", { class: "env v51-env", title: "Môi trường "+CONFIG.environment, text: CONFIG.environment }),
-    ISOLATED_V51?el("small",{id:"v51-sync-state",class:"hint",text:"Đồng bộ dự phòng"}):null,
+    ISOLATED_V51?el("small",{id:"v51-sync-state",hidden:true,"aria-hidden":"true",text:"Đồng bộ dự phòng"}):null,
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
       el("div", { text: member.display_name || state.me?.user?.email || "" }),
