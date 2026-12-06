@@ -81,3 +81,6 @@ $('acceptance-run').addEventListener('click',()=>run(async()=>{
  if(getSession())notice('Nghiệm thu đọc dữ liệu: '+pass+' PASS · '+fail+' FAIL · '+blocked+' chưa đủ dữ liệu. Không gọi AI hoặc gửi tin. Không phải nghiệm thu Production.');
  }finally{b.disabled=false;}
 }));
+
+$('official-until').value=dateVN();
+$('official-import').addEventListener('click',()=>run(async()=>{const until=$('official-until').value;if(!owner||!validDay(until)||until<dateVN())throw Error('Chọn ngày rà soát hợp lệ.');if(!confirm('Xác nhận được phép lưu tài liệu công khai này để đối chiếu trên Preview? Không phê duyệt lãi suất, không gửi khách hàng.')){notice('Đã hủy.');return;}await api('doc_official',{valid_until:until,confirm:true});await refresh();notice('Đã trích xuất PDF chính thức và lưu chờ duyệt. Cần đối chiếu bảng và điều kiện trước phê duyệt.');}));
