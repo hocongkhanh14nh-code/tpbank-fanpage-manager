@@ -113,9 +113,16 @@ Deno.serve(async(req:Request)=>{
  try{
  const raw=await req.text();if(raw.length>12000)return reply(413,{error:"Yêu cầu quá lớn"});let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID")}
  if(["tick","probe"].includes(b?.action)){
-  const secret=req.headers.get("x-publish-worker")||"";if(origin||!(/^[0-9a-f]{64}$/.test(secret)))return reply(403,{error:"Forbidden"});
-  const [v]=await sql()`SELECT EXISTS(SELECT 1 FROM vault.decrypted_secrets WHERE name='fanpage_publish_v45_worker' AND extensions.digest(decrypted_secret,'sha256')=extensions.digest(${secret},'sha256')) AS valid`;
-  if(v?.valid!==true)return reply(403,{error:"Forbidden"});
+  const sig=req.headers.get("x-publish-signature")||"";
+  if(origin||!UUID.test(b.nonce||"")||!Number.isSafeInteger(b.ts)||Math.abs(Math.floor(Date.now()/1000)-b.ts)>120||!(/^[0-9a-f]{64}$/.test(sig)))return reply(403,{error:"Forbidden"});
+  const valid=await sql().begin(async(tx:any)=>{
+   const msg=b.action+":"+b.ts+":"+b.nonce;
+   const [v]=await tx`SELECT EXISTS(SELECT 1 FROM vault.decrypted_secrets WHERE name='fanpage_publish_v45_worker' AND encode(extensions.hmac(${msg},decrypted_secret,'sha256'),'hex')=${sig}) AS valid`;
+   if(v?.valid!==true)return false;
+   await tx`DELETE FROM fanpage_publish_v45.worker_nonces WHERE expires_at<now()`;
+   const [n]=await tx`INSERT INTO fanpage_publish_v45.worker_nonces(nonce,expires_at) VALUES(${b.nonce}::uuid,now()+interval '5 minutes') ON CONFLICT DO NOTHING RETURNING nonce`;return !!n;
+  });
+  if(!valid)return reply(403,{error:"Forbidden"});
   if(b.action==="probe"){const sa=await secretAccount(),provider=createProvider({page:PAGE,token:sa.token,version:VERSION,environment:"production",writeEnabled:false});const result=await provider.preflight({message:"QA-read-only-"+crypto.randomUUID(),at:Math.floor(Date.now()/1000)+86400});return reply(200,{result:result.state,read_only:true});}
   return reply(200,{result:await tick()});
  }
