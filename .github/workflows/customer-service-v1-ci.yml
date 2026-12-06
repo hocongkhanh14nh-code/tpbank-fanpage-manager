@@ -35,7 +35,7 @@ jobs:
           node --experimental-strip-types --check customer-service-v1/backend/meta-test/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/knowledge/index.ts
-          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs
+          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs
 
   production-ui-regression:
     runs-on: ubuntu-24.04
@@ -64,3 +64,4 @@ jobs:
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
           python tests/workspace_v34_regression.py
           python tests/care_preview_browser.py
+          python tests/care_production_browser.py

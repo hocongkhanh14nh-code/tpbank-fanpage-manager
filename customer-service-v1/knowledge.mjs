@@ -1,10 +1,11 @@
+import {allowedOrigin,isProduction,endpoint,renderEnvironment} from './environment.mjs';
 import {CONFIG} from '../config.js';
 import {getSession,requireSession,clearSession,login} from './preview-auth.mjs';
 const el=id=>document.getElementById(id);
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
-async function api(body,endpoint='fanpage-care-v1-knowledge'){if(location.origin!=='https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app')throw Error('Chỉ sử dụng Preview 5.');
+async function api(body,kind='fanpage-care-v1-knowledge'){if(!allowedOrigin(location.origin))throw Error('Môi trường không được hỗ trợ.');
 const s=requireSession();
-const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/'+endpoint,{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(30000)});
+const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/'+endpoint(kind.replace(/^fanpage-care-v1-/,'')),{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(30000)});
 if(r.status===401){clearSession();showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
 function renderDraft(result,d,r){
  if(d.sent!==false||d.review_required!==true||typeof d.draft!=='string'||d.source?.id!==r.id||Number(d.source?.version)!==Number(r.version)||!['ai_exact_source','approved_source_fallback'].includes(d.quality))throw Error('Không xác nhận được nguồn hoặc kiểm duyệt bản nháp.');
@@ -41,7 +42,7 @@ if(r.status==='approved'&&['faq','product','service'].includes(r.category)){
  history.addEventListener('click',async()=>{if(busy)return;busy=true;history.disabled=true;try{const d=await api({action:'draft_history',id:r.id,hash:r.source_hash},'fanpage-care-v1-provider');if(!d.found){result.textContent='Chưa có bản nháp còn đủ điều kiện.';return;}renderDraft(result,d,r);}catch(e){result.textContent=e instanceof Error?e.message:'Không đọc được bản nháp.';}finally{busy=false;history.disabled=r.draft_eligible!==true;showSession();}});
  const feedback=node('select','');feedback.setAttribute('aria-label','Đánh giá kiến thức');for(const [value,label] of [['','Chọn nhận xét'],['correct','Đúng theo nguồn'],['missing_condition','Thiếu điều kiện'],['wrong_product','Không đúng sản phẩm'],['outdated_source','Nguồn cần cập nhật'],['unclear','Chưa rõ ràng'],['needs_human_review','Cần người có thẩm quyền rà soát']]){const opt=node('option',label);opt.value=value;feedback.append(opt);}
  const fb=node('button','Gửi đánh giá nghiệp vụ');fb.type='button';const status=node('p','Không nhập nội dung khách hàng.');status.setAttribute('role','status');fb.addEventListener('click',async()=>{if(busy||!feedback.value)return;busy=true;fb.disabled=true;try{const d=await api({action:'feedback',id:r.id,hash:r.source_hash,reason:feedback.value,confirm:true});if(d.saved!==true||d.sent!==false||d.external_calls!==0)throw Error('Chưa xác nhận lưu phản hồi.');status.textContent=d.reused?'Đánh giá này đã được lưu hôm nay.':'Đã ghi nhận đánh giá; phản hồi lỗi được chuyển sang đề xuất rà soát.';}catch(e){status.textContent=e instanceof Error?e.message:'Chưa lưu được.';}finally{busy=false;fb.disabled=false;showSession();}});
- box.append(b,history,result,feedback,fb,status);
+ if(!isProduction())box.append(b);box.append(history,result,feedback,fb,status);
 }
 el('rows').append(box);}
 el('notice').textContent=propose?'Đã xử lý đề xuất. Không tự động duyệt.':'Đã đọc dữ liệu thực tế.';
@@ -70,3 +71,5 @@ showSession();if(getSession())load();
 const routeLabels={faq:'FAQ đã duyệt',review:'Cần kiểm duyệt / bổ sung tri thức',policy_review:'Bắt buộc kiểm duyệt chính sách',urgent:'Ưu tiên hỗ trợ khẩn cấp',handoff:'Chuyển hỗ trợ an toàn',lead_review:'Cần xác nhận đồng ý và chuyển RBO'};
 const routeReasons={approved_exact_text:'Khớp chính xác với nguồn đã duyệt',ambiguous_sources:'Nhiều nguồn trùng khớp, chưa chọn câu trả lời',lexical_candidates_only:'Chỉ tìm thấy nguồn tương tự về từ khóa',bilingual_concept_candidates:'Gợi ý theo nhóm ý định Việt–Anh, cần người duyệt',knowledge_gap:'Chưa có nguồn đủ điều kiện',mandatory_human_review:'Chưa được tự trả lời thông tin chính sách nhạy cảm',official_support_handoff:'Không bán chéo; cần hướng dẫn kênh hỗ trợ chính thức',consent_and_rbo_review:'Chưa được chuyển khi chưa có sự đồng ý',privacy_or_personalized:'Không đưa dữ liệu nhạy cảm vào AI'};
 el('route-run').addEventListener('click',async()=>{if(busy)return;busy=true;showSession();const out=el('route-result');out.textContent='Đang kiểm tra...';try{const d=await api({action:'route',query:el('route-query').value});if(d.sent!==false||d.external_calls!==0||d.review_required!==true)throw Error('Phản hồi định tuyến không hợp lệ.');out.textContent=(routeLabels[d.route]||'Cần kiểm duyệt')+' — '+(routeReasons[d.reason]||d.reason)+(d.answer?' · '+d.answer:'')+(d.source?' · Nguồn phiên bản '+d.source.version:'')+(d.candidates?.length?' · '+d.candidates.map(c=>c.question).join('; '):'')+' · Không gửi tin, không gọi AI.';}catch(e){out.textContent=e instanceof Error?e.message:'Không kiểm tra được.';}finally{busy=false;showSession();}});
+
+renderEnvironment();
