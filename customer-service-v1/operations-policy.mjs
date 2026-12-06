@@ -17,6 +17,7 @@ export function sparseSimilarity(a,b){
 }
 export function evidence(query,docs,day){
  if(!safeText(query,200)||!validDay(day)||!Array.isArray(docs)||docs.length>200||['urgent','sensitive','injection','personalized','restricted','lead','unknown'].includes(classify(query)))return {mode:'review',hits:[],sent:false};
+ if(docs.reduce((n,d)=>n+(typeof d?.content==='string'?d.content.length:0),0)>1500000)return {mode:'review',reason:'index_size_limit',hits:[],sent:false};
  const q=tokens(query),cq=conceptKeys(query),hits=[];
  for(const d of docs){if(d.status!=='approved'||!d.approved_by||!validDay(d.valid_from)||!validDay(d.valid_until)||d.valid_from>day||d.valid_until<day||POLICIES.includes(d.category)||!officialUrl(d.source_url)||!safeText(d.content))continue;
  for(const para of d.content.split(/\n+/).filter(Boolean).slice(0,1000)){const p=tokens(para),lex=[...q].filter(t=>p.has(t)).length/Math.max(1,q.size),sem=cq.filter(x=>conceptKeys(para+' '+d.name).includes(x)).length/Math.max(1,cq.length);const sparse=sparseSimilarity(query,d.name+' '+para);if(lex>=0.5||sem>0||sparse>=0.42)hits.push({id:d.id,name:d.name,source:d.source_url,excerpt:para.slice(0,700),lexical_score:lex,concept_score:sem,sparse_score:sparse,score:0.45*lex+0.30*sem+0.25*sparse});}}
