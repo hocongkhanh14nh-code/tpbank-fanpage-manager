@@ -143,8 +143,8 @@ Deno.serve(async(req)=>{
    const result=await db.begin(async(tx)=>{
     await tx`SELECT id FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
     const [current]=await tx`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${prepared.sourceId}::uuid AND source_hash=${prepared.sourceHash} FOR SHARE`;
-    const safe=validateDraft(answer)&&current?.version===prepared.sourceVersion?preserveApprovedDraft(answer,current):null;
-    await tx`UPDATE fanpage_care_v1.public_drafts SET state=${safe?"complete":"blocked"},draft=${safe?answer:null},finished_at=now() WHERE request_id=${requestId}::uuid AND state='reserved'`;
+    const safe=current?.version===prepared.sourceVersion?preserveApprovedDraft(answer,current):null;
+    await tx`UPDATE fanpage_care_v1.public_drafts SET state=${safe?"complete":"blocked"},draft=${safe?safe.draft:null},finished_at=now() WHERE request_id=${requestId}::uuid AND state='reserved'`;
     if(safe?.quality==="approved_source_fallback"){
      await tx`INSERT INTO fanpage_care_v1.audit(action,actor,entity,reason_code) VALUES('draft_quality_fallback',${user.id}::uuid,${requestId}::uuid,'approved_text_not_preserved')`;
      if(!await tx`SELECT id FROM fanpage_care_v1.learning_proposals WHERE source_id=${current.id}::uuid AND reason_code='approved_text_not_preserved' AND status='pending'`.then(rows=>rows.length))await tx`INSERT INTO fanpage_care_v1.learning_proposals(category,source_id,reason_code) VALUES(${current.category},${current.id}::uuid,'approved_text_not_preserved')`;
