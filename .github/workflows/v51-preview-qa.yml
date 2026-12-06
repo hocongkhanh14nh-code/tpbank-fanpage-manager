@@ -57,6 +57,8 @@ jobs:
           assert.equal(retrieve([d],'vay mua nhà','2026-12-06').status,'handoff');
           console.log('22 logic assertions passed');
           JS
+      - name: V5.1 realtime protocol (mock socket)
+        run: node tests/v51-realtime.mjs
       - name: V5.1 evidence gate (synthetic fixtures)
         run: node tests/v51-qa.mjs
       - name: Existing regression policy tests (local mocks only)
