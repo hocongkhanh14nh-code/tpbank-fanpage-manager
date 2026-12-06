@@ -57,6 +57,8 @@ jobs:
           assert.equal(retrieve([d],'vay mua nhà','2026-12-06').status,'handoff');
           console.log('22 logic assertions passed');
           JS
+      - name: V5.1 evidence gate (synthetic fixtures)
+        run: node tests/v51-qa.mjs
       - name: Existing regression policy tests (local mocks only)
         run: |
           for f in owner_v36_policy care_v37_policy webhook_v38 media_v39 automation_v40 publishing_v43 publishing_v44 publishing_v45; do node "tests/$f.mjs"; done
