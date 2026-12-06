@@ -231,7 +231,7 @@ export function createCalendar(deps) {
     if(item.status==="approved"&&nextIso===null){toast("Hãy mở bài và dùng Hủy lịch đăng để kiểm tra lịch Facebook.");await openInReview(id);return;}
     item.scheduled_at = nextIso; render(); // cập nhật ngay trên màn hình, lỗi thì trả lại
     try {
-      const res = await api("reschedule_content", { id, scheduled_at: nextIso });
+      const res = await api("reschedule_content", { id, scheduled_at: nextIso, ...(location.origin==="https://deploy-preview-7--tpbank-ai-fanpage-manager.netlify.app"?{expected_updated_at:item.updated_at}:{}) });
       merge(res.item); render();
       if (announce) {
         const label = nextIso ? `${vn(nextIso).hm} ${dm(vn(nextIso).key)}` : "chưa hẹn ngày";
@@ -340,11 +340,11 @@ export function createCalendar(deps) {
         let res;
         if (tc) {
           res = await api("save_content", {
-            id: item.id, title: titleIn.value.trim(), body: bodyIn.value.trim(), content_type: item.content_type || "post",
+            id: item.id, ...(location.origin==="https://deploy-preview-7--tpbank-ai-fanpage-manager.netlify.app"?{expected_updated_at:item.updated_at}:{}), title: titleIn.value.trim(), body: bodyIn.value.trim(), content_type: item.content_type || "post",
             tags: Array.isArray(item.tags) ? item.tags : [], scheduled_at: nextIso,
           });
         } else {
-          res = await api("reschedule_content", { id: item.id, scheduled_at: nextIso });
+          res = await api("reschedule_content", { id: item.id, scheduled_at: nextIso, ...(location.origin==="https://deploy-preview-7--tpbank-ai-fanpage-manager.netlify.app"?{expected_updated_at:item.updated_at}:{}) });
         }
         merge(res.item);
         cal.editingId = null; render();
@@ -368,7 +368,7 @@ export function createCalendar(deps) {
         if(noteIn.value.trim().length<3){error.textContent="Nhập lý do lưu trữ tối thiểu 3 ký tự.";error.hidden=false;return;}
         yes.disabled = true; no.disabled = true;
         try {
-          const res = await api("archive_content", { id: item.id, note: noteIn.value.trim() });
+          const res = await api("archive_content", { id: item.id, note: noteIn.value.trim(), ...(location.origin==="https://deploy-preview-7--tpbank-ai-fanpage-manager.netlify.app"?{expected_updated_at:item.updated_at}:{}) });
           merge(res.item); cal.editingId = null; render();
           toast(`Đã lưu trữ “${titleOf(item).slice(0, 40)}”. Owner có thể khôi phục tại chi tiết bài.`);
         } catch (err) {
