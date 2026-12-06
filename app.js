@@ -121,6 +121,8 @@ function complianceOf(item) {
   return { level: ["PASS", "WARNING", "FAIL"].includes(overall) ? overall : "NONE", data: c && typeof c === "object" ? c : null };
 }
 function str(value) { return typeof value === "string" ? value.trim() : (typeof value === "number" ? String(value) : ""); }
+// Presentation only: optional metadata placeholders are not content or validation errors.
+function optionalText(value){const t=str(value);return /^(?:null|undefined)$/i.test(t)?"":t;}
 
 /* ---------- Phiên đăng nhập ---------- */
 function loadSession() {
@@ -434,7 +436,7 @@ function renderShell() {
     },
     text: "Cài ứng dụng",
   });
-  const header = el("header", { class: "topbar" },
+  const header = el("header", { class: "topbar v51-topbar" },
     el("div", { class: "brand-lockup" },
       el("img", {
         class: "tpbank-official-logo",
@@ -443,11 +445,11 @@ function renderShell() {
         width: "104",
         decoding: "async",
       }),
-      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V4.0" }))),
+      el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V5.1 UI" }))),
     el("span", { class: "env", text: CONFIG.environment }),
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
-      el("div", { text: member.display_name || state.me?.user?.email || "" }),
+      el("div", { text: optionalText(member.display_name) || optionalText(state.me?.user?.email) }),
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
@@ -508,20 +510,20 @@ async function openInReview(id) {
   await showView("review",{keepFilter:true});
   if(state.selectedId===id)document.getElementById("layout")?.classList.add("show-detail");
 }
-function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:title}),el("p",{class:"hint",text:sub})),action);}
+function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:title}),sub?el("p",{class:"hint",text:sub}):null),action);}
 function mediaAssets(item){return normalizedAssets(item?.media_assets).filter(x=>x&&typeof x==="object"&&!Array.isArray(x));}
 function itemRow(item){return el("button",{class:"workspace-row",type:"button",onclick:()=>openInReview(item.id)},el("div",{class:"workspace-thumb",text:mediaAssets(item).length?"IMG":"TXT"}),el("div",{class:"workspace-grow"},el("strong",{text:str(item.title)||"(Chưa có tiêu đề)"}),el("small",{text:fmtDate(item.scheduled_at)})),el("span",{class:"badge st-"+item.status,text:STATUS[item.status]||item.status}));}
 function retryPanel(target,err,fn){target.replaceChildren(el("div",{class:"alert alert-error",role:"alert",text:err.message}),el("button",{class:"btn btn-ghost",type:"button",text:"Thử lại",onclick:()=>{invalidateReads();fn();}}));}
 async function renderOverview(){
   const target=document.getElementById("view-dashboard");const epoch=sessionEpoch;
-  target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến"),el("p",{class:"empty",text:"Đang tải dữ liệu…"}));
+  target.replaceChildren(viewHeading("Tổng quan",""),el("p",{class:"empty",text:"Đang tải dữ liệu…"}));
   try{
     const [dash,list]=await Promise.all([api("dashboard"),api("list_content")]);
     if(epoch!==sessionEpoch||state.view!=="dashboard"||!target.isConnected)return;
     const items=Array.isArray(list.items)?list.items:[],c=dash.counts||{};
-    const metric=(label,value,filter)=>el("button",{class:"workspace-metric",type:"button",onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),el("small",{text:"Dữ liệu hệ thống"}));
+    const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),null);
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
-    target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")})),
+    target.replaceChildren(viewHeading("Tổng quan",""),
       el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Tập trung vào bản nháp, hình ảnh và phê duyệt trước khi chuyển sang lịch đăng."})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
       el("div",{class:"workspace-metrics"},metric("Chờ duyệt",c.pending_approval,"pending_approval"),metric("Bản nháp",c.drafts,"draft"),metric("Đã duyệt",c.approved,"approved"),metric("Đã đăng",c.published,"published")),
       el("div",{class:"workspace-split"},el("div",{class:"workspace-card"},el("h3",{text:"Cần xử lý"}),pending.length?pending.map(itemRow):el("p",{class:"empty",text:"Không có bài chờ duyệt trong danh sách."})),el("div",{class:"workspace-card"},el("h3",{text:"Lịch dự kiến"}),upcoming.length?upcoming.map(itemRow):el("p",{class:"empty",text:"Chưa có lịch sắp tới trong danh sách."}))),
@@ -630,7 +632,7 @@ function renderCounts() {
   const box = document.getElementById("counts");
   if (!box) return;
   const c = state.counts ?? {};
-  const cell = (n, label) => el("div", { class: "count" }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
+  const cell = (n, label) => el("div", { class: "count v51-status-tile" }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
   box.replaceChildren(cell(c.pending_approval, "Chờ duyệt"), cell(c.drafts, "Nháp"), cell(c.approved, "Đã duyệt"), cell(c.published, "Đã đăng"));
 }
 
@@ -699,7 +701,7 @@ function renderList() {
 }
 
 function fact(label, value) {
-  const v = str(value);
+  const v = optionalText(value);
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
 }
 
@@ -797,7 +799,7 @@ function renderDetail() {
     class: "back", type: "button", text: "← Danh sách",
     onclick: () => { state.selectedId = null; layout?.classList.remove("show-detail"); renderList(); renderDetail(); },
   });
-  const complianceText = [str(c.data?.notes), c.data?.checked_at ? `Kiểm tra ngày ${str(c.data.checked_at)}` : ""].filter(Boolean).join(" · ");
+  const complianceText = [optionalText(c.data?.notes), optionalText(c.data?.checked_at) ? `Kiểm tra ngày ${optionalText(c.data.checked_at)}` : ""].filter(Boolean).join(" · ");
 
   box.replaceChildren(el("article", { class: "detail", "data-id": item.id },
     back,
@@ -820,10 +822,9 @@ function renderDetail() {
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
     el("div", { class: "section-title", text: "Kết quả tuân thủ" }),
     el("div", { class: `note note-${c.level}`, text: complianceText || (c.level === "NONE" ? "Bài chưa có kết quả kiểm tra tuân thủ. Owner có thể duyệt ngoại lệ nếu được backend cấp quyền." : COMPLIANCE[c.level]) }),
-    str(item.source_notes) ? el("div", { class: "section-title", text: "Nguồn xác minh" }) : null,
-    str(item.source_notes) ? el("div", { class: "sources", text: str(item.source_notes) }) : null,
+    optionalText(item.source_notes) ? el("details",{class:"v51-fold"},el("summary",{text:"Nguồn xác minh"}),el("div",{class:"sources",text:optionalText(item.source_notes)})):null,
     lastReview ? el("div", { class: "section-title", text: "Lần duyệt gần nhất" }) : null,
-    lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), str(lastReview.note)].filter(Boolean).join(" · ") }) : null,
+    lastReview ? el("div", { class: "note note-NONE", text: [STATUS[lastReview.action] || str(lastReview.action), fmtDate(lastReview.at), optionalText(lastReview.note)].filter(Boolean).join(" · ") }) : null,
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
