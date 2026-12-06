@@ -78,7 +78,7 @@ Deno.serve(async(req)=>{
    if(typeof body.query!=="string"||body.query.length>200||!body.query.trim())return reply(400,{error:"Câu hỏi không hợp lệ."});
    // Only public, reviewed, current knowledge; no model call or persistence of query.
    const rows=await db`SELECT id,version,category,question,answer,source_url,valid_until,ts_rank(to_tsvector('simple',question||' '||answer),plainto_tsquery('simple',${body.query})) AS score FROM fanpage_care_v1.knowledge WHERE visibility='public' AND status='approved' AND valid_from<=now() AND valid_until>now() AND scope->>'conditions_verified'='true' AND scope->>'general'='true' AND category IN ('faq','product','service') AND to_tsvector('simple',question||' '||answer) @@ plainto_tsquery('simple',${body.query}) ORDER BY score DESC LIMIT 5`;
-   return reply(200,{rows,mode:"lexical_only",sent:false});
+   return reply(200,{rows:rows.filter(r=>validateDraft(r.answer)),mode:"lexical_only",sent:false});
   }
   if(["approve","reject","revoke"].includes(body.action)){
    if(!uuid.test(body.id||"")||!(/^[a-f0-9]{64}$/).test(body.hash||"")||body.confirm!==true)return reply(400,{error:"Cần xác nhận đúng phiên bản."});

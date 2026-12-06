@@ -8,7 +8,7 @@ const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/'+endpoint,{method:'POST',
 if(r.status===401){clearSession();showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
 function renderDraft(result,d,r){
  if(d.sent!==false||d.review_required!==true||typeof d.draft!=='string'||d.source?.id!==r.id||Number(d.source?.version)!==Number(r.version)||!['ai_exact_source','approved_source_fallback'].includes(d.quality))throw Error('Không xác nhận được nguồn hoặc kiểm duyệt bản nháp.');
- const type=d.quality==='approved_source_fallback'?'AI chưa bảo toàn toàn bộ nội dung; dùng nguyên văn kiến thức đã duyệt':'Bản nháp Groq giữ nguyên nội dung đã duyệt';
+ const type=d.local_only===true?'Bản nháp dự phòng nguyên văn, không sử dụng mô hình':d.quality==='approved_source_fallback'?'AI chưa bảo toàn toàn bộ nội dung; dùng nguyên văn kiến thức đã duyệt':'Bản nháp Groq giữ nguyên nội dung đã duyệt';
  result.textContent=type+': '+d.draft+' · Nguồn: phiên bản '+d.source.version+' · Chờ duyệt · Chưa gửi · '+(d.cached?'Không gọi thêm AI, không giữ chỗ mới':'Giữ chỗ '+Number(d.reserved_vnd).toLocaleString('vi-VN')+' đ')+'.';
 }
 let busy=false;
