@@ -13,7 +13,7 @@ export function knowledgeServerPanel({el,call,canManage}){
  const source=el("input",{placeholder:"URL chính thức hoặc mã tài liệu nội bộ được phép","aria-label":"Nguồn tài liệu",maxlength:500});
  const group=el("input",{placeholder:"Nhóm sản phẩm","aria-label":"Nhóm sản phẩm",maxlength:80});
  const from=el("input",{type:"date",value:day(),"aria-label":"Có hiệu lực từ"}),until=el("input",{type:"date","aria-label":"Hết hiệu lực"});
- const file=el("input",{type:"file",multiple:true,"aria-label":"Chọn tệp TXT hoặc CSV, Word DOCX hoặc Excel XLSX"});
+ const file=el("input",{type:"file",multiple:true,"aria-label":"Chọn tệp TXT hoặc CSV, Word DOCX, Excel XLSX hoặc PDF"});
  const fileLabel=el("p",{class:"hint",role:"status",text:"Chưa chọn tệp"}),consent=el("input",{type:"checkbox",id:"kb-v51-consent"});
  const search=el("input",{type:"search",placeholder:"Tìm tài liệu","aria-label":"Tìm tài liệu"});
  const query=el("input",{type:"search",placeholder:"Nhập câu hỏi kiểm thử","aria-label":"Câu hỏi thử nghiệm",maxlength:300});
@@ -22,7 +22,7 @@ export function knowledgeServerPanel({el,call,canManage}){
  const clearResults=()=>{qSeq++;results.replaceChildren();};
  const setFiles=fs=>{if(!busy){selected=Array.from(fs||[]);fileLabel.textContent=selected.length?selected.length+" tệp: "+selected.map(f=>f.name).join(", "):"Chưa chọn tệp";}};
  file.addEventListener("change",()=>setFiles(file.files));
- const drop=el("div",{class:"v51-kb-drop"},el("p",{class:"hint",text:"Chọn hoặc kéo thả TXT/CSV UTF-8, DOCX, XLSX. Office tối đa 8 MiB; văn bản tối đa 200 KB."}),file,fileLabel);
+ const drop=el("div",{class:"v51-kb-drop"},el("p",{class:"hint",text:"Chọn hoặc kéo thả TXT/CSV UTF-8, DOCX, XLSX, PDF có lớp chữ. Tối đa 8 MiB; văn bản 200 KB. PDF tối đa 50 trang."}),file,fileLabel);
  drop.addEventListener("dragover",e=>e.preventDefault());drop.addEventListener("drop",e=>{e.preventDefault();setFiles(e.dataTransfer.files);});
  async function load(){const v=++seq;try{const r=await call("kb_list");if(v!==seq||!alive())return;docs=Array.isArray(r.items)?r.items:[];draw();}catch(e){if(v===seq&&alive())status.textContent=e.message;}}
  async function change(d,op,extra={}){
@@ -75,7 +75,7 @@ export function knowledgeServerPanel({el,call,canManage}){
   finally{busy=false;aiConsent.checked=false;aiConsent.disabled=false;aiBtn.disabled=true;}
  });
  audience.addEventListener("change",()=>{resetAi();aiConsent.disabled=audience.value!=="public";});query.addEventListener("input",resetAi);
- root.append(el("h3",{text:"Kho tri thức AI · Preview riêng"}),el("p",{class:"note note-WARNING",text:"Chỉ nhập tài liệu đã được ngân hàng cho phép lưu tại hạ tầng này. Không nhập hồ sơ khách hàng, thông tin định danh hoặc tài liệu mật. TXT/CSV và văn bản trích xuất từ DOCX/XLSX được lưu riêng theo tài khoản. Không tải bản gốc Office lên máy chủ; không chạy macro, công thức hoặc theo liên kết ngoài. Cần kiểm tra văn bản và giá trị ô trước khi duyệt. PDF/DOC/XLS/ảnh, OCR, truy xuất ngữ nghĩa và phản hồi AI thật chưa nghiệm thu."}),classification,source,group,el("label",{text:"Có hiệu lực từ"}),from,el("label",{text:"Hết hiệu lực"}),until,el("label",{class:"ack",for:"kb-v51-consent"},consent," Tôi xác nhận được phép lưu và xử lý tài liệu này tại kho Preview; không chứa dữ liệu bị cấm."),drop,upload,status,search,el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách",onclick:()=>{clearResults();void load();}}),list,el("h4",{text:"Thử nghiệm truy xuất có dẫn nguồn"}),audience,query,run,el("div",{class:"note note-NONE"},el("small",{text:"Chỉ dùng nguồn công khai còn hiệu lực. Không gửi tài liệu nội bộ; AI chỉ soạn nháp, không trả lời khách thật."}),el("label",{class:"ack",for:"kb-v51-ai-public"},aiConsent," Tôi xác nhận câu hỏi không có dữ liệu cá nhân hoặc nội bộ."),aiBtn),results);
+ root.append(el("h3",{text:"Kho tri thức AI · Preview riêng"}),el("p",{class:"note note-WARNING",text:"Chỉ nhập tài liệu đã được ngân hàng cho phép lưu tại hạ tầng này. Không nhập hồ sơ khách hàng, thông tin định danh hoặc tài liệu mật. TXT/CSV và văn bản trích xuất từ DOCX/XLSX/PDF được lưu riêng theo tài khoản. Không tải bản gốc Office/PDF lên máy chủ; không chạy macro, công thức hoặc theo liên kết ngoài. Cần kiểm tra văn bản và giá trị ô trước khi duyệt. PDF chỉ trích lớp chữ; không đọc nội dung ảnh/scan. Phải đối chiếu từng trang với bản gốc trước khi duyệt, kể cả trang có chữ và ảnh. DOC/XLS cũ, OCR/ảnh và truy xuất ngữ nghĩa chưa nghiệm thu."}),classification,source,group,el("label",{text:"Có hiệu lực từ"}),from,el("label",{text:"Hết hiệu lực"}),until,el("label",{class:"ack",for:"kb-v51-consent"},consent," Tôi xác nhận được phép lưu và xử lý tài liệu này tại kho Preview; không chứa dữ liệu bị cấm."),drop,upload,status,search,el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách",onclick:()=>{clearResults();void load();}}),list,el("h4",{text:"Thử nghiệm truy xuất có dẫn nguồn"}),audience,query,run,el("div",{class:"note note-NONE"},el("small",{text:"Chỉ dùng nguồn công khai còn hiệu lực. Không gửi tài liệu nội bộ; AI chỉ soạn nháp, không trả lời khách thật."}),el("label",{class:"ack",for:"kb-v51-ai-public"},aiConsent," Tôi xác nhận câu hỏi không có dữ liệu cá nhân hoặc nội bộ."),aiBtn),results);
  queueMicrotask(load);
  return root;
 }
