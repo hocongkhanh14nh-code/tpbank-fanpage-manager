@@ -492,6 +492,7 @@ async function showView(name,{keepFilter=false}={}) {
   refreshSeq++;
   try { localStorage.setItem(VIEW_KEY,state.view); } catch {}
   const active=sharedReview(state.view)?"review":state.view;
+  document.getElementById("view-review")?.setAttribute("aria-labelledby",state.view==="posts"?"tab-posts":"tab-content");
   for(const v of VIEWS)document.getElementById("view-"+v)?.toggleAttribute("hidden",v!==active);
   document.getElementById("wrap")?.classList.toggle("wrap-wide",state.view==="calendar");
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",String(t.dataset.view===state.view)));
@@ -544,7 +545,7 @@ async function renderMediaWorkspace(){
     if(epoch!==sessionEpoch||state.view!=="media"||!target.isConnected)return;
     const rows=(Array.isArray(list.items)?list.items:[]).filter(i=>mediaAssets(i).length);
     const cards=rows.map(i=>{const preview=el("div",{hidden:true});const btn=el("button",{class:"btn btn-ghost",type:"button",text:"Xem ảnh",onclick:()=>{preview.replaceChildren(renderImagePreview(i,parseMeta(i.metadata)));preview.hidden=false;btn.disabled=true;}});return el("article",{class:"workspace-card"},el("h3",{text:str(i.title)}),el("p",{class:"hint",text:mediaAssets(i).length+" tài nguyên"}),el("div",{class:"row"},btn,el("button",{class:"btn btn-ghost",type:"button",text:"Mở bài",onclick:()=>openInReview(i.id)})),preview);});
-    target.replaceChildren(viewHeading("Hình ảnh","Ảnh riêng tư được tải theo yêu cầu; không đưa URL ký vào bộ nhớ lưu trữ."),canSubmit()?renderBatchImages(Array.isArray(list.items)?list.items:[]):null,renderMediaImport(),el("div",{class:"workspace-media"},cards.length?cards:el("p",{class:"empty",text:"Chưa có tài nguyên ảnh."})));
+    target.replaceChildren(viewHeading("Hình ảnh","Ảnh riêng tư được tải theo yêu cầu; không đưa URL ký vào bộ nhớ lưu trữ."),...[canSubmit()?renderBatchImages(Array.isArray(list.items)?list.items:[]):null,renderMediaImport()].filter(Boolean),el("div",{class:"workspace-media"},cards.length?cards:el("p",{class:"empty",text:"Chưa có tài nguyên ảnh."})));
   }catch(e){if(epoch===sessionEpoch&&state.view==="media"&&target.isConnected)retryPanel(target,e,renderMediaWorkspace);}
 }
 // ChatGPT Hybrid: explicit copy/paste only. No embedded model, automatic external calls or approvals.
@@ -638,8 +639,8 @@ function renderCounts() {
   const box = document.getElementById("counts");
   if (!box) return;
   const c = state.counts ?? {};
-  const cell = (n, label) => el("div", { class: "count v51-status-tile" }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
-  box.replaceChildren(cell(c.pending_approval, "Chờ duyệt"), cell(c.drafts, "Nháp"), cell(c.approved, "Đã duyệt"), cell(c.published, "Đã đăng"));
+  const cell = (n, label, filter) => el("button", { type:"button",class: "count v51-status-tile", "aria-pressed":String(state.filter===filter),onclick:()=>{state.filter=filter;state.selectedId=null;renderFilters();invalidateReads();void refresh();} }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
+  box.replaceChildren(cell(c.pending_approval, "Chờ duyệt","pending_approval"), cell(c.drafts, "Nháp","draft"), cell(c.approved, "Đã duyệt","approved"), cell(c.published, "Đã đăng","published"));
 }
 
 function renderFilters() {
@@ -662,8 +663,10 @@ async function refresh() {
       api("list_content", filter ? { status: filter } : {}),
     ]);
     if(seq!==refreshSeq||epoch!==sessionEpoch||!sharedReview(state.view))return;
-    if (dash?.counts) state.counts = dash.counts;
-    state.items = Array.isArray(list.items) ? list.items : [];
+    state.counts = dash?.counts || null;
+    if(!Array.isArray(list.items))throw Error("Máy chủ chưa trả danh sách bài hợp lệ.");
+    const rank={pending_approval:0,draft:1,rejected:2,idea:3,approved:4,scheduled:5,published:6,archived:7};
+    state.items = filter?list.items:[...list.items].sort((a,b)=>(rank[a.status]??99)-(rank[b.status]??99));
   } catch (err) {
     if (err.status === 401||seq!==refreshSeq||epoch!==sessionEpoch||!sharedReview(state.view)) return;
     state.listError = err.message;
@@ -956,7 +959,7 @@ function renderActions(item, level, warningText = "") {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    box.append(ackRow, autoRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    box.append(...[ackRow,autoRow].filter(Boolean), el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
@@ -996,7 +999,7 @@ function renderActions(item, level, warningText = "") {
         mergeItem(res.item);state.filter="approved";state.selectedId=item.id;renderFilters();toast("Đã duyệt nội bộ.");await refresh();
       }catch(e){if(e.status===401)return;showError(e.message);direct.disabled=send.disabled=false;}
     }}):null;
-    box.append(missingRequired?el("p",{class:"alert alert-error",text:"Thiếu ảnh bắt buộc. Hãy tải ảnh gốc trước khi gửi duyệt."}):null,el("div", { class: "row" }, ...[send,direct].filter(Boolean)), confirmBox, error,
+    box.append(...(missingRequired?[el("p",{class:"alert alert-error",text:"Thiếu ảnh bắt buộc. Hãy tải ảnh gốc trước khi gửi duyệt."})]:[]),el("div", { class: "row" }, ...[send,direct].filter(Boolean)), confirmBox, error,
       el("p", { class: "hint", text: canSelfApprove() ? "Bạn có quyền gửi và tự duyệt bài. Để đổi ngày đăng, mở tab Lịch đăng." : "Bạn có thể chỉnh sửa bản nháp ngay tại đây hoặc đổi ngày đăng trong tab Lịch đăng." }));
     return box;
   }
