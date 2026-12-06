@@ -57,6 +57,8 @@ jobs:
           assert.equal(retrieve([d],'vay mua nhà','2026-12-06').status,'handoff');
           console.log('22 logic assertions passed');
           JS
+      - name: Vietnamese knowledge retrieval and conflict gates
+        run: node tests/v51-kb-retrieval.mjs
       - name: V5.1 realtime protocol (mock socket)
         run: node tests/v51-realtime.mjs
       - name: Shared AI budget and data safety policy
