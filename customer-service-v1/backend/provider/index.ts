@@ -20,7 +20,7 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>500)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["readiness","draft","probe"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["readiness","draft","probe","public_qa","public_qa_status"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -45,6 +45,54 @@ Deno.serve(async(req)=>{
     return reply(200,{probe:probe??null,connection,model_available:modelAvailable,model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:false,free_only:true,free_ready:!!(p&&p.enabled&&p.data_authorized&&c?.external_data_authorized&&c?.live_enabled===false&&Date.parse(p.price_valid_until)>Date.now()&&freeState(p.price_bound,keyFp).ok),free_reason:freeState(p?.price_bound,keyFp).reason??null,free_expires_at:freeState(p?.price_bound,keyFp).expiresAt??null,cap_vnd:c?.cap_vnd??null,live_send:false});
   }
 
+
+  // Limited QA: exactly one attempt, only the already approved public QR source.
+  // Does not enable normal inference or external customer-data processing.
+  if(body.action==="public_qa_status"){
+   const [row]=await db`SELECT q.state,q.http_status,q.reserved_vnd,q.finished_at,CASE WHEN k.status='approved' AND k.visibility='public' AND k.valid_from<=now() AND k.valid_until>now() AND k.source_hash=q.source_hash THEN q.draft ELSE NULL END AS draft FROM fanpage_care_v1.public_draft_qa q JOIN fanpage_care_v1.knowledge k ON k.id=q.knowledge_id WHERE q.id`;
+   return reply(200,{qa:row??null,sent:false,review_required:true});
+  }
+  if(body.action==="public_qa"){
+   if(!apiKey||body.confirm!==true||!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||""))return reply(400,{error:"Cần xác nhận gói Free và phiên bản kiến thức."});
+   const prepared=await db.begin(async(tx)=>{
+    const [actor]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR SHARE`;
+    if(!actor?.is_active||!["owner","admin"].includes(actor.role))return {status:"forbidden"};
+    const [c]=await tx`SELECT cap_vnd,live_enabled,external_data_authorized FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
+    if(!c||c.live_enabled||c.external_data_authorized)return {status:"disabled"};
+    const [existing]=await tx`SELECT state FROM fanpage_care_v1.public_draft_qa WHERE id`;
+    if(existing)return {status:"already_attempted"};
+    const [probe]=await tx`SELECT state FROM fanpage_care_v1.provider_probe WHERE id`;
+    if(probe?.state!=="passed")return {status:"probe_required"};
+    const [k]=await tx`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${body.id}::uuid AND source_hash=${body.hash} FOR SHARE`;
+    const messages=publicPrompt(k);
+    if(!messages||k.category!=="product"||k.source_url!=="https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang"||k.question!=="QR Vạn năng TPBank là gì?"||k.answer!=="QR Vạn năng là giải pháp giúp nhận thanh toán từ nhiều nền tảng và hỗ trợ thanh toán đa quốc gia qua một mã QR. Điều kiện và phạm vi sử dụng cần được đối chiếu với chính sách hiện hành.")return {status:"source_blocked"};
+    const [month]=await tx`SELECT date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date::text AS m`;
+    await tx`INSERT INTO fanpage_care_v1.monthly_budget(month_start,cap_vnd) VALUES (${month.m}::date,${c.cap_vnd}) ON CONFLICT DO NOTHING`;
+    const [b]=await tx`SELECT cap_vnd,spent_vnd,reserved_vnd FROM fanpage_care_v1.monthly_budget WHERE month_start=${month.m}::date FOR UPDATE`;
+    if(!b||Math.min(Number(b.cap_vnd),Number(c.cap_vnd))-Number(b.spent_vnd)-Number(b.reserved_vnd)<5000)return {status:"budget_blocked"};
+    await tx`INSERT INTO fanpage_care_v1.public_draft_qa(id,knowledge_id,source_hash,actor,month_start,reserved_vnd) VALUES (true,${k.id}::uuid,${k.source_hash},${user.id}::uuid,${month.m}::date,5000)`;
+    await tx`UPDATE fanpage_care_v1.monthly_budget SET reserved_vnd=reserved_vnd+5000 WHERE month_start=${month.m}::date`;
+    return {status:"reserved",messages};
+   });
+   if(prepared.status!=="reserved")return reply(409,{error:"Không đủ điều kiện kiểm thử: "+prepared.status,sent:false});
+   let state="uncertain",httpStatus:number|null=null,draft:string|null=null;
+   try{
+    const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({model:MODEL,messages:prepared.messages,max_completion_tokens:512,reasoning_effort:"low",temperature:0,stream:false}),signal:AbortSignal.timeout(15000)});
+    httpStatus=r.status;
+    if(!r.ok)state="failed";else{
+     const out=await r.json(),answer=out?.choices?.[0]?.message?.content;
+     if(validateDraft(answer)){state="passed";draft=answer;}else state="failed";
+    }
+   }catch{state="uncertain";}
+   // Recheck source validity before exposing output. Hold reservation until billing reconciliation.
+   await db.begin(async(tx)=>{
+    await tx`SELECT id FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
+    const [k]=await tx`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${body.id}::uuid AND source_hash=${body.hash} FOR SHARE`;
+    if(!publicPrompt(k)){state="source_changed";draft=null;}
+    await tx`UPDATE fanpage_care_v1.public_draft_qa SET state=${state},http_status=${httpStatus},draft=${draft},finished_at=now() WHERE id AND state='reserved'`;
+   });
+   return reply(200,{status:state,http_status:httpStatus,draft,reserved_vnd:5000,sent:false,review_required:true});
+  }
   if(body.action==="probe"){
    // Existing successful probe is retained. No second inference bypassing Free-first.
    const [old]=await db`SELECT state,http_status,finished_at FROM fanpage_care_v1.provider_probe WHERE id`;
