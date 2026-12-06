@@ -1,3 +1,4 @@
+const missingDisplay=v=>v==null||(typeof v==="string"&&/^(?:null|undefined|\s*)$/i.test(v.trim()));
 // Màn "Facebook": kết nối Fanpage qua Meta OAuth (Edge Function meta-connect).
 // Trình duyệt KHÔNG bao giờ nhận App Secret hay token: chỉ nhận trạng thái kết nối.
 // Mọi quyền (owner/admin mới được kết nối, chọn Page, ngắt) do máy chủ kiểm tra.
@@ -124,8 +125,8 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
     return el("div", { class: "detail fb-card" },
       el("h2", { text: acc.page_name || acc.page_id }),
       el("span", { class: `badge ${cls}`, text: label }),
-      acc.last_error ? el("div", { class: "note note-WARNING", text: acc.last_error }) : null,
-      el("dl", { class: "facts" }, facts.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })])),
+      !missingDisplay(acc.last_error) ? el("div", { class: "note note-WARNING", text: acc.last_error }) : null,
+      el("dl", { class: "facts" }, facts.flatMap(([k, v]) => missingDisplay(v)?[]:[el("dt", { text: k }), el("dd", { text: String(v) })])),
       el("div", { class: "row" },
         el("button", { class: "btn btn-ghost", type: "button", disabled: busy || !acc.has_token || undefined, onclick: () => check(acc), text: "Kiểm tra kết nối" }),
         el("button", { class: "btn btn-ghost", type: "button", disabled: busy || !acc.has_token || undefined, onclick: readDiagnostics, text: "Kiểm tra dữ liệu Facebook" }),
@@ -197,7 +198,7 @@ export function createFacebookPanel({ el, api, toast, fmtDate }) {
           ["Quyền yêu cầu", (cfg.scopes ?? []).join(", ")], ["OAuth Redirect URI", cfg.redirect_uri],
           ["Deauthorize Callback URL", cfg.deauthorize_url], ["Data Deletion Request URL", cfg.data_deletion_url],
           ["Phiên bản máy chủ", data.api_version],
-        ].flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { class: "mono", text: String(v ?? "—") })]))),
+        ].flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { class: "mono", text: String(missingDisplay(v) ? "—" : v) })]))),
     ].filter(Boolean));
     notice = "";
   }
