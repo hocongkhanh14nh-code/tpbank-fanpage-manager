@@ -78,11 +78,12 @@ class TestWorkspace(unittest.TestCase):
             if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
         if url.endswith("/fanpage-publish-live-v45"):
             if not self.live_test or self.role!="owner":return ok({"error":"forbidden"},403)
-            if a=="status":return ok({"settings":{"auto_enabled":self.live_enabled,"last_tick":"2026-12-06T00:00:00Z"},"items":self.live_jobs})
+            if a=="status":return ok({"settings":{"auto_enabled":self.live_enabled,"last_tick":"2026-12-06T00:00:00Z"},"items":self.live_jobs,"unqueued":[i for i in self.items if i["status"]=="approved" and i.get("platform")=="facebook" and i.get("content_type")=="post" and i.get("scheduled_at") and not any(j["content_id"]==i["id"] for j in self.live_jobs)]})
             if a=="set_enabled":self.live_enabled=b["enabled"];return ok({"enabled":self.live_enabled})
-            if a=="approve_queue":
+            if a in ["approve_queue","queue_approved"]:
                 if not self.live_enabled:return ok({"error":"Chưa bật tự động xuất bản"},409)
                 i=next(i for i in self.items if i["id"]==b["id"])
+                if a=="queue_approved" and (i["status"]!="approved" or any(j["content_id"]==i["id"] for j in self.live_jobs)):return ok({"error":"locked"},409)
                 i["status"]="approved";j={"id":"live-qa","content_id":i["id"],"title":i["title"],"state":"queued","scheduled_at":i["scheduled_at"],"attempts":0,"revision":0}
                 self.live_jobs.append(j);return ok({"item":i,"job":j})
             if a=="cancel":
@@ -422,7 +423,7 @@ class TestWorkspace(unittest.TestCase):
         self.page.get_by_role("button",name="Bật tự động đặt lịch",exact=True).click()
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Tự động xuất bản: BẬT")
         self.tab("review");self.select("1");self.page.check("#warning-ack")
-        self.page.check("#auto-queue-v45")
+        expect(self.page.locator("#auto-queue-v45")).to_be_checked()
         self.page.locator('[data-action="approve"]').click()
         self.page.locator('[data-confirm="approve"]').click()
         expect(self.page.locator("#list .item")).to_have_count(2)
@@ -430,6 +431,7 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Chờ gửi Meta")
         self.page.get_by_role("button",name="Yêu cầu hủy",exact=True).click()
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã hủy")
+        expect(self.page.locator("#live-publish-v45")).to_have_count(1)
         self.assertEqual(sum(a=="approve_queue" for _,a,_ in self.calls),1)
         self.assertFalse(any(a in ["publish","schedule","schedule_content"] for _,a,_ in self.calls))
     def test_v51_production_ui_optional_nulls_and_compact_overview(self):

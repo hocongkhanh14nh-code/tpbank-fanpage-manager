@@ -132,22 +132,30 @@ Deno.serve(async(req:Request)=>{
  const uid=u.id;
  const result=await sql().begin(async(tx:any)=>{
   await owner(tx,uid);
-  if(b.action==="status"){const [cfg]=await tx`SELECT auto_enabled,last_tick,last_tick_result FROM fanpage_publish_v45.settings WHERE singleton`;const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs ORDER BY created_at DESC LIMIT 50`;return {settings:cfg,items:rows.map(publicJob)};}
+  if(b.action==="status"){
+   const [cfg]=await tx`SELECT auto_enabled,last_tick,last_tick_result FROM fanpage_publish_v45.settings WHERE singleton`;
+   if(b.content_id!==undefined&&!UUID.test(b.content_id||""))throw Error("INVALID");
+   const rows=b.content_id?await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE content_id=${b.content_id}::uuid ORDER BY created_at DESC LIMIT 50`:await tx`SELECT * FROM fanpage_publish_v45.jobs ORDER BY created_at DESC LIMIT 50`;
+   const unqueued=await tx`SELECT i.id,i.title,i.scheduled_at,i.updated_at,i.status FROM fanpage.content_items i WHERE i.status='approved' AND i.platform='facebook' AND i.content_type='post' AND i.scheduled_at IS NOT NULL AND (${b.content_id??null}::uuid IS NULL OR i.id=${b.content_id??null}::uuid) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.jobs j WHERE j.content_id=i.id) ORDER BY i.scheduled_at ASC LIMIT 200`;
+   return {settings:cfg,items:rows.map(publicJob),unqueued};
+  }
   if(b.action==="set_enabled"){
    if(b.confirm!==true||typeof b.enabled!=="boolean")throw Error("INVALID");await config(tx);
    await tx`UPDATE fanpage_publish_v45.settings SET auto_enabled=${b.enabled},enabled_at=CASE WHEN ${b.enabled} THEN now() ELSE enabled_at END,enabled_by=${uid}::uuid WHERE singleton`;
    if(!b.enabled){const rows=await tx`UPDATE fanpage_publish_v45.jobs SET state='blocked',reason='OWNER_STOP',revision=revision+1,updated_at=now() WHERE state='queued' RETURNING id`;for(const r of rows)await audit(tx,r.id,"blocked","OWNER_STOP");}return {enabled:b.enabled};
   }
-  if(b.action==="approve_queue"){
+  if(b.action==="approve_queue"||b.action==="queue_approved"){
+   const recovery=b.action==="queue_approved";
    if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
    const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");
-   const [i]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;if(!i)throw Error("NOT_FOUND");if(i.status!=="pending_approval")throw Error("NOT_PENDING");if(!i.version_ok)throw Error("STALE");
+   const [i]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;if(!i)throw Error("NOT_FOUND");if(i.status!==(recovery?"approved":"pending_approval"))throw Error("NOT_PENDING");if(!i.version_ok)throw Error("STALE");
+   if(recovery){const [previous]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${i.id}::uuid LIMIT 1`;if(previous)throw Error("LOCKED");const [ap]=await tx`SELECT action,reviewer_id FROM fanpage.approval_events WHERE content_id=${i.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;if(ap?.action!=="approved"||ap.reviewer_id!==i.approved_by)throw Error("NOT_PENDING");}
    const level=effectiveCompliance(i.metadata),decision=ownerApprovalPolicy(level,b.acknowledge_override);if(!decision.allowed)throw Error("ACK_REQUIRED");
    if(!i.scheduled_at||Date.parse(i.scheduled_at)-Date.now()<1200000||Date.parse(i.scheduled_at)-Date.now()>75*86400000)throw Error("SCHEDULE_WINDOW");
    const a=await account(tx);
    const proposed={...i,status:"approved",approved_at:new Date().toISOString(),approved_by:uid,updated_at:iso(i.updated_at),scheduled_at:iso(i.scheduled_at)};
    const check=preflight({item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:{action:"approved"},confirm:true,live:true});if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
-   const note=(decision.override?"[OWNER_OVERRIDE "+decision.level+"] ":"")+b.note.trim();
+   const note=(decision.override?"[OWNER_OVERRIDE "+decision.level+"] ":"")+(recovery?"[OWNER_RECONFIRMED_QUEUE] ":"")+b.note.trim();
    const [updated]=await tx`UPDATE fanpage.content_items SET status='approved',approved_by=${uid}::uuid,approved_at=now(),updated_by=${uid}::uuid,updated_at=now() WHERE id=${i.id}::uuid RETURNING *`;
    const [ap]=await tx`INSERT INTO fanpage.approval_events(content_id,action,reviewer_id,note) VALUES(${i.id}::uuid,'approved',${uid}::uuid,${note}) RETURNING id`;
    const [j]=await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i) FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;await audit(tx,j.id,"queued","OWNER_APPROVED_AND_QUEUED");return {item:updated,job:publicJob(j)};

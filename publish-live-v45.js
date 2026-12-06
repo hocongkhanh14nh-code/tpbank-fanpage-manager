@@ -5,20 +5,22 @@ export function livePublishing({el,call,item=null,onRefresh=()=>{}}){
  const action=(text,fn)=>el("button",{type:"button",class:"btn btn-ghost",text,onclick:()=>run(fn)});
  async function run(fn){if(busy)return;busy=true;box.querySelectorAll("button").forEach(b=>b.disabled=true);try{await fn()}catch(e){out.textContent=e.message}finally{busy=false;box.querySelectorAll("button").forEach(b=>b.disabled=false)}}
  async function load(){
- const r=await call("status");if(typeof r.settings?.auto_enabled!=="boolean"||!Array.isArray(r.items))throw Error("Chưa đọc được trạng thái xuất bản.");
+ const r=await call("status",item?{content_id:item.id}:{});if(typeof r.settings?.auto_enabled!=="boolean"||!Array.isArray(r.items))throw Error("Chưa đọc được trạng thái xuất bản.");
  const enabled=r.settings.auto_enabled;
  const state=el("p",{text:"Tự động xuất bản: "+(enabled?"BẬT":"TẮT")+" · Worker: "+(r.settings.last_tick?new Date(r.settings.last_tick).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}):"Chưa chạy")});
  const controls=[];
  if(!item)controls.push(action(enabled?"Dừng gửi bài mới":"Bật tự động đặt lịch",async()=>{if(!confirm(enabled?"Dừng gửi bài mới? Các bài Meta đã nhận lịch vẫn có thể đăng, phải hủy riêng.":"Bật đặt lịch thật? Chỉ bài mới được Owner chọn Duyệt & tự đặt lịch mới vào hàng đợi. Không đăng lại bài cũ. Không lên lịch cùng bài qua Metricool/Meta Business Suite."))return;await call("set_enabled",{enabled:!enabled,confirm:true});await load();}));
  const jobs=r.items.filter(j=>!item||j.content_id===item.id);
- list.replaceChildren(state,...controls,...(jobs.length?jobs.map(j=>{
+ const gaps=(Array.isArray(r.unqueued)?r.unqueued:[]).filter(x=>!item||x.id===item.id);
+ const warnings=gaps.map(x=>{const valid=Date.parse(x.scheduled_at)-Date.now()>=1200000;return el("article",{class:"workspace-card"},el("strong",{text:x.title||"Bài viết"}),el("p",{class:"alert alert-error",text:"Đã duyệt nhưng chưa đưa vào hàng đợi Facebook"}),el("p",{class:"hint",text:"Giờ dự kiến: "+new Date(x.scheduled_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"})}),enabled&&valid?action("Xác nhận đưa vào hàng đợi",async()=>{if(!confirm("Đối chiếu lại nội dung, ảnh, kết quả tuân thủ và giờ dự kiến của bài này. Xác nhận đặt lịch Facebook thật? Không gửi lại nếu Meta chưa xác minh."))return;await call("queue_approved",{id:x.id,expected_updated_at:x.updated_at,note:"Owner xác nhận lại nội dung và lịch",acknowledge_override:true,confirm:true});await load();onRefresh();}):el("p",{class:"hint",text:!enabled?"Tự động đang tắt. Không gửi.":"Giờ không đủ 20 phút; cần chỉnh lịch và xác nhận lại."}));});
+ list.replaceChildren(state,...controls,...warnings,...(jobs.length?jobs.map(j=>{
  const buttons=[];
  if(["queued","scheduled"].includes(j.state))buttons.push(action("Yêu cầu hủy",async()=>{if(!confirm("Hủy lịch của bài này? Chỉ xác nhận đã hủy sau khi Meta phản hồi; không xóa bài đã đăng."))return;await call("cancel",{id:j.id,revision:j.revision,confirm:true});await load();}));
  if(["uncertain","scheduled"].includes(j.state))buttons.push(action("Yêu cầu đối soát",async()=>{await call("sync",{id:j.id,revision:j.revision,confirm:true});await load();out.textContent="Đã yêu cầu đối soát. Chưa có kết quả mới.";}));
  const log=el("div",{class:"hint"});
  buttons.push(action("Nhật ký",async()=>{const r=await call("history",{id:j.id});log.replaceChildren(...r.items.map(e=>el("p",{text:LABEL[e.state]+": "+(REASON[e.reason]||e.reason)})));}));
  return el("article",{class:"workspace-card"},el("strong",{text:j.title||"Bài viết"}),el("p",{text:LABEL[j.state]||j.state}),el("p",{class:"hint",text:"Giờ dự kiến: "+new Date(j.scheduled_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"})+" · Lượt gửi: "+j.attempts}),j.reason!=null&&!/^(?:null|undefined|\s*)$/i.test(String(j.reason).trim())?el("p",{class:"hint",text:REASON[j.reason]||j.reason}):null,j.remote_id!=null&&!/^(?:null|undefined|\s*)$/i.test(String(j.remote_id).trim())?el("p",{text:"Mã Meta: "+j.remote_id}):null,j.permalink&&/^https:\/\/(?:www\.|m\.)?facebook\.com\//.test(j.permalink)?el("a",{href:j.permalink,target:"_blank",rel:"noopener noreferrer",text:"Xem bài đã đăng"}):null,el("div",{class:"row"},buttons),log);
- }):[el("p",{class:"hint",text:"Chưa có giao dịch xuất bản thật."})]));
+ }):[el("p",{class:"hint",text:gaps.length?"Chưa có giao dịch Meta cho các bài cảnh báo.":"Chưa có giao dịch xuất bản thật."})]));
  out.textContent="Chỉ ghi nhận đã hẹn giờ/đã đăng sau xác minh Meta. Hàng đợi không cần mở PWA. Dừng gửi không hủy lịch đã có.";
  }
  box.append(el("h3",{text:"V4.5 · Xuất bản tự động Facebook"}),out,action("Tải lại trạng thái",async()=>{await load();onRefresh();}),list);void run(load);return box;
