@@ -53,9 +53,9 @@ Deno.serve(async(req)=>{
  const authorization=req.headers.get("authorization")||"";
  if(!/^Bearer\s+\S+$/i.test(authorization)||!url||!key||!dbUrl)return reply(401,{error:"Cần đăng nhập."});
  try{
-  const raw=await req.text();if(raw.length>3000)return reply(413,{error:"Yêu cầu quá lớn."});
+  const raw=await req.text();if(raw.length>5000)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["list","propose","approve","reject","revoke","retrieve","route"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["list","propose","approve","reject","revoke","retrieve","route","batch_approve"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query","items"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -79,6 +79,42 @@ Deno.serve(async(req)=>{
    // Only public, reviewed, current knowledge; no model call or persistence of query.
    const rows=await db`SELECT id,version,category,question,answer,source_url,valid_until,ts_rank(to_tsvector('simple',question||' '||answer),plainto_tsquery('simple',${body.query})) AS score FROM fanpage_care_v1.knowledge WHERE visibility='public' AND status='approved' AND valid_from<=now() AND valid_until>now() AND scope->>'conditions_verified'='true' AND scope->>'general'='true' AND category IN ('faq','product','service') AND to_tsvector('simple',question||' '||answer) @@ plainto_tsquery('simple',${body.query}) ORDER BY score DESC LIMIT 5`;
    return reply(200,{rows:rows.filter(r=>validateDraft(r.answer)),mode:"lexical_only",sent:false});
+  }
+  if(body.action==="batch_approve"){
+   if(m.role!=="owner"||body.confirm!==true||!Array.isArray(body.items)||body.items.length<1||body.items.length>8)return reply(403,{error:"Cần Owner xác nhận danh sách đã đọc."});
+   const until=typeof body.validUntil==="string"?Date.parse(body.validUntil):NaN;
+   if(!Number.isFinite(until)||until<=Date.now()||until>Date.now()+30*86400000)return reply(400,{error:"Chọn ngày rà soát trong 30 ngày tới."});
+   const ids=new Set();
+   for(const item of body.items){if(!item||Object.keys(item).some(k=>!["id","hash"].includes(k))||!uuid.test(item.id||"")||!(/^[a-f0-9]{64}$/).test(item.hash||"")||ids.has(item.id))return reply(400,{error:"Danh sách phiên bản không hợp lệ."});ids.add(item.id);}
+   const candidates=[];
+   for(const item of body.items){
+    const [row]=await db`select id,source_url,source_hash,status,category,visibility from fanpage_care_v1.knowledge where id=${item.id}::uuid`;
+    if(!row||row.status!=="pending"||row.visibility!=="public"||row.source_hash!==item.hash||!["faq","product","service"].includes(row.category))return reply(409,{error:"Có phiên bản không còn đủ điều kiện. Không duyệt mục nào."});
+    candidates.push(row);
+   }
+   const snapshots=await Promise.all(candidates.map(r=>snapshot(r.source_url)));
+   if(candidates.some((r,i)=>r.source_hash!==snapshots[i]))return reply(409,{error:"Có nguồn đã thay đổi. Không duyệt mục nào."});
+   const outcome=await db.begin(async(tx)=>{
+    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
+    const [control]=await tx`select live_enabled from fanpage_care_v1.controls where id for update`;
+    if(actor?.is_active!==true||actor.role!=="owner"||control?.live_enabled!==false)return {ok:false};
+    const rows=[];const families=new Set();
+    for(const candidate of candidates){
+     const [k]=await tx`select * from fanpage_care_v1.knowledge where id=${candidate.id}::uuid for update`;
+     if(!k||k.status!=="pending"||k.source_hash!==candidate.source_hash||k.visibility!=="public"||!["faq","product","service"].includes(k.category)||families.has(k.family_id))return {ok:false};
+     const [newer]=await tx`select id from fanpage_care_v1.knowledge where family_id=${k.family_id}::uuid and version>${k.version} limit 1`;
+     if(newer||!validateDraft(k.answer)||!publicPrompt({...k,status:"approved",approved_by:user.id,scope:{conditions_verified:true,general:true},valid_from:new Date().toISOString(),valid_until:new Date(until).toISOString()},Date.now()+1000))return {ok:false};
+     families.add(k.family_id);rows.push(k);
+    }
+    for(const k of rows){
+     await tx`update fanpage_care_v1.knowledge set status='revoked' where family_id=${k.family_id}::uuid and status='approved'`;
+     await tx`update fanpage_care_v1.knowledge set status='approved',approved_by=${user.id}::uuid,approved_at=now(),valid_from=now(),valid_until=${new Date(until).toISOString()}::timestamptz,scope=scope||'{"conditions_verified":true,"general":true,"provisional_dates":false,"review_required":false,"source_monitor_hold":false}'::jsonb where id=${k.id}::uuid`;
+     await tx`update fanpage_care_v1.learning_proposals set status='approved',reviewed_by=${user.id}::uuid,reviewed_at=now() where source_id=${k.id}::uuid and status='pending'`;
+     await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('knowledge_approve',${user.id}::uuid,${k.id}::uuid,'owner_batch_human_review')`;
+    }
+    return {ok:true,count:rows.length};
+   });
+   return outcome.ok?reply(200,{success:true,count:outcome.count,sent:false}):reply(409,{error:"Danh sách đã thay đổi hoặc có nội dung chưa đủ điều kiện. Không duyệt mục nào.",sent:false});
   }
   if(["approve","reject","revoke"].includes(body.action)){
    if(!uuid.test(body.id||"")||!(/^[a-f0-9]{64}$/).test(body.hash||"")||body.confirm!==true)return reply(400,{error:"Cần xác nhận đúng phiên bản."});
