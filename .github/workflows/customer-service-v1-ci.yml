@@ -25,6 +25,7 @@ jobs:
       - name: Syntax check and regression
         run: |
           node --version
+          for f in supabase/functions/fanpage-v52-preview/index.ts supabase/functions/fanpage-care-v52-*/index.ts; do node --experimental-strip-types --check "$f"; done
           node --check customer-service-v1/status.mjs
           node --check customer-service-v1/preview-auth.mjs
           node --check customer-service-v1/knowledge.mjs
@@ -66,3 +67,4 @@ jobs:
           python tests/workspace_v34_regression.py
           python tests/care_preview_browser.py
           python tests/care_production_browser.py
+          python tests/care_v52_preview_browser.py

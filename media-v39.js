@@ -1,4 +1,9 @@
-import {MAX_FILE,MAX_BATCH,UUID,validAsset,formatOf,destinationFor,retryable,normalizedAssets} from "./media-v39-policy.js";
+import {MAX_FILE,MAX_BATCH,UUID,HASH,validAsset as validProductionAsset,formatOf,destinationFor,retryable,normalizedAssets} from "./media-v39-policy.js";
+export function validAsset(itemId,asset){
+ if(validProductionAsset(itemId,asset))return true;
+ if(globalThis.location?.origin!=="https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app")return false;
+ return !!(asset&&asset.type==="image"&&asset.bucket==="fanpage-v52-preview-media"&&UUID.test(itemId)&&HASH.test(asset.sha256||"")&&typeof asset.path==="string"&&new RegExp("^"+itemId+"/"+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path));
+}
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function retryMedia(task,attempts=3){
  let last;

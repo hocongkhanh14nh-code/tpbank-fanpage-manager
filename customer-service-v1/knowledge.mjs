@@ -1,4 +1,4 @@
-import {allowedOrigin,isProduction,endpoint,renderEnvironment} from './environment.mjs';
+import {allowedOrigin,isProduction,isIntegratedPreview,endpoint,renderEnvironment} from './environment.mjs';
 import {CONFIG} from '../config.js';
 import {getSession,requireSession,clearSession,login} from './preview-auth.mjs';
 const el=id=>document.getElementById(id);
@@ -56,7 +56,7 @@ if(r.status==='approved'&&['faq','product','service'].includes(r.category)){
  history.addEventListener('click',async()=>{if(busy)return;busy=true;history.disabled=true;try{const d=await api({action:'draft_history',id:r.id,hash:r.source_hash},'fanpage-care-v1-provider');if(!d.found){result.textContent='Chưa có bản nháp còn đủ điều kiện.';return;}renderDraft(result,d,r);}catch(e){result.textContent=e instanceof Error?e.message:'Không đọc được bản nháp.';}finally{busy=false;history.disabled=r.draft_eligible!==true;showSession();}});
  const feedback=node('select','');feedback.setAttribute('aria-label','Đánh giá kiến thức');for(const [value,label] of [['','Chọn nhận xét'],['correct','Đúng theo nguồn'],['missing_condition','Thiếu điều kiện'],['wrong_product','Không đúng sản phẩm'],['outdated_source','Nguồn cần cập nhật'],['unclear','Chưa rõ ràng'],['needs_human_review','Cần người có thẩm quyền rà soát']]){const opt=node('option',label);opt.value=value;feedback.append(opt);}
  const fb=node('button','Gửi đánh giá nghiệp vụ');fb.type='button';const status=node('p','Không nhập nội dung khách hàng.');status.setAttribute('role','status');fb.addEventListener('click',async()=>{if(busy||!feedback.value)return;busy=true;fb.disabled=true;try{const d=await api({action:'feedback',id:r.id,hash:r.source_hash,reason:feedback.value,confirm:true});if(d.saved!==true||d.sent!==false||d.external_calls!==0)throw Error('Chưa xác nhận lưu phản hồi.');status.textContent=d.reused?'Đánh giá này đã được lưu hôm nay.':'Đã ghi nhận đánh giá; phản hồi lỗi được chuyển sang đề xuất rà soát.';}catch(e){status.textContent=e instanceof Error?e.message:'Chưa lưu được.';}finally{busy=false;fb.disabled=false;showSession();}});
- if(!isProduction())box.append(b);box.append(history,result,feedback,fb,status);
+ if(!isProduction()&&!isIntegratedPreview())box.append(b);box.append(history,result,feedback,fb,status);
 }
 el('rows').append(box);}
 el('pending-summary').textContent=batchItems.length+' phiên bản mới nhất đang chờ duyệt. Bản cũ không được phê duyệt.';reviewDates(el('batch-until'));
@@ -66,7 +66,7 @@ el('load').addEventListener('click',()=>load());
 el('select-pending').addEventListener('click',()=>{if(busy)return;for(const x of batchItems)x.select.checked=true;el('batch-result').textContent='Đã chọn '+batchItems.length+' phiên bản. Chỉ xác nhận sau khi đã đọc và đối chiếu tất cả.';});
 el('refresh-pending').addEventListener('click',async()=>{
  if(busy)return;const items=batchItems.slice(),out=el('batch-result');
- if(!isProduction()){out.textContent='Làm mới từng nguồn bằng nút tạo đề xuất trên Preview.';return;}
+ if(!isProduction()&&!isIntegratedPreview()){out.textContent='Làm mới từng nguồn bằng nút tạo đề xuất trên Preview.';return;}
  if(!items.length||items.length>8){out.textContent='Không có nhóm phiên bản phù hợp để làm mới.';return;}
  busy=true;reviewLock(true);showSession();out.textContent='Đang kiểm tra nguồn chính thức cho '+items.length+' phiên bản…';const results=[];
  try{for(const item of items){if(!item.source){results.push(item.question+' · Chưa xác định nguồn.');continue;}

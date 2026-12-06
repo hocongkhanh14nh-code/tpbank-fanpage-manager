@@ -2,6 +2,7 @@ import base64,json,os,unittest,hashlib,zlib,struct
 from playwright.sync_api import sync_playwright,expect
 BASE="http://127.0.0.1:4173/"
 PROD="https://tpbank-ai-fanpage-manager.netlify.app/"
+PREVIEW="https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app/"
 SB="https://dxoxpgudpuespexthacv.supabase.co"
 PNG=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=")
 def solid_png(rgb):
@@ -20,7 +21,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.live_test=False;self.live_jobs=[];self.live_enabled=False;self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
+        self.preview_test=False;self.preview_calls=[];self.live_test=False;self.live_jobs=[];self.live_enabled=False;self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -29,6 +30,7 @@ class TestWorkspace(unittest.TestCase):
         url=r.request.url
         if url.startswith(BASE):return r.continue_()
         if self.live_test and url.startswith(PROD):return r.fulfill(response=r.fetch(url=BASE+url[len(PROD):]))
+        if self.preview_test and url.startswith(PREVIEW):return r.fulfill(response=r.fetch(url=BASE+url[len(PREVIEW):]))
         if not url.startswith(SB+"/"):return r.abort()
         headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,GET,OPTIONS"}
         def ok(d,status=200):return r.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(d))
@@ -38,7 +40,12 @@ class TestWorkspace(unittest.TestCase):
             return r.fulfill(status=200,headers=headers,content_type="image/png",body=self.originals.get(name,PNG))
         if "/auth/v1/token" in url:return ok({"access_token":"synthetic-token","refresh_token":"synthetic-refresh","expires_in":3600,"user":{"email":"qa@example.invalid"}})
         if "/auth/v1/" in url:return ok({})
-        b=json.loads(r.request.post_data or "{}");a=b.get("action");self.calls.append((url.rsplit("/",1)[-1],a,b))
+        b=json.loads(r.request.post_data or "{}");a=b.get("action")
+        if self.preview_test:
+            self.assertTrue(url.endswith("/fanpage-v52-preview"),"Preview sent request to live endpoint: "+url)
+            scope=b.get("scope");self.assertIn(scope,["fanpage-ai","fanpage-owner-v36","fanpage-media-v39","fanpage-care-v37"])
+            self.preview_calls.append((scope,a));url=SB+"/functions/v1/"+scope
+        self.calls.append((url.rsplit("/",1)[-1],a,b))
         if url.endswith("/fanpage-media-v39"):
             if a=="create_draft":
                 if self.role not in ["owner","admin","editor"]:return ok({"error":"forbidden"},403)
@@ -49,11 +56,19 @@ class TestWorkspace(unittest.TestCase):
             item=next((i for i in self.items if i["id"]==b.get("id")),None)
             if not item:return ok({"error":"not found"},404)
             if a=="status":return ok({"required":item.get("metadata",{}).get("media_v39_required",False),"present":bool(item["media_assets"])})
+            if a=="remove_image":
+                if self.role not in ["owner","admin","editor"] or item["status"]!="draft":return ok({"error":"LOCKED"},409)
+                if b.get("expected_updated_at")!=item.get("updated_at"):return ok({"error":"STALE"},409)
+                assets=item["media_assets"];assets=json.loads(assets) if isinstance(assets,str) else assets
+                next_assets=[x for x in assets if not (x.get("bucket")==b.get("bucket") and x.get("path")==b.get("path"))]
+                if len(next_assets)==len(assets):return ok({"error":"NOT_FOUND"},404)
+                item["media_assets"]=next_assets;item["metadata"]["requires_compliance_check"]=True
+                return ok({"item":item,"removed":True})
             if a=="upload_original":
                 if self.fail_upload_once:self.fail_upload_once=False;return ok({"error":"Temporary QA failure"},503)
                 blob=base64.b64decode(b["base64"]);self.assertEqual(hashlib.sha256(blob).hexdigest(),b["sha256"])
                 name=b["sha256"]+".png";self.originals[name]=blob
-                asset={"type":"image","bucket":"fanpage-originals-v39","path":name,"sha256":b["sha256"],"label":b["name"],"bytes":len(blob)}
+                asset={"type":"image","bucket":"fanpage-v52-preview-media" if self.preview_test else "fanpage-originals-v39","path":item["id"]+"/"+name if self.preview_test else name,"sha256":b["sha256"],"label":b["name"],"bytes":len(blob)}
                 prev=next((x for x in item["media_assets"] if x["sha256"]==b["sha256"]),None)
                 if not prev:item["media_assets"].append(asset)
                 return ok({"item":item,"asset":prev or asset,"verified":True,"duplicate":bool(prev)})
@@ -140,6 +155,11 @@ class TestWorkspace(unittest.TestCase):
         if url.endswith("/fanpage-owner-v36"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="owner_permissions":return ok({"owner_override":True,"manage_reviewers":True})
+            if a=="owner_approve_draft":
+                i=next(i for i in self.items if i["id"]==b["id"])
+                if i["status"]!="draft" or i["metadata"].get("requires_compliance_check") or i["metadata"].get("compliance",{}).get("overall")!="PASS":return ok({"error":"DIRECT_PASS_REQUIRED"},409)
+                if b.get("expected_updated_at")!=i.get("updated_at"):return ok({"error":"STALE"},409)
+                i["status"]="approved";return ok({"item":i})
             if a=="owner_review":
                 i=next(i for i in self.items if i["id"]==b["id"])
                 if not b.get("acknowledge_override"):return ok({"error":"ACK_REQUIRED"},400)
@@ -155,6 +175,11 @@ class TestWorkspace(unittest.TestCase):
             if a=="me":return ok({"member":{"role":self.role,"is_active":True,"display_name":"QA"},"user":{"id":"qa","email":"qa@example.invalid"},"permissions":{"self_approve":self.role=="owner"},"api_version":"test-mock"})
             if a=="dashboard":return ok({"counts":{"pending_approval":sum(i["status"]=="pending_approval" for i in self.items),"drafts":sum(i["status"]=="draft" for i in self.items),"approved":sum(i["status"]=="approved" for i in self.items),"published":sum(i["status"]=="published" for i in self.items)}})
             if a=="list_content":return ok({"items":[i for i in self.items if not b.get("status") or i["status"]==b["status"]]})
+            if a=="skill_read" and self.preview_test:
+                files=[{"filename":n,"version":"1.3","content":"Synthetic skill QA "+n,"sha256":__import__("hashlib").sha256(("Synthetic skill QA "+n).encode()).hexdigest()} for n in ["SKILL.md","references/meta-qa-checklist.md","README.md"]]
+                return ok({"version":"1.3","verified":True,"files":files})
+            if a=="qa_preview_pass" and self.preview_test:
+                i=next(i for i in self.items if i["id"]==b["id"]);i["metadata"]={"compliance":{"overall":"PASS"}};return ok({"item":i})
             if a=="review_content":
                 i=next(i for i in self.items if i["id"]==b["id"])
                 if self.role not in ["owner","admin","approver"]:return ok({"error":"forbidden"},403)
@@ -171,23 +196,75 @@ class TestWorkspace(unittest.TestCase):
         if url.endswith("/meta-connect") and a=="status":return ok({"api_version":"mock","config":{"server_secret_configured":False,"scopes":[]},"accounts":[],"pending_selection":False,"can_manage":True})
         return ok({"error":"Không có mock cho "+str(a)},400)
     def login(self):
-        self.page.goto(PROD if self.live_test else BASE)
+        self.page.goto(PREVIEW if self.preview_test else PROD if self.live_test else BASE)
         self.page.fill("#email","qa@example.invalid")
         self.page.fill("#password","synthetic")
         self.page.click("button[type=submit]")
         expect(self.page.locator("#view-dashboard h2").first).to_have_text("Tổng quan")
         expect(self.page.locator(".workspace-metric")).to_have_count(4)
     def tab(self,t):
-        self.page.locator("#tab-"+t).click()
+        self.page.locator("#tab-"+("content" if t=="review" else t)).click()
+        if t=="review":self.page.locator('#filters [data-filter="pending_approval"]').click()
     def select(self,id):
         self.page.locator('#list [data-id="'+id+'"]').click()
     def tearDown(self):
         try:self.assertEqual(self.errors,[])
         finally:self.browser.close();self.p.stop()
+    def test_v52_full_skill_preview(self):
+        self.preview_test=True
+        self.login();self.tab("ai")
+        expect(self.page.locator("#hybrid-prompt")).to_have_value(__import__("re").compile("Synthetic skill QA SKILL.md"))
+        expect(self.page.locator("#hybrid-prompt")).to_have_value(__import__("re").compile("Synthetic skill QA references/meta-qa-checklist.md"))
+        expect(self.page.locator("#hybrid-prompt")).to_have_value(__import__("re").compile("Synthetic skill QA README.md"))
+        self.page.fill("#hybrid-brief","QR V52 synthetic")
+        expect(self.page.locator("#hybrid-prompt")).to_have_value(__import__("re").compile("QR V52 synthetic"))
+        expect(self.page.get_by_role("button",name="Sao chép Skill V1.3 + yêu cầu")).to_be_enabled()
+    def test_v511_preview_origin_upload_delete_and_approve(self):
+        self.preview_test=True;self.items[2]["id"]=NEW_ID
+        self.items[2]["media_assets"]=[];self.items[2]["metadata"]={"media_v39_required":False,"requires_compliance_check":True}
+        self.login();self.tab("content");self.select(NEW_ID)
+        self.page.locator("#media-batch-files").set_input_files([{"name":"qa.png","mimeType":"image/png","buffer":PNG_A}])
+        self.page.click("#media-batch-upload")
+        expect(self.page.locator('#detail img[data-media-verified="true"]')).to_have_count(1,timeout=20000)
+        self.page.get_by_role("button",name="Xóa ảnh",exact=True).click()
+        expect(self.page.locator("#detail")).to_contain_text("Bài nháp chưa có hình ảnh")
+        self.page.get_by_role("button",name="PASS giả lập (chỉ kiểm thử)",exact=True).click()
+        self.page.get_by_role("button",name="Duyệt ngay",exact=True).click()
+        expect(self.page.locator("#detail .badge.st-approved")).to_be_visible()
+        self.assertTrue(("fanpage-media-v39","remove_image") in self.preview_calls)
+        self.assertTrue(("fanpage-owner-v36","owner_approve_draft") in self.preview_calls)
+        self.tab("facebook");expect(self.page.locator("#view-facebook")).to_contain_text("không kết nối Meta")
+        self.tab("care");expect(self.page.locator("#view-care")).to_contain_text("không gọi AI")
+        self.assertFalse(any(a in ["approve_queue","publish","schedule","schedule_content"] for _,a,_ in self.calls))
+    def test_v511_unified_owner_draft_approval_and_remove_image(self):
+        self.items[2]["metadata"]["compliance"]["overall"]="PASS"
+        self.login();self.tab("content")
+        expect(self.page.locator("#tab-review")).to_have_count(0)
+        expect(self.page.locator("#tab-content")).to_have_text("Quản lý nội dung")
+        expect(self.page.locator(".release-strip")).to_have_count(0)
+        expect(self.page.locator(".topbar .env")).to_have_count(0)
+        expect(self.page.locator(".topbar")).not_to_contain_text("V5.1")
+        expect(self.page.locator("#editor-head")).not_to_contain_text("null")
+        expect(self.page.locator("#list .item")).to_have_count(5)
+        self.select("3")
+        expect(self.page.get_by_role("button",name="Duyệt ngay",exact=True)).to_be_visible()
+        self.page.get_by_role("button",name="Xóa ảnh",exact=True).click()
+        expect(self.page.locator("#detail")).to_contain_text("Bài nháp chưa có hình ảnh")
+        expect(self.page.get_by_role("button",name="Duyệt ngay",exact=True)).to_have_count(0)
+        self.assertTrue(self.items[2]["metadata"]["requires_compliance_check"])
+        self.assertEqual(self.items[2]["media_assets"],[])
+        self.items[2]["metadata"]={"compliance":{"overall":"PASS"}}
+        self.page.get_by_role("button",name="Tải lại",exact=True).first.click()
+        expect(self.page.get_by_role("button",name="Duyệt ngay",exact=True)).to_be_visible()
+        self.page.get_by_role("button",name="Duyệt ngay",exact=True).click()
+        expect(self.page.locator("#detail .badge.st-approved")).to_be_visible()
+        self.assertEqual(self.items[2]["status"],"approved")
+        self.assertFalse(any(a in ["approve_queue","publish","schedule","schedule_content"] for _,a,_ in self.calls))
     def test_navigation_search_and_cache(self):
         self.login()
         expect(self.page.locator(".workspace-metric").first.locator("strong")).to_have_text("3")
-        self.tab("content");expect(self.page.locator("#list .item")).to_have_count(1)
+        self.tab("content");expect(self.page.locator("#list .item")).to_have_count(5)
+        self.page.locator('#filters [data-filter="draft"]').click();expect(self.page.locator("#list .item")).to_have_count(1)
         self.page.fill("#search-content","notfound");expect(self.page.locator("#list .item")).to_have_count(0)
         self.page.fill("#search-content","");expect(self.page.locator("#list .item")).to_have_count(1)
         self.tab("dashboard");expect(self.page.locator(".workspace-metric")).to_have_count(4)
@@ -441,7 +518,7 @@ class TestWorkspace(unittest.TestCase):
         dash=self.page.locator("#view-dashboard")
         hero=dash.locator(".workspace-hero")
         expect(dash.locator(".workspace-heading .hint")).to_have_count(0)
-        expect(dash.get_by_role("button",name="Mở Content Studio",exact=True)).to_have_count(1)
+        expect(dash.get_by_role("button",name="Mở quản lý nội dung",exact=True)).to_have_count(1)
         expect(hero.get_by_text("Điều phối nội dung hôm nay",exact=True)).to_be_visible()
         expect(hero.get_by_role("button",name="Xem lịch")).to_be_visible()
         expect(dash.locator(".workspace-metric")).to_have_count(4)
@@ -452,7 +529,7 @@ class TestWorkspace(unittest.TestCase):
             self.assertLessEqual(g["gap"],16,(width,g))
             self.assertFalse(g["overflow"],(width,g))
         self.page.set_viewport_size({"width":390,"height":844})
-        hero.get_by_role("button",name="Mở Content Studio",exact=True).click()
+        hero.get_by_role("button",name="Mở quản lý nội dung",exact=True).click()
         self.select("3")
         detail=self.page.locator("#detail")
         expect(detail.locator(".facts")).not_to_contain_text("null")
