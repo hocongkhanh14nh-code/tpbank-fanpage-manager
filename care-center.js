@@ -3,7 +3,7 @@ const ACTIONS=[["cancel_approval","Hủy phê duyệt","Chuyển về Nháp, b�
 const CAT={faq:"Câu trả lời chuẩn",sensitive:"Thông tin nhạy cảm",complaint:"Khiếu nại",loan_or_rate:"Vay vốn / lãi suất / phí",lead:"Nhu cầu tư vấn",interest:"Quan tâm sản phẩm",unknown:"Chưa xác minh"};
 export function policyPanel(el,item){
  const warnings=scanPost((item.title||"")+"\n"+(item.body||""));
- return el("section",{class:"workspace-card",id:"post-policy-risk"},el("h3",{text:"Kiểm tra tuân thủ"}),el("p",{class:"hint",text:"Cảnh báo hỗ trợ rà soát, không thay thế kiểm duyệt Meta."}),warnings.length?warnings.map(w=>el("p",{class:w.level==="HIGH"?"alert alert-error":"hint",text:w.level+" · "+w.label})):el("p",{class:"hint",text:"Không phát hiện mẫu cảnh báo hiện có; vẫn cần kiểm tra nguồn, hình ảnh và ngữ cảnh."}));
+ return el("section",{class:"workspace-card",id:"post-policy-risk"},el("h3",{text:"Kiểm tra tuân thủ"}),el("details",{class:"v51-fold policy-guide"},el("summary",{text:"Phạm vi kiểm tra"}),el("p",{class:"hint",text:"Cảnh báo hỗ trợ rà soát, không thay thế kiểm duyệt Meta."})),warnings.length?warnings.map(w=>el("p",{class:w.level==="HIGH"?"alert alert-error":"hint",text:w.level+" · "+w.label})):el("p",{class:"hint",text:"Không phát hiện mẫu cảnh báo hiện có; vẫn cần kiểm tra nguồn, hình ảnh và ngữ cảnh."}));
 }
 export function lifecyclePanel({el,item,call,onChanged}){
  if(!["approved","archived","scheduled"].includes(item.status))return null;

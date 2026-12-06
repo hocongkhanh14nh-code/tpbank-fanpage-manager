@@ -13,7 +13,7 @@ export function automationPanel({el,call,readLive=null}){
  const f=liveStatus?.faq_live;status.textContent="Công tắc tổng: "+(s.master_enabled?"BẬT":"TẮT")+(live?(f?" · Messenger "+(f.messenger_effective?"BẬT":"TẮT")+" · Bình luận "+(f.comment_effective?"BẬT":"TẮT"):" · Chưa xác minh trạng thái phản hồi thật"):" · Chế độ thử có kiểm soát");
  switches.replaceChildren(...Object.entries(labels).map(([key,label])=>{
  const on=s[key]===true;
- const btn=el("button",{id:"auto-"+key,class:on?"btn btn-state-on":"btn btn-state-off",type:"button",disabled:busy,"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{
+ const btn=el("button",{id:"auto-"+key,class:on?"btn premium-switch btn-state-on":"btn premium-switch btn-state-off",type:"button",disabled:busy,"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{
  if(busy)return;if(!on&&!confirm("Bật "+label+"? Công tắc này chỉ cho phép xử lý khi các chốt phản hồi khác cũng hợp lệ."))return;
  busy=true;render();testBox.replaceChildren();
  try{const r=await call("set",{field:key,value:!on,expected_revision:s.revision,confirm:true});data={...data,settings:r.settings};if(readLive)liveStatus=await readLive().catch(()=>null);}

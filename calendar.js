@@ -12,7 +12,7 @@ const TITLE_MAX = 200;
 const BODY_MAX = 8000;
 
 export function createCalendar(deps) {
-  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor } = deps;
+  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor, renderCalendarThumb } = deps;
   const TZ = config.timeZone;
   const OFFSET = config.utcOffset || "+07:00";
   const TARGET = Number(config.weeklyTarget) || 5;
@@ -36,7 +36,7 @@ export function createCalendar(deps) {
   const dm = (key) => { const [, m, d] = key.split("-"); return `${d}/${m}`; };
   const todayKey = () => vn(new Date()).key;
 
-  const cal = { items: [], loading: false, error: "", startKey: null, weeks: 3, showArchived: false, editingId: null, loaded: false };
+  const cal = { items: [], loading: false, error: "", startKey: null, weeks: 3, mode:"range", monthKey:null, showArchived: false, editingId: null, loaded: false };
   let dragId = null;
   let root = null;
   let drawerHost = null;
@@ -58,7 +58,7 @@ export function createCalendar(deps) {
     gridHost = el("div", { class: "cal-grid", id: "cal-grid" });
     drawerHost = el("div", { class: "cal-drawer-host", id: "cal-drawer-host", hidden: true });
     root = el("section", { class: "cal", "aria-label": "Lịch đăng" },
-      el("p", { class: "cal-hint", text: "Kéo thẻ bài sang ngày khác để đổi ngày đăng dự kiến, hoặc bấm vào bài để sửa. Ngày giờ chỉ là dự kiến: bài chỉ được đăng sau khi được duyệt." }),
+      el("h2",{class:"premium-page-title",text:"Lịch nội dung"}),el("details",{class:"v51-fold cal-help"},el("summary",{text:"Hướng dẫn lịch"}),el("p",{class:"cal-hint",text:"Kéo thẻ bài sang ngày khác hoặc bấm để sửa. Lịch dự kiến không phải lịch Meta đã xác nhận."})),
       toolbarHost, gridHost, drawerHost);
     container.replaceChildren(root);
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && cal.editingId) requestClose(); });
@@ -93,15 +93,17 @@ export function createCalendar(deps) {
     return cal.items.filter((i) => cal.showArchived || i.status !== "archived");
   }
 
+  function setCalendarMode(mode){cal.mode=mode;if(mode==="month"){cal.monthKey=(cal.monthKey||cal.startKey).slice(0,7)+"-01";const start=cal.monthKey;const d=new Date(keyUTC(start));d.setUTCMonth(d.getUTCMonth()+1);const end=d.toISOString().slice(0,10);cal.startKey=mondayOf(start);cal.weeks=Math.ceil((keyUTC(end)-keyUTC(cal.startKey))/604800000);}else{cal.monthKey=null;cal.weeks=mode==="week"?1:3;}render();}
+  function navigateCalendar(n){if(cal.mode==="month"){const d=new Date(keyUTC(cal.monthKey));d.setUTCMonth(d.getUTCMonth()+n);cal.monthKey=d.toISOString().slice(0,10);setCalendarMode("month");}else{cal.startKey=addDays(cal.startKey,n*7);render();}}
   function renderToolbar() {
     const first = cal.startKey, last = addDays(first, cal.weeks * 7 - 1);
-    const prev = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-nav": "prev", "aria-label": "Tuần trước", text: "‹ Tuần trước", onclick: () => { cal.startKey = addDays(cal.startKey, -7); render(); } });
-    const todayBtn = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-nav": "today", text: "Hôm nay", onclick: () => { cal.startKey = mondayOf(todayKey()); render(); } });
-    const next = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-nav": "next", "aria-label": "Tuần sau", text: "Tuần sau ›", onclick: () => { cal.startKey = addDays(cal.startKey, 7); render(); } });
+    const prev = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-nav": "prev", "aria-label": "Tuần trước", text: "‹ Tuần trước", onclick: () => { navigateCalendar(-1); } });
+    const todayBtn = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-nav": "today", text: "Hôm nay", onclick: () => { cal.startKey=mondayOf(todayKey());cal.monthKey=todayKey().slice(0,7)+"-01";setCalendarMode(cal.mode); } });
+    const next = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-nav": "next", "aria-label": "Tuần sau", text: "Tuần sau ›", onclick: () => { navigateCalendar(1); } });
     const arch = el("input", { type: "checkbox", id: "cal-show-archived", onchange: (ev) => { cal.showArchived = ev.target.checked; render(); } });
     arch.checked = cal.showArchived;
     toolbarHost.replaceChildren(
-      prev, todayBtn, next,
+      el("div",{class:"premium-segment",role:"group","aria-label":"Kiểu lịch"},... [["week","Tuần"],["month","Tháng"],["range","3 tuần"]].map(([mode,label])=>el("button",{class:"chip",type:"button","aria-pressed":String(cal.mode===mode),text:label,onclick:()=>setCalendarMode(mode)}))),prev, todayBtn, next,
       el("span", { class: "cal-range", id: "cal-range", text: `${dm(first)} – ${dm(last)}/${last.slice(0, 4)}` }),
       el("div", { class: "spacer" }),
       el("label", { class: "cal-check", for: "cal-show-archived" }, arch, " Hiện bài đã lưu trữ"),
@@ -121,11 +123,11 @@ export function createCalendar(deps) {
       onclick: () => openEditor(item.id),
       onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openEditor(item.id); } },
     },
-    el("span", { class: "cc-top" },
+    renderCalendarThumb?renderCalendarThumb(item):null,el("span",{class:"premium-cal-text"},el("span", { class: "cc-top" },
       el("span", { class: sch ? "cc-time" : "cc-time cc-none", text: sch ? sch.hm : "--:--" }),
       item.content_type === "reel_script" ? el("span", { class: "cc-tag", text: "Reel" }) : null),
     el("span", { class: "cc-title", text: titleOf(item) }),
-    el("span", { class: "cc-meta" }, badge(`st-${item.status}`, item.status==="approved"&&item.scheduled_at?"Đã duyệt · chưa xác nhận Meta":statusLabels[item.status] || item.status), badge(`c-${c.level}`, c.level === "NONE" ? "Chưa KT" : c.level)));
+    el("span", { class: "cc-meta" }, badge(`st-${item.status}`, item.status==="approved"&&item.scheduled_at?"Đã duyệt · chưa xác nhận Meta":statusLabels[item.status] || item.status), badge(`c-${c.level}`, c.level === "NONE" ? "Chưa KT" : c.level))));
     const node = el("article", { class: `cal-card${item.status === "archived" ? " is-archived" : ""}${movable ? "" : " is-locked"}`, "data-id": item.id, draggable: movable ? "true" : undefined }, open);
     if (movable && sch) {
       node.append(el("div", { class: "cc-move" },
@@ -219,7 +221,7 @@ export function createCalendar(deps) {
           el("span", { class: `cw-count${count > TARGET ? " over" : ""}`, "data-count": String(count), text: `${count} bài · mục tiêu ${TARGET}/tuần` })),
         el("div", { class: "cal-days" }, cells)));
     }
-    gridHost.replaceChildren(tray, ...weeks);
+    gridHost.replaceChildren(...weeks,tray);
     renderEditor();
   }
 

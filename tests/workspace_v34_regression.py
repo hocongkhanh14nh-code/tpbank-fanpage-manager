@@ -207,6 +207,20 @@ class TestWorkspace(unittest.TestCase):
             for v in ["dashboard","content","review","calendar","media","posts","facebook","ai","settings","relaunch"]:
                 self.tab(v)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),w+1,v)
+    def test_approved_premium_design(self):
+        self.login();self.tab("content")
+        expect(self.page.locator("#counts .count")).to_have_count(4)
+        expect(self.page.locator(".premium-post-actions").first).to_be_visible()
+        self.tab("calendar");expect(self.page.locator(".premium-segment")).to_be_visible()
+        self.page.locator(".premium-segment").get_by_role("button",name="Tuần",exact=True).click()
+        expect(self.page.locator(".cal-week")).to_have_count(1)
+        self.page.locator(".premium-segment").get_by_role("button",name="Tháng",exact=True).click()
+        self.assertGreaterEqual(self.page.locator(".cal-week").count(),4)
+        self.tab("media");expect(self.page.locator(".premium-library")).to_be_visible()
+        expect(self.page.locator(".media-guide")).not_to_have_attribute("open","")
+        for width in [320,390,430,768]:
+            self.page.set_viewport_size({"width":width,"height":844})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),width+1)
     def test_unified_editorial_no_structural_null(self):
         self.live_test=True;self.login()
         expect(self.page.locator("#tab-review, #tab-posts, .release-strip, .topbar .env")).to_have_count(0)
