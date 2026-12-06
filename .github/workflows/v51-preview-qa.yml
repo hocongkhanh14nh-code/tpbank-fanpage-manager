@@ -112,3 +112,5 @@ jobs:
           PY
 
 # Re-run regression after JSONB fix and approved-source safety update.
+
+# Locked OCR, scanned PDF, sampled video and version-bound advisory regression.
