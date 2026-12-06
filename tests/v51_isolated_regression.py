@@ -59,6 +59,27 @@ class V51(unittest.TestCase):
  def tearDown(self):
   try:self.assertEqual(self.errors,[])
   finally:self.browser.close();self.p.stop()
+ def test_compact_header_hides_sync_status_without_disabling_updates(self):
+  self.login()
+  bar=self.page.locator(".v51-topbar")
+  sync=bar.locator("#v51-sync-state")
+  expect(sync).to_be_hidden()
+  expect(sync).to_have_attribute("aria-hidden","true")
+  for width in [320,390,430,768,1280]:
+   self.page.set_viewport_size({"width":width,"height":844})
+   result=bar.evaluate("""h=>{
+    const b=h.getBoundingClientRect(),brand=h.querySelector('.brand-lockup').getBoundingClientRect(),logout=[...h.querySelectorAll('button')].find(x=>x.textContent==='Đăng xuất').getBoundingClientRect();
+    return {inside:brand.left>=b.left&&logout.right<=b.right+1,overlap:brand.right>logout.left&&brand.bottom>logout.top&&brand.top<logout.bottom,overflow:h.scrollWidth>h.clientWidth+1,logoutHeight:logout.height};
+   }""")
+   self.assertTrue(result["inside"],(width,result))
+   self.assertFalse(result["overlap"],(width,result))
+   self.assertFalse(result["overflow"],(width,result))
+   self.assertGreaterEqual(result["logoutHeight"],44)
+  self.tab("relaunch")
+  self.items[0]["scheduled_at"]=iso(3);self.items[0]["updated_at"]=iso(0)
+  self.page.evaluate("(()=>{const c=new BroadcastChannel('v51-isolated-changes');c.postMessage('refresh');setTimeout(()=>c.close(),100)})()")
+  expect(self.page.locator("#v51-actual-plan")).to_contain_text("QA chưa lịch",timeout=16000)
+  expect(sync).to_be_hidden()
  def test_draft_order_sources_and_live_risk(self):
   self.login();self.tab("content");expect(self.page.locator("#list .item")).to_have_count(3)
   self.assertEqual(self.page.locator("#list .item").evaluate_all("(els)=>els.map(e=>e.dataset.id)"),[IDS[2],IDS[1],IDS[0]])
