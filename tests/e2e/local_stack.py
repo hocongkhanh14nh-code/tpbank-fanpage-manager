@@ -49,7 +49,7 @@ def prepare():
     if sql("select count(*) from pg_namespace where nspname in ('fanpage','fanpage_v52_preview','fanpage_care_v52_preview');")!='0':raise RuntimeError('Refusing non-empty QA schema')
     sql((ROOT/'tests/e2e/local-schema.sql').read_text())
     for role in ['owner','approver','editor','analyst','unassigned']:
-        email='qa-'+role+'@example.test';pwd=secrets.token_urlsafe(28)
+        email='qa-'+role+'@example.com';pwd=secrets.token_urlsafe(28)
         code,user=request(API+'/auth/v1/admin/users',{'email':email,'password':pwd,'email_confirm':True},{'Authorization':'Bearer '+ENV['SERVICE_ROLE_KEY'],'apikey':ENV['SERVICE_ROLE_KEY']})
         assert code in (200,201) and user.get('id'),f'Local Auth create {role}: HTTP {code}'
         USERS[role]=user['id']; CREDS[role]=(email,pwd)
@@ -106,6 +106,8 @@ def start_edges(target):
 class Proxy(http.server.SimpleHTTPRequestHandler):
     def __init__(self,*args,**kw):super().__init__(*args,directory=str(WEB),**kw)
     def log_message(self,*args):pass
+    def end_headers(self):
+        self.send_header('Cache-Control','no-store');super().end_headers()
     def forward(self):
         path=self.path
         if path.startswith('/functions/v1/'):
@@ -150,10 +152,11 @@ class FullStack(unittest.TestCase):
         expect(self.page.locator('#detail')).to_contain_text('Bài nháp chưa có hình ảnh',timeout=20000)
         self.assertEqual(sql(f"select jsonb_typeof(media_assets)||':'||jsonb_array_length(media_assets) from {E}.items where id='{ITEM}';"),'array:0')
         self.page.get_by_role('button',name='PASS giả lập (chỉ kiểm thử)',exact=True).click()
+        expect(self.page.get_by_role('button',name='Duyệt ngay',exact=True)).to_be_enabled(timeout=20000)
         self.page.get_by_role('button',name='Duyệt ngay',exact=True).click()
         expect(self.page.locator('#detail .badge.st-approved')).to_be_visible(timeout=20000)
         self.assertEqual(sql(f"select status||':'||jsonb_typeof(metadata) from {E}.items where id='{ITEM}';"),'approved:object')
-        self.page.reload();self.page.locator('#tab-content').click();self.page.locator('#list [data-id="'+ITEM+'"]').click()
+        self.page.reload();expect(self.page.locator('#tab-content')).to_be_visible(timeout=20000);self.page.locator('#tab-content').click();self.page.locator('#list [data-id="'+ITEM+'"]').click()
         expect(self.page.locator('#detail .badge.st-approved')).to_be_visible()
     def test_02_auth_roles_stale_and_no_live_publish(self):
         f=NAMES[0]; me={'scope':'fanpage-ai','action':'me'}
