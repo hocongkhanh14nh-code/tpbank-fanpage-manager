@@ -44,7 +44,7 @@ export async function handleSharedAi(db:any,uid:string,b:any){
    const blocked=Date.parse(old?.price_bound?.blockedUntil);if(Number.isFinite(blocked)&&blocked>Date.now())return {status:"BLOCKED",reasons:["provider_cooldown"],retry_at:new Date(blocked).toISOString(),called:false};
    // No paid provider config is silently converted.
    if(old&&old.price_bound?.mode!=="free_only")return {status:"BLOCKED",reasons:["existing_provider_review"],called:false};
-   await tx`INSERT INTO fanpage_care_v1.providers(provider,model,enabled,data_authorized,approved_by,approved_at,price_valid_until,price_bound) VALUES('groq',${MODEL},true,true,${uid}::uuid,clock_timestamp(),${cfg.verifiedUntil}::timestamptz,${JSON.stringify(cfg)}::jsonb) ON CONFLICT(provider,model) DO UPDATE SET enabled=true,data_authorized=true,approved_by=excluded.approved_by,approved_at=excluded.approved_at,price_valid_until=excluded.price_valid_until,price_bound=excluded.price_bound`;
+   await tx`INSERT INTO fanpage_care_v1.providers(provider,model,enabled,data_authorized,approved_by,approved_at,price_valid_until,price_bound) VALUES('groq',${MODEL},true,true,${uid}::uuid,clock_timestamp(),${cfg.verifiedUntil}::timestamptz,${JSON.stringify(cfg)}::text::jsonb) ON CONFLICT(provider,model) DO UPDATE SET enabled=true,data_authorized=true,approved_by=excluded.approved_by,approved_at=excluded.approved_at,price_valid_until=excluded.price_valid_until,price_bound=excluded.price_bound`;
    await tx`UPDATE fanpage_care_v1.controls SET external_data_authorized=true,revision=revision+1,updated_at=clock_timestamp() WHERE id AND NOT live_enabled`;
    await tx`INSERT INTO fanpage_care_v1.audit(action,actor,reason_code) VALUES('free_first_attested',${uid}::uuid,'owner_free_only_12h_public_preview')`;
    return {status:"ACTIVATED",called:false,expires_at:cfg.verifiedUntil};
@@ -125,7 +125,7 @@ export async function handleSharedAi(db:any,uid:string,b:any){
    current=current&&!!doc;
   }
   if(!current){await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='uncertain',finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;return false;}
-  await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='complete',result=${JSON.stringify(result)}::jsonb,finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;
+  await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='complete',result=${JSON.stringify(result)}::text::jsonb,finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;
   return true;
  });
  if(!stillCurrent)return {status:"STALE",called:true,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
