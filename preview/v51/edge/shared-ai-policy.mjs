@@ -12,6 +12,7 @@ export function readiness(controls,provider,budget,keyConfigured,now=Date.now(),
  if(!valid)reasons.push("budget_invalid");
  if(!keyConfigured)reasons.push("missing_key");
  if(controls?.external_data_authorized!==true)reasons.push("external_data_disabled");
+ if(controls?.live_enabled!==false)reasons.push("preview_only");
  if(!provider?.enabled||!provider?.data_authorized||!provider?.approved_by||!provider?.approved_at)reasons.push("provider_unapproved");
  if(!ceiling)reasons.push(free.ok?"free_attestation_expired":free.reason);
  if(remaining===0||ceiling&&ceiling>remaining)reasons.push("budget_blocked");
