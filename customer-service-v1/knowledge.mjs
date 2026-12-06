@@ -1,12 +1,11 @@
 import {CONFIG} from '../config.js';
+import {requireSession,clearSession} from './preview-auth.mjs';
 const el=id=>document.getElementById(id);
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
 async function api(body){if(location.origin!=='https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app')throw Error('Chỉ sử dụng Preview 5.');
-let s;try{s=JSON.parse(localStorage.getItem('fm.session.v1'));}catch{}
-const last=Number(localStorage.getItem('fm.lastActive.v1')||0);
-if(!s?.access_token||!Number.isFinite(s.expires_at)||s.expires_at<=Date.now()+1000||!Number.isFinite(last)||last<=0||Date.now()-last>CONFIG.idleMinutes*60000)throw Error('Hãy đăng nhập lại trên Fanpage Manager Preview.');
+const s=requireSession();
 const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/fanpage-care-v1-knowledge',{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(20000)});
-const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
+if(r.status===401)clearSession();const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
 let busy=false;
 async function load(propose,review){if(busy)return;busy=true;el('load').disabled=true;el('notice').textContent='Đang xử lý...';el('sources').replaceChildren();el('rows').replaceChildren();
 try{if(review)await api(review);if(propose)await api({action:'propose',source:propose});const d=await api({action:'list'});
