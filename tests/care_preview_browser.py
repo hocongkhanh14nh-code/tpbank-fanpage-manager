@@ -44,6 +44,7 @@ class CareBrowser(unittest.TestCase):
             data=req.post_data_json;action=data.get("action");self.calls.append(action)
             if action=="overview":payload=OVERVIEW
             elif action=="list":payload={"sources":[SOURCE],"rows":[FAQ]}
+            elif action=="feedback":payload={"saved":True,"sent":False,"external_calls":0}
             elif action=="local_draft":payload={"sent":False,"review_required":True,"draft":FAQ["answer"],"source":{"id":FAQ["id"],"version":1},"quality":"approved_source_fallback","cached":True,"local_only":True,"external_calls":0,"reserved_vnd":0}
             elif action=="readiness":payload={"provider_approved":False,"free_ready":False}
             else:route.fulfill(status=400,headers=headers,json={"error":"unhandled fixture: "+str(action)});return
@@ -67,5 +68,12 @@ class CareBrowser(unittest.TestCase):
         self.page.get_by_role("button",name="Tạo bản nháp tư vấn bằng Groq").click()
         expect(self.page.locator("#rows")).to_contain_text("Dự phòng nội bộ (Groq chưa đủ điều kiện)")
         self.assertEqual(self.calls.count("local_draft"),2)
+        self.assertNotIn("draft",self.calls)
+    def test_feedback_structured_only(self):
+        self.page.goto(ORIGIN+"/customer-service-v1/knowledge.html")
+        self.page.get_by_label("Đánh giá kiến thức").select_option("missing_condition")
+        self.page.get_by_role("button",name="Gửi đánh giá nghiệp vụ").click()
+        expect(self.page.locator("#rows")).to_contain_text("Đã ghi nhận đánh giá")
+        self.assertEqual(self.calls.count("feedback"),1)
         self.assertNotIn("draft",self.calls)
 if __name__=="__main__":unittest.main(verbosity=2)

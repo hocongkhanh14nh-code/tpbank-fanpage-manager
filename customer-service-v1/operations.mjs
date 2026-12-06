@@ -203,7 +203,7 @@ $('batch-prepare').addEventListener('click',()=>run(async()=>{
  if(!confirm('Xác minh danh mục nguồn công khai và tạo các đề xuất còn thiếu. Đồng thời lưu bản PDF chính thức đã nhập nếu mã băm khớp. Không tự phê duyệt, không gọi Groq, không gửi khách?'))return;
  const k=await readKnowledge('list');
  for(const source of k.sources||[]){
-  const active=k.rows?.find(x=>x.source_url===source.url&&x.question===source.question&&(x.draft_eligible===true||x.status==='pending'));if(active){out.append(node('p',source.question+' · Đã có kiến thức hoặc đề xuất chờ duyệt; không tạo trùng.'));continue;}
+  const active=k.rows?.find(x=>x.source_url===source.url&&x.question===source.question&&x.draft_eligible===true);if(active){out.append(node('p',source.question+' · Đã có kiến thức đủ điều kiện; không tạo trùng.'));continue;}
   const line=node('p',source.question+' · Đang kiểm tra…');out.append(line);
   try{const r=await readKnowledge('propose',{source:source.id});if(r.sent!==false||!r.id)throw Error('Chưa xác nhận được kết quả');line.textContent=source.question+' · '+(r.unchanged?'Đã có phiên bản phù hợp':'Đã tạo đề xuất chờ duyệt');}catch(e){line.textContent=source.question+' · Chưa đủ điều kiện: '+(e instanceof Error?e.message:'Lỗi');}
  }
