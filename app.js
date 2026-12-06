@@ -289,10 +289,12 @@ function renderLogin(message = "") {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.matchMedia("(display-mode: standalone)").matches;
   mount(el("section", { class: "login" },
     el("div", { class: "card" },
-      el("h1", { text: "Fanpage Manager" }),
-      el("p", { class: "lead", text: `TPBank Phú Quốc · ${CONFIG.environment}. Bài chỉ được đăng sau khi người duyệt đồng ý.` }),
+      el("div",{class:"v51-login-brand"},el("img",{src:BRAND_LOGO,alt:"TPBank",width:"174",decoding:"async"}),el("strong",{text:"TPBANK PHÚ QUỐC"}),el("small",{text:"AI FANPAGE MANAGER"})),
+      el("h1", { text: "Đăng nhập" }),
+      el("p", { class: "lead", text: "Vui lòng đăng nhập bằng tài khoản được cấp." }),
+      el("p",{class:"v51-login-env",text:"PREVIEW V5.1 · "+CONFIG.environment}),
       form,
-      el("p", { class: "foot", text: "Mật khẩu chỉ gửi tới máy chủ đăng nhập Supabase, không lưu trong ứng dụng. Quên mật khẩu: nhờ Owner đặt lại trong Supabase. Không gửi mật khẩu qua chat." }),
+      el("p", { class: "foot", text: "Bảo mật: không gửi mật khẩu qua chat. Quên mật khẩu, liên hệ Owner. Bài chỉ được đăng sau khi được phê duyệt." }),
       ios ? el("p", { class: "foot", text: "Cài lên iPhone: mở bằng Safari, bấm Chia sẻ rồi chọn “Thêm vào MH chính”." }) : null,
     )));
   email.focus();
@@ -510,7 +512,7 @@ async function openInReview(id) {
   await showView("review",{keepFilter:true});
   if(state.selectedId===id)document.getElementById("layout")?.classList.add("show-detail");
 }
-function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:title}),el("p",{class:"hint",text:sub})),action);}
+function viewHeading(title,sub,action){return el("div",{class:"workspace-heading"},el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:title}),sub?el("p",{class:"hint",text:sub}):null),action);}
 function mediaAssets(item){return normalizedAssets(item?.media_assets).filter(x=>x&&typeof x==="object"&&!Array.isArray(x));}
 function itemRow(item){return el("button",{class:"workspace-row",type:"button",onclick:()=>openInReview(item.id)},el("div",{class:"workspace-thumb",text:mediaAssets(item).length?"IMG":"TXT"}),el("div",{class:"workspace-grow"},el("strong",{text:str(item.title)||"(Chưa có tiêu đề)"}),el("small",{text:fmtDate(item.scheduled_at)})),el("span",{class:"badge st-"+item.status,text:STATUS[item.status]||item.status}));}
 function retryPanel(target,err,fn){target.replaceChildren(el("div",{class:"alert alert-error",role:"alert",text:err.message}),el("button",{class:"btn btn-ghost",type:"button",text:"Thử lại",onclick:()=>{invalidateReads();fn();}}));}
@@ -521,7 +523,7 @@ async function renderOverview(){
     const [dash,list]=await Promise.all([api("dashboard"),api("list_content")]);
     if(epoch!==sessionEpoch||state.view!=="dashboard"||!target.isConnected)return;
     const items=Array.isArray(list.items)?list.items:[],c=dash.counts||{};
-    const metric=(label,value,filter)=>el("button",{class:"workspace-metric",type:"button",onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),el("small",{text:"Dữ liệu hệ thống"}));
+    const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),);
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
     target.replaceChildren(viewHeading("Tổng quan","Quản lý nội dung · Tuân thủ · Lịch dự kiến",el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")})),
       el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Tập trung vào bản nháp, hình ảnh và phê duyệt trước khi chuyển sang lịch đăng."})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
@@ -632,7 +634,7 @@ function renderCounts() {
   const box = document.getElementById("counts");
   if (!box) return;
   const c = state.counts ?? {};
-  const cell = (n, label) => el("div", { class: "count" }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
+  const cell = (n, label) => el("div", { class: "count v51-status-tile" }, el("b", { text: Number.isFinite(n) ? String(n) : "–" }), el("span", { text: label }));
   box.replaceChildren(cell(c.pending_approval, "Chờ duyệt"), cell(c.drafts, "Nháp"), cell(c.approved, "Đã duyệt"), cell(c.published, "Đã đăng"));
 }
 
@@ -1014,8 +1016,26 @@ if ("serviceWorker" in navigator) {
 
 watchNetwork();
 watchActivity();
-function syncPlan(){if(state.session&&state.me&&state.view==="relaunch"&&navigator.onLine&&!document.hidden){invalidateReads();void relaunch.load();}}
-window.addEventListener("online",syncPlan);document.addEventListener("visibilitychange",syncPlan);setInterval(syncPlan,45000);
+let v51SyncBusy=false;
+async function syncVisible(){
+ if(v51SyncBusy||!state.session||!state.me||!navigator.onLine||document.hidden||readPending.size||state.loading)return;
+ const view=state.view,epoch=sessionEpoch,filter=state.filter,seq=refreshSeq;
+ if(!["relaunch","calendar","content","review","posts"].includes(view))return;
+ // The foreground polling path is read-only; don't replace open editors or in-flight actions.
+ if(view==="calendar"&&!document.getElementById("cal-drawer-host")?.hidden)return;
+ if(sharedReview(view)&&(!document.getElementById("draft-create")?.hidden||state.selectedId))return;
+ v51SyncBusy=true;
+ try{
+   if(view==="relaunch"){await relaunch.load();return;}
+   if(view==="calendar"){await calendar.load();return;}
+   const list=await api("list_content",filter?{status:filter}:{});
+   if(epoch!==sessionEpoch||view!==state.view||filter!==state.filter||seq!==refreshSeq||state.selectedId||!document.getElementById("draft-create")?.hidden)return;
+   const next=Array.isArray(list.items)?list.items:[],fingerprint=rows=>JSON.stringify(rows.map(i=>[i.id,i.updated_at,i.scheduled_at,i.status,i.title]));
+   if(fingerprint(next)!==fingerprint(state.items)){state.items=next;renderList();}
+ }catch(e){/* Keep visible data; existing explicit refresh remains available. */}
+ finally{v51SyncBusy=false;}
+}
+window.addEventListener("online",()=>void syncVisible());document.addEventListener("visibilitychange",()=>void syncVisible());setInterval(()=>void syncVisible(),45000);
 state.session = loadSession();
 if (state.session && idleExpired()) {
   signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
