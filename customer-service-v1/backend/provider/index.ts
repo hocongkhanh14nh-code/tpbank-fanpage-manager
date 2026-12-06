@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {MODEL,MAX_OUTPUT,publicPrompt,validateDraft} from "./provider-policy.mjs";
+import {MODEL,MAX_OUTPUT,publicPrompt,validateDraft,preserveApprovedDraft} from "./provider-policy.mjs";
 import {fingerprint,freeState,pauseUntil,makeFreeConfig} from "./free-first.mjs";
 const originAllowed="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
@@ -20,7 +20,7 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>500)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["readiness","draft","probe","free_activate","free_pause"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm","confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["readiness","draft","probe","free_activate","free_pause","draft_history"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm","confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -82,6 +82,14 @@ Deno.serve(async(req)=>{
   }
 
 
+  if(body.action==="draft_history"){
+   if(!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||""))return reply(400,{error:"Cần phiên bản nguồn."});
+   const [row]=await db`SELECT k.*, d.draft AS candidate,d.request_id,d.finished_at FROM fanpage_care_v1.knowledge k JOIN fanpage_care_v1.public_drafts d ON d.knowledge_id=k.id AND d.source_hash=k.source_hash WHERE k.id=${body.id}::uuid AND k.source_hash=${body.hash} AND d.state='complete' ORDER BY d.created_at DESC LIMIT 1`;
+   if(!row||!validateDraft(row.candidate))return reply(200,{found:false,sent:false});
+   const safe=preserveApprovedDraft(row.candidate,row);
+   if(!safe)return reply(200,{found:false,sent:false});
+   return reply(200,{found:true,...safe,review_required:true,sent:false,cached:true,source:{id:row.id,version:row.version,url:row.source_url},request_id:row.request_id,reserved_vnd:0,settlement:"existing_reservation"});
+  }
   if(body.action==="probe"){
    // Existing successful probe is retained. No second inference bypassing Free-first.
    const [old]=await db`SELECT state,http_status,finished_at FROM fanpage_care_v1.provider_probe WHERE id`;
@@ -101,7 +109,7 @@ Deno.serve(async(req)=>{
    const messages=publicPrompt(k);if(!messages)return null;
    const [day]=await tx`SELECT (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date::text AS d`;
    const [existing]=await tx`SELECT request_id,state,draft FROM fanpage_care_v1.public_drafts WHERE knowledge_id=${k.id}::uuid AND source_hash=${k.source_hash} AND model=${MODEL} AND day_vn=${day.d}::date`;
-   if(existing)return {cached:true,existing,sourceId:k.id,sourceVersion:k.version,sourceUrl:k.source_url};
+   if(existing)return {cached:true,existing,record:k,sourceId:k.id,sourceVersion:k.version,sourceUrl:k.source_url};
    const [b]=await tx`SELECT fanpage_care_v1.reserve_cost(${requestId}::uuid,'groq',${MODEL},${ceiling},false) AS ok`;
    if(!b?.ok)return null;
    await tx`INSERT INTO fanpage_care_v1.public_drafts(request_id,knowledge_id,source_hash,model,day_vn,actor) VALUES(${requestId}::uuid,${k.id}::uuid,${k.source_hash},${MODEL},${day.d}::date,${user.id}::uuid)`;
@@ -112,7 +120,8 @@ Deno.serve(async(req)=>{
   if("cached" in prepared){
    const e=prepared.existing;
    if(e.state!=="complete"||!validateDraft(e.draft))return reply(409,{error:"Lần xử lý trước chưa có kết quả an toàn. Không gọi lặp trong ngày.",sent:false});
-   return reply(200,{draft:e.draft,review_required:true,sent:false,cached:true,source:{id:prepared.sourceId,version:prepared.sourceVersion,url:prepared.sourceUrl},request_id:e.request_id,reserved_vnd:0,settlement:"existing_reservation"});
+   const safe=preserveApprovedDraft(e.draft,prepared.record);if(!safe)return reply(409,{error:"Nguồn không còn đáp ứng kiểm duyệt.",sent:false});
+   return reply(200,{...safe,review_required:true,sent:false,cached:true,source:{id:prepared.sourceId,version:prepared.sourceVersion,url:prepared.sourceUrl},request_id:e.request_id,reserved_vnd:0,settlement:"existing_reservation"});
   }
   // Real inference, fixed endpoint, no tools, no automatic retry. Conservative reservation
   // remains held until provider billing is independently reconciled, including uncertainty.
@@ -134,13 +143,17 @@ Deno.serve(async(req)=>{
    const result=await db.begin(async(tx)=>{
     await tx`SELECT id FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
     const [current]=await tx`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${prepared.sourceId}::uuid AND source_hash=${prepared.sourceHash} FOR SHARE`;
-    const ok=validateDraft(answer)&&!!publicPrompt(current)&&current.version===prepared.sourceVersion;
-    await tx`UPDATE fanpage_care_v1.public_drafts SET state=${ok?"complete":"blocked"},draft=${ok?answer:null},finished_at=now() WHERE request_id=${requestId}::uuid AND state='reserved'`;
-    return ok;
+    const safe=validateDraft(answer)&&current?.version===prepared.sourceVersion?preserveApprovedDraft(answer,current):null;
+    await tx`UPDATE fanpage_care_v1.public_drafts SET state=${safe?"complete":"blocked"},draft=${safe?answer:null},finished_at=now() WHERE request_id=${requestId}::uuid AND state='reserved'`;
+    if(safe?.quality==="approved_source_fallback"){
+     await tx`INSERT INTO fanpage_care_v1.audit(action,actor,entity,reason_code) VALUES('draft_quality_fallback',${user.id}::uuid,${requestId}::uuid,'approved_text_not_preserved')`;
+     if(!await tx`SELECT id FROM fanpage_care_v1.learning_proposals WHERE source_id=${current.id}::uuid AND reason_code='approved_text_not_preserved' AND status='pending'`.then(rows=>rows.length))await tx`INSERT INTO fanpage_care_v1.learning_proposals(category,source_id,reason_code) VALUES(${current.category},${current.id}::uuid,'approved_text_not_preserved')`;
+    }
+    return safe;
    });
    if(!result)return reply(422,{error:"Nội dung hoặc nguồn không vượt qua kiểm tra an toàn. Khoản giữ chỗ vẫn chờ đối soát.",request_id:requestId});
 
-   return reply(200,{draft:answer,review_required:true,sent:false,source:{id:prepared.sourceId,version:prepared.sourceVersion,url:prepared.sourceUrl},request_id:requestId,reserved_vnd:prepared.ceiling,settlement:"pending_billing_reconciliation"});
+   return reply(200,{...result,review_required:true,sent:false,source:{id:prepared.sourceId,version:prepared.sourceVersion,url:prepared.sourceUrl},request_id:requestId,reserved_vnd:prepared.ceiling,settlement:"pending_billing_reconciliation"});
 
   }catch{
    await db`SELECT fanpage_care_v1.settle_cost(${requestId}::uuid,NULL,false)`;
