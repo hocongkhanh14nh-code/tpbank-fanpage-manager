@@ -1,12 +1,5 @@
 name: OCR Production candidate — real local backend
 on:
-  push:
-    branches: ['release/ocr-production-safe']
-    paths:
-      - 'tests/e2e/**'
-      - 'docs/releases/**'
-      - 'customer-service-v1/backend/production/operations.ts'
-      - '.github/workflows/ocr-production-qa.yml'
   workflow_dispatch:
 permissions:
   contents: read
