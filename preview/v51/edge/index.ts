@@ -45,7 +45,7 @@ Deno.serve(async(req:Request)=>{
   let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID");}
   if(!b||typeof b!=="object"||Array.isArray(b)||typeof b.action!=="string")throw Error("INVALID");
   const a=b.action,scope=b.scope;
-  if(scope==="fanpage-ai"&&["ai_readiness","ai_marketing_review","ai_kb_answer"].includes(a)){return reply(200,await handleSharedAi(sql(),uid,b));}
+  if(scope==="fanpage-ai"&&["ai_readiness","ai_marketing_review","ai_kb_answer","ai_free_activate","ai_free_pause"].includes(a)){return reply(200,await handleSharedAi(sql(),uid,b));}
   const result=await sql().begin(async(tx:any)=>{
    const [member]=await tx`SELECT role,is_active,display_name FROM fanpage.members WHERE user_id=${uid}::uuid`;
    if(!member?.is_active||!ROLES.includes(member.role))throw Error("FORBIDDEN");
