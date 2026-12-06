@@ -91,21 +91,21 @@ Deno.serve(async(req:Request)=>{
    if(scope==="fanpage-care-v37"&&a==="restore_post"){can(role,["owner"]);const i=await getItem(b.id);stale(i,b);if(i.status!=="archived"||b.confirm!==true||clean(b.reason??"",300,true).length<3)throw Error("LOCKED");const [item]=await tx`UPDATE fanpage_v51_preview.items SET status='draft',scheduled_at=NULL,updated_by=${uid}::uuid,updated_at=clock_timestamp() WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item};}
    if(scope==="fanpage-media-v39"&&["upload_original","sign","status","submit_content"].includes(a)){
     const i=await getItem(b.id),assets=Array.isArray(i.media_assets)?i.media_assets:[];
-    if(a==="status")return {required:required(i),present:assets.length>0};
+    if(a==="status"){const paths=assets.filter((x:any)=>x.bucket===BUCKET&&x.path.startsWith(i.id+"/")).map((x:any)=>x.path);if(!paths.length)return {required:required(i),present:false};const [n]=await tx`SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id=${BUCKET} AND name=ANY(${paths}::text[])`;return {required:required(i),present:n.n===paths.length};}
     if(a==="sign"){const asset=assets.find((x:any)=>x.bucket===BUCKET&&x.path===b.path&&b.bucket===BUCKET&&x.path.startsWith(i.id+"/"));if(!asset)throw Error("NOT_FOUND");const signed=await (await bucket()).from(BUCKET).createSignedUrl(asset.path,60);if(signed.error||!signed.data?.signedUrl)throw Error("MEDIA");return {url:signed.data.signedUrl};}
     can(role,EDITORS);if(!["draft","rejected"].includes(i.status))throw Error("LOCKED");
     if(a==="submit_content"){stale(i,b);if(required(i)&&!assets.length)throw Error("MEDIA");throw Error("GATE");}
     if(!HASH.test(b.sha256??"")||typeof b.base64!=="string"||b.base64.length>max||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.base64))throw Error("INVALID");
     let bytes:Uint8Array;try{bytes=Uint8Array.from(atob(b.base64),c=>c.charCodeAt(0));}catch{throw Error("INVALID");}
     const f=formatOf(bytes);if(!f||await digest(bytes)!==b.sha256)throw Error("INVALID");
-    const prior=assets.find((x:any)=>x.sha256===b.sha256&&x.bucket===BUCKET);if(prior)return {item:i,asset:prior,verified:true,duplicate:true};
+    const prior=assets.find((x:any)=>x.sha256===b.sha256&&x.bucket===BUCKET);if(prior){const read=await (await bucket()).from(BUCKET).download(prior.path);if(read.error||!read.data||await digest(new Uint8Array(await read.data.arrayBuffer()))!==b.sha256)throw Error("MEDIA");return {item:i,asset:prior,verified:true,duplicate:true};}
     if(assets.length>=MAX_BATCH)throw Error("LIMIT");
     await tx`SELECT pg_advisory_xact_lock(hashtextextended('v51-preview:storage',0))`;
     const [usage]=await tx`SELECT coalesce(sum((metadata->>'size')::bigint),0)::bigint AS bytes FROM storage.objects WHERE bucket_id=${BUCKET} AND metadata->>'size' ~ '^[0-9]+$'`;
     if(Number(usage.bytes)+bytes.length>64*1024*1024)throw Error("LIMIT");
     const name=clean(b.name,240,true),path=i.id+"/"+b.sha256+"."+f.ext,s=await bucket();
     const stored=await s.from(BUCKET).upload(path,bytes,{contentType:f.mime,upsert:false,cacheControl:"0"});
-    if(stored.error){const r=await s.from(BUCKET).download(path);if(r.error||!r.data||await digest(new Uint8Array(await r.data.arrayBuffer()))!==b.sha256)throw Error("UNAVAILABLE");}
+    const verified=await s.from(BUCKET).download(path);if(verified.error||!verified.data||await digest(new Uint8Array(await verified.data.arrayBuffer()))!==b.sha256)throw Error("UNAVAILABLE");
     const asset={type:"image",bucket:BUCKET,path,sha256:b.sha256,label:name,bytes:bytes.length,mime:f.mime};
     const [item]=await tx`UPDATE fanpage_v51_preview.items SET media_assets=${JSON.stringify([...assets,asset])}::jsonb,updated_by=${uid}::uuid,updated_at=clock_timestamp(),metadata=${JSON.stringify({...metaOf(i),requires_compliance_check:true})}::jsonb WHERE id=${i.id}::uuid AND owner_id=${uid}::uuid RETURNING *`;await audit(a,i.id);return {item,asset,verified:true,duplicate:false};
    }
@@ -117,7 +117,7 @@ Deno.serve(async(req:Request)=>{
     if(a==="kb_upload"){
      if(b.confirm_authorized!==true||!["public","internal"].includes(b.classification))throw Error("FORBIDDEN");
      const name=clean(b.name,160,true),group=clean(b.product_group,80,true),source=sourceOf(b.source,b.classification),content=b.content;
-     if(!/\.(txt|csv)$/i.test(name)||!safeDocument(content)||new TextEncoder().encode(content).length>200000||!HASH.test(b.sha256??"")||await digest(new TextEncoder().encode(content))!==b.sha256||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until)throw Error("INVALID");
+     if(!/\.(txt|csv)$/i.test(name)||!safeDocument(content)||!content.trim()||new TextEncoder().encode(content).length>200000||!HASH.test(b.sha256??"")||await digest(new TextEncoder().encode(content))!==b.sha256||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until)throw Error("INVALID");
      await lockOwner();const [n]=await tx`SELECT count(*)::int n FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid`;if(n.n>=30)throw Error("LIMIT");
      const [dup]=await tx`SELECT id FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND sha256=${b.sha256}`;if(dup)throw Error("DUPLICATE");
      const [last]=await tx`SELECT coalesce(max(version),0)::int version FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND original_name=${name} AND source=${source}`;
