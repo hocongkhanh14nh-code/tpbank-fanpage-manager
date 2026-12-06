@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {sources,sourceMatches} from './source-catalog.mjs';import {publicPrompt,validateDraft} from './provider-policy.mjs';
-test('three distinct official sources',()=>{assert.equal(sources.length,3);assert.equal(new Set(sources.map(s=>s.id)).size,3);for(const s of sources)assert.equal(new URL(s.url).hostname,'tpb.vn');});
+test('five distinct official sources',()=>{assert.equal(sources.length,5);assert.equal(new Set(sources.map(s=>s.id)).size,5);for(const s of sources)assert.equal(new URL(s.url).hostname,'tpb.vn');});
 test('source marker rejects unrelated page',()=>{for(const s of sources)assert.equal(sourceMatches(s.url,'Home page'),false);});
 test('matching product marker on each source',()=>{assert.equal(sourceMatches(sources[0].url,'QR Vạn năng'),true);assert.equal(sourceMatches(sources[1].url,'SoftPOS Smartphone'),true);assert.equal(sourceMatches(sources[2].url,'Vay mua ô tô'),true);assert.equal(sourceMatches('https://evil.test/','QR Vạn năng'),false);});
 test('all catalog records remain ineligible before approval',()=>{for(const s of sources)assert.equal(publicPrompt({...s,source_url:s.url,status:'pending',visibility:'public'}),null);});
