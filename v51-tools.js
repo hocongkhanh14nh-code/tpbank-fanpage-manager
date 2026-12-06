@@ -1,9 +1,17 @@
 // V5.1 preview only. Local advisory, not a compliance verdict or approval gate.
 export function timeValue(v){const x=typeof v==="string"&&v?Date.parse(v):NaN;return Number.isFinite(x)?x:null;}
 
-export function orderDrafts(items){return [...items].sort((a,b)=>{if(a.status!=="draft"&&b.status!=="draft")return 0;if(a.status!=="draft")return 1;if(b.status!=="draft")return -1;const x=timeValue(a.scheduled_at),y=timeValue(b.scheduled_at);if(x!==null&&y!==null&&x!==y)return x-y;if(x!==null&&y===null)return -1;if(x===null&&y!==null)return 1;return (timeValue(b.created_at)??0)-(timeValue(a.created_at)??0)||String(a.id).localeCompare(String(b.id));});}
-
-export function vnDay(ms){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(ms));}
+export function orderDrafts(items){
+ const drafts=items.filter(x=>x.status==="draft").sort((a,b)=>{
+  const x=timeValue(a.scheduled_at),y=timeValue(b.scheduled_at);
+  if(x!==null&&y!==null&&x!==y)return x-y;
+  if(x!==null&&y===null)return -1;
+  if(x===null&&y!==null)return 1;
+  return (timeValue(b.created_at)??0)-(timeValue(a.created_at)??0)||String(a.id).localeCompare(String(b.id));
+ });
+ let n=0;return items.map(x=>x.status==="draft"?drafts[n++]:x);
+}
+export function vnDay(ms){const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(ms)).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}
 
 export function planRows(items,now=Date.now()){const start=vnDay(now),end=vnDay(now+29*86400000);return items.filter(x=>x.status!=="archived"&&timeValue(x.scheduled_at)!==null&&vnDay(timeValue(x.scheduled_at))>=start&&vnDay(timeValue(x.scheduled_at))<=end).sort((a,b)=>timeValue(a.scheduled_at)-timeValue(b.scheduled_at)||String(a.id).localeCompare(String(b.id)));}
 
