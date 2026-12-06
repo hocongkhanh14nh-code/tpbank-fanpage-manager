@@ -8,11 +8,12 @@ const cat={product:'Sản phẩm',faq:'FAQ',service:'Dịch vụ',loan_rate:'Lã
 const productNames={merchant:'QR/POS và hộ kinh doanh',auto:'Ô tô',home:'Nhà ở',business:'Vốn kinh doanh',deposit:'Tiền gửi',card:'Thẻ',account:'Tài khoản',service:'Hỗ trợ dịch vụ'};
 const statusNames={pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối',revoked:'Thu hồi',assigned:'Đã phân công Preview',accepted:'Đã tiếp nhận',closed:'Đã đóng',withdrawn:'Đã rút đồng ý'};
 let state=null,busy=false,owner=false,epoch=0;
+const batchRows=new Map();
 const dateVN=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const notice=(s)=>{$('notice').textContent=s;};
 function select(id,items,label,placeholder){const e=$(id);e.replaceChildren();if(placeholder){const o=node('option',placeholder);o.value='';e.append(o);}for(const item of items){const o=node('option',label(item));o.value=typeof item==='string'?item:item.id;e.append(o);}}
 function btn(label,fn,secondary=false){const b=node('button',label,secondary?'secondary':undefined);b.type='button';b.addEventListener('click',fn);return b;}
-function showSession(){const signed=!!getSession();$('login-panel').hidden=signed;$('session-actions').hidden=!signed;$('workspace').hidden=!signed||!state;if(!signed){state=null;owner=false;if(typeof clearBatchRows==='function'&&document.readyState==='complete')clearBatchRows();for(const id of ['metrics','doc-list','policy-list','roster-list','lead-list','report','proposals','evidence-results','source-checks','meta-proof','meta-results','acceptance-results','batch-members','batch-prep-results'])$(id).replaceChildren();$('lead-source').replaceChildren();$('policy-text').value='';$('policy-scope').value='';$('file').value='';notice('Đăng nhập để sử dụng trung tâm nghiệp vụ.');}}
+function showSession(){const signed=!!getSession();$('login-panel').hidden=signed;$('session-actions').hidden=!signed;$('workspace').hidden=!signed||!state;if(!signed){state=null;owner=false;clearBatchRows();for(const id of ['metrics','doc-list','policy-list','roster-list','lead-list','report','proposals','evidence-results','source-checks','meta-proof','meta-results','acceptance-results','batch-members','batch-prep-results'])$(id).replaceChildren();$('lead-source').replaceChildren();$('policy-text').value='';$('policy-scope').value='';$('file').value='';notice('Đăng nhập để sử dụng trung tâm nghiệp vụ.');}}
 async function api(action,extra={}){const s=requireSession();const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/fanpage-care-v1-operations',{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify({action,...extra}),cache:'no-store',signal:AbortSignal.timeout(45000)});if(r.status===401){clearSession();state=null;showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);if(d.sent!==false)throw Error('Không xác nhận được chế độ an toàn.');return d;}
 async function run(fn){if(busy)return;busy=true;const v=++epoch;notice('Đang xử lý...');try{await fn(v);}catch(e){if(v===epoch)notice(e instanceof Error?e.message:'Không xử lý được.');}finally{busy=false;showSession();}}
 async function refresh(){const d=await api('overview');if(!getSession())return;if(d.live_send!==false||d.external_calls!==0)throw Error('Preview chưa xác nhận được chốt an toàn.');state=d;owner=d.owner===true;draw();syncOfficial();notice('Đã đọc dữ liệu thực tế.');}
@@ -153,7 +154,6 @@ function addCellReview(output,doc,page){
  panel.append(save,result,load,list);output.append(panel);
 }
 
-const batchRows=new Map();
 function clearBatchRows(){batchRows.clear();$('batch-members').replaceChildren();}
 $('batch-members-load').addEventListener('click',()=>run(async()=>{
  clearBatchRows();const res=await api('rbo_members');
