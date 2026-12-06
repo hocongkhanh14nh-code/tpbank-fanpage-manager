@@ -1,0 +1,15 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {publicQuestion,priorBot,continuedInbound,handoffReason} from './followup.mjs';import {eligibleFaq} from './live-faq.mjs';import {sources} from './source-catalog.mjs';import {sendOnce} from './automation.js';
+const now=Date.parse('2026-12-06T07:10:00Z'),h='a'.repeat(64),row={state:'sent',generation:2,outbound_hash:h,updated_at:new Date(now-30000).toISOString()};
+const rec={...sources[0],id:'fixture',version:1,source_url:sources[0].url,source_hash:h,status:'approved',visibility:'public',approved_by:'fixture',scope:{conditions_verified:true,general:true},valid_from:'2026-12-01',valid_until:'2026-12-31'};
+const e={channel:'messenger',key:'m:inbound',text:'QR Vạn năng là gì?',sender:'789',target:'789',timestamp:now-1000};
+test('aliases are opt-in and preserve approved record',()=>{assert.equal(eligibleFaq(e,[rec],now),null);assert.equal(eligibleFaq(e,[rec],now,true)?.id,rec.id);assert.equal(eligibleFaq(e,[{...rec,status:'pending'}],now,true),null);});
+for(const q of ['tôi muốn vay 500 triệu','lai suat vay mua nha','otp 123456','qr van nang la gi va so tai khoan','khong muon tu van','thẻ tín dụng','tài khoản shopname'])test('no broad mapping '+q,()=>assert.equal(publicQuestion(q),null));
+test('confirmed prior bot only',()=>assert.equal(priorBot(row,2,now),h));
+for(const patch of [{state:'handoff'},{state:'uncertain'},{generation:1},{outbound_hash:null},{updated_at:new Date(now-600001).toISOString()},{updated_at:new Date(now+1000).toISOString()}])test('no continuation '+JSON.stringify(patch),()=>assert.equal(priorBot({...row,...patch},2,now),null));
+const a={id:'inbound',from:{id:'789'},created_time:new Date(e.timestamp).toISOString()},b={id:'bot-mid',from:{id:'123'},created_time:new Date(now-30000).toISOString()};
+const data=(m)=>({data:[{messages:{data:m,paging:{next:'older'}}}]});
+const hash=async id=>id==='bot-mid'?h:'b'.repeat(64);
+test('only consecutive bot-confirmed response',async()=>assert.equal(await continuedInbound(data([a,b]),e,'123',h,hash),true));
+for(const pair of [[a,{...b,id:'human-mid'}],[{...a,id:'other'},b],[a,{...b,from:{id:'789'}}],[b,a],[a],[a,{...b,created_time:new Date(now+1000).toISOString()}]])test('block incorrect conversation '+JSON.stringify(pair),async()=>assert.equal(await continuedInbound(data(pair),e,'123',h,hash),false));
+test('bounded triage',()=>{assert.equal(handoffReason('tôi muốn đăng ký'), 'rbo_consent_required');assert.equal(handoffReason('lãi suất vay'), 'financial_policy_review');assert.equal(handoffReason('tôi bị mất tiền'), 'urgent_support_review');});
+test('receipt available only from confirmed send',async()=>{const s=await sendOnce({version:'v26.0',page:'123',event:e,answer:rec.answer,token:'fixture',fetcher:async()=>new Response(JSON.stringify({message_id:'bot-mid'}))});assert.equal(s.messageId,'bot-mid');});
