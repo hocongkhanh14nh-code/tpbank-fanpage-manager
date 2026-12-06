@@ -1,0 +1,7 @@
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
+const src=readFileSync(new URL('../sw.js',import.meta.url),'utf8'),origin='https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app';
+function harness(){const handlers={},matched=[];const sandbox={URL,Response,self:{location:{origin},registration:{scope:origin+'/'},addEventListener:(k,v)=>handlers[k]=v},fetch:async()=>{throw Error('offline')},caches:{match:async key=>{matched.push(key);return 'cached root'}}};vm.runInNewContext(src,sandbox);return {matched,request(path,mode='navigate',method='GET'){let p;handlers.fetch({request:{url:new URL(path,origin).href,mode,method},respondWith:v=>p=v});return p;}};}
+for(const path of ['/customer-service-v1/knowledge.html','/customer-service-v1/status.html','/customer-service-v1/preview-auth.mjs','/customer-service-v1/knowledge.html?fresh=1','/other-page'])test('no shell substitution '+path,()=>{const h=harness();assert.equal(h.request(path),undefined);assert.equal(h.matched.length,0);});
+test('root offline fallback retained',async()=>{const h=harness();assert.equal(await h.request('/'),'cached root');assert.deepEqual(h.matched,['./index.html']);});
+test('no interception of auth POST',()=>{const h=harness();assert.equal(h.request('/','cors','POST'),undefined);});
+test('no interception of remote requests',()=>{const h=harness();assert.equal(h.request('https://example.com/'),undefined);});
