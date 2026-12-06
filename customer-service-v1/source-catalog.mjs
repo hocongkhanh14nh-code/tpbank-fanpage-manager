@@ -1,0 +1,7 @@
+// Curated official public sources. Only review proposals, never automatic approval.
+export const sources=Object.freeze([
+ {id:"qr-product",url:"https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang",question:"QR Vạn năng TPBank là gì?",answer:"QR Vạn năng là giải pháp giúp nhận thanh toán từ nhiều nền tảng và hỗ trợ thanh toán đa quốc gia qua một mã QR. Điều kiện và phạm vi sử dụng cần được đối chiếu với chính sách hiện hành.",category:"product",markers:[/QR\s*Vạn\s*năng|QR\s*V&#(?:7841|x1ea1);n\s*n&#(?:259|x103);ng/i]},
+ {id:"softpos-product",url:"https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-tpbank-softpos",question:"TPBank SoftPOS là gì?",answer:"TPBank SoftPOS hỗ trợ sử dụng điện thoại thông minh phù hợp để chấp nhận thanh toán thẻ mà không cần máy POS riêng. Điều kiện thiết bị, đăng ký dịch vụ và phí cần được đối chiếu với quy định hiện hành.",category:"product",markers:[/SoftPOS/i,/smartphone|điện thoại|Smartphone/i]},
+ {id:"auto-product",url:"https://tpb.vn/khach-hang-ca-nhan/vay-the-chap/vay-mua-o-to",question:"TPBank có sản phẩm vay mua ô tô không?",answer:"TPBank có sản phẩm vay mua ô tô. Điều kiện cấp tín dụng, hồ sơ, lãi suất và thời hạn vay cần được xác minh theo chính sách hiện hành và từng trường hợp cụ thể.",category:"product",markers:[/vay\s*mua\s*(?:ô\s*tô|oto|o\s*to)/i]}
+]);
+export function sourceMatches(url,html){const s=sources.find(x=>x.url===url);return !!s&&typeof html==="string"&&html.length>0&&html.length<=2_000_000&&s.markers.every(m=>m.test(html.normalize("NFC")));}
