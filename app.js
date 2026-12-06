@@ -500,7 +500,7 @@ async function showView(name,{keepFilter=false}={}) {
     if(!keepFilter){state.filter=state.view==="posts"?"published":legacyReview||!canSubmit()?"pending_approval":"";state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";}
     const heading=document.getElementById("editor-head");
     heading.replaceChildren(el("div",{},el("p",{class:"eyebrow",text:"KHÔNG GIAN BIÊN TẬP"}),el("h2",{text:state.view==="posts"?"Bài đăng":"Quản lý nội dung"})),... (state.view==="content"&&canSubmit()?[el("button",{class:"btn btn-primary",type:"button",text:"+ Tạo bản nháp",onclick:()=>openNewDraft()})]:[]));
-    if(role()==="owner"&&state.me?.owner_v36_error)heading.append(el("div",{class:"alert alert-error",role:"alert",text:"Chưa xác nhận quyền tự duyệt Owner: "+state.me.owner_v36_error},el("button",{class:"btn btn-ghost",type:"button",text:"Kiểm tra lại quyền",onclick:async()=>{await refreshOwnerPermissions();await showView(state.view,{keepFilter:true});}})));
+    if(role()==="owner"&&state.me?.owner_v36_error)heading.append(el("div",{class:"alert alert-error",role:"alert",text:"Chưa xác nhận quyền tự duyệt Owner: "+state.me.owner_v36_error},el("button",{class:"btn btn-ghost",type:"button",text:"Kiểm tra lại quyền",onclick:async()=>{await refreshOwnerPermissions();if(state.session&&state.me&&sharedReview(state.view))await showView(state.view,{keepFilter:true});}})));
     document.getElementById("draft-create").hidden=true;
     renderFilters();return refresh();
   }
@@ -1046,6 +1046,15 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => { /* ứng dụng vẫn chạy không cần SW */ }); });
 }
 
+function refreshEditorialListIfIdle(){
+  if(!state.session||!state.me||!navigator.onLine||document.hidden||!sharedReview(state.view)||state.selectedId||state.loading)return;
+  const draft=document.getElementById("draft-create");if(!draft||!draft.hidden)return;
+  if(idleExpired())return;
+  invalidateReads();void refresh();
+}
+document.addEventListener("visibilitychange",refreshEditorialListIfIdle);
+window.addEventListener("online",refreshEditorialListIfIdle);
+setInterval(refreshEditorialListIfIdle,30000);
 watchNetwork();
 watchActivity();
 state.session = loadSession();
