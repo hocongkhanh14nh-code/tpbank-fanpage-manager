@@ -320,7 +320,15 @@ Deno.serve(async(req)=>{
    if(b.action==="lead_close"){
     const [l]=await tx`update fanpage_care_v52_preview.lead_reviews set state='closed',updated_at=now() where id=${requireId(b.id)}::uuid and state in ('pending','assigned','accepted') returning id`;if(!l)throw Error("LOCKED");await audit("lead_preview_closed",l.id,"no_conversion_claim");return {ok:true};
    }
-   if(b.action==="report_refresh"){await tx`select fanpage_care_v52_preview.refresh_quality()`;await tx`select fanpage_care_v52_preview.refresh_research_queue()`;/* No external research jobs in isolated Preview. */await tx`select fanpage_care_v52_preview.refresh_research_queue()`;return {ok:true};}
+   if(b.action==="report_refresh"){
+    // Only public website monitoring metadata; retain actual timestamps and hashes. Never write to production.
+    await tx`insert into fanpage_care_v52_preview.source_checks(day_vn,request_id,state,http_status,content_hash,checked_at,created_at,source_id)
+    select day_vn,request_id,state,http_status,content_hash,checked_at,created_at,source_id from fanpage_care_v1.source_checks where day_vn=(now() at time zone 'Asia/Ho_Chi_Minh')::date and checked_at is not null
+    on conflict(day_vn,source_id) do update set state=excluded.state,http_status=excluded.http_status,content_hash=excluded.content_hash,checked_at=excluded.checked_at where excluded.checked_at>fanpage_care_v52_preview.source_checks.checked_at`;
+    await tx`select fanpage_care_v52_preview.refresh_quality()`;await tx`select fanpage_care_v52_preview.refresh_research_queue()`;
+    await tx`with snapshot as(select jsonb_build_object('scope','v52_preview_public_only','knowledge',coalesce(jsonb_agg(to_jsonb(k)-'created_by'-'approved_by' order by k.id),'[]'::jsonb)) payload from fanpage_care_v52_preview.knowledge k where visibility='public') insert into fanpage_care_v52_preview.knowledge_backups(day_vn,payload,payload_sha) select (now() at time zone 'Asia/Ho_Chi_Minh')::date,payload,encode(sha256(convert_to(payload::text,'UTF8')),'hex') from snapshot on conflict(day_vn) do nothing`;
+    await audit("preview_report_refresh",null,"public_monitor_metadata_no_live_write");return {ok:true,source_origin:"existing_public_monitor",external_calls:0};
+   }
    if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v52_preview.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review','source_snapshot_changed','source_monitor_unavailable','reviewer_missing_condition','reviewer_wrong_product','reviewer_outdated_source','reviewer_unclear','reviewer_needs_human_review') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
    throw Error("INVALID");
   });

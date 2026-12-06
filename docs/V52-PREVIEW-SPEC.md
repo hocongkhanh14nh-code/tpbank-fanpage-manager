@@ -44,3 +44,9 @@ Read-only. Target UUID e712adc0-e4c4-4f16-bd42-a0960f23425d. Status approved. On
 
 ## Cập nhật Production đồng thời
 Tại thời điểm kiểm tra cuối, Production đã cập nhật đến `f7517ff2705b20a253184dead5233d2a96682cb9` (kho tri thức tìm kiếm, nhóm sản phẩm và trạng thái duyệt). Đã tích hợp toàn bộ 7 tệp thay đổi từ mốc mới, giữ nguyên khóa an toàn Preview và bổ sung kiểm thử tương ứng.
+
+## QA closure update — 06/12/2026
+- Read-only import of actual public source monitoring metadata from existing monitor, preserving checked_at and digest. No changes to Production source checks. Eight groups verified, FAQ alternative source unavailable; research queue retains all nine. Owner report refresh repeats sync and creates daily public-only SHA backup. No new cron.
+- Exact local draft save now explicit Owner action (no model, no reservation); read-only local_draft remains available for acceptance. Historical draft record seeded from Owner-approved QR answer and audit marked automated QA. Scope hold rejects fallback.
+- Owner QA roster and one assigned synthetic lead seeded only in Preview; real acceptance requires authenticated Owner tap on RBO queue; no customer consent or real staff role claimed.
+- Existing structured PDF cell selection and approval restrictions preserved. Real PDF evidence and actual policy approval remain separate human review tasks; no auto-approval or inferred rates. Meta simulated urgent decisions on both channels counted separately from live delivery, which remains locked.
