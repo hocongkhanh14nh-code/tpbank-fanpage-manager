@@ -59,6 +59,8 @@ jobs:
           JS
       - name: V5.1 realtime protocol (mock socket)
         run: node tests/v51-realtime.mjs
+      - name: Shared AI budget and data safety policy
+        run: node tests/v51-shared-ai.mjs
       - name: V5.1 evidence gate (synthetic fixtures)
         run: node tests/v51-qa.mjs
       - name: Existing regression policy tests (local mocks only)
@@ -76,7 +78,9 @@ jobs:
       - name: Existing browser regression (all external calls intercepted)
         run: python tests/workspace_v34_regression.py
       - name: Isolated Edge API syntax
-        run: node --experimental-strip-types --check preview/v51/edge/index.ts
+        run: |
+          node --experimental-strip-types --check preview/v51/edge/index.ts
+          node --experimental-strip-types --check preview/v51/edge/shared-ai.ts
       - name: V5.1 isolated browser regression (mock transport)
         run: python tests/v51_isolated_regression.py
       - name: Live sandbox anonymous denial and CORS (no writes)
