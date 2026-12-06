@@ -6,6 +6,11 @@ async function api(body,endpoint='fanpage-care-v1-knowledge'){if(location.origin
 const s=requireSession();
 const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/'+endpoint,{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(30000)});
 if(r.status===401){clearSession();showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);return d;}
+function renderDraft(result,d,r){
+ if(d.sent!==false||d.review_required!==true||typeof d.draft!=='string'||d.source?.id!==r.id||Number(d.source?.version)!==Number(r.version)||!['ai_exact_source','approved_source_fallback'].includes(d.quality))throw Error('Không xác nhận được nguồn hoặc kiểm duyệt bản nháp.');
+ const type=d.quality==='approved_source_fallback'?'AI chưa bảo toàn toàn bộ nội dung; dùng nguyên văn kiến thức đã duyệt':'Bản nháp Groq giữ nguyên nội dung đã duyệt';
+ result.textContent=type+': '+d.draft+' · Nguồn: phiên bản '+d.source.version+' · Chờ duyệt · Chưa gửi · '+(d.cached?'Không gọi thêm AI, không giữ chỗ mới':'Giữ chỗ '+Number(d.reserved_vnd).toLocaleString('vi-VN')+' đ')+'.';
+}
 let busy=false;
 async function load(propose,review){if(busy)return;if(!getSession()){showSession();return;}busy=true;el('load').disabled=true;el('notice').textContent='Đang xử lý...';
 try{if(review)await api(review);if(propose)await api({action:'propose',source:propose});const d=await api({action:'list'});
@@ -27,9 +32,12 @@ if(r.status==='approved'&&['faq','product','service'].includes(r.category)){
  result.textContent='Đang tạo bản nháp...';
  const d=await api({action:'draft',id:r.id,hash:r.source_hash,confirm:true},'fanpage-care-v1-provider');
  if(d.sent!==false||d.review_required!==true||typeof d.draft!=='string'||d.source?.id!==r.id||Number(d.source?.version)!==Number(r.version))throw Error('Không xác nhận được nguồn bản nháp.');
- result.textContent='Bản nháp chờ duyệt: '+d.draft+' · Nguồn: phiên bản '+d.source.version+' · Chưa gửi · Giữ chỗ '+Number(d.reserved_vnd).toLocaleString('vi-VN')+' đ.';
+ renderDraft(result,d,r);
  }catch(e){result.textContent=e instanceof Error?e.message:'Không tạo được bản nháp.';}finally{busy=false;b.disabled=r.draft_eligible!==true;showSession();}
- });box.append(b,result);
+ });
+ const history=node('button','Xem bản nháp đã lưu (không gọi AI)');history.type='button';history.disabled=r.draft_eligible!==true;
+ history.addEventListener('click',async()=>{if(busy)return;busy=true;history.disabled=true;try{const d=await api({action:'draft_history',id:r.id,hash:r.source_hash},'fanpage-care-v1-provider');if(!d.found){result.textContent='Chưa có bản nháp còn đủ điều kiện.';return;}renderDraft(result,d,r);}catch(e){result.textContent=e instanceof Error?e.message:'Không đọc được bản nháp.';}finally{busy=false;history.disabled=r.draft_eligible!==true;showSession();}});
+ box.append(b,history,result);
 }
 el('rows').append(box);}
 el('notice').textContent=propose?'Đã xử lý đề xuất. Không tự động duyệt.':'Đã đọc dữ liệu thực tế.';
