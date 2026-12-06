@@ -78,7 +78,7 @@ class V51(unittest.TestCase):
   root.get_by_label("Nhóm sản phẩm",exact=True).fill("QR")
   root.get_by_label("Có hiệu lực từ",exact=True).fill((datetime.now(timezone.utc)-timedelta(days=2)).date().isoformat())
   root.get_by_label("Hết hiệu lực",exact=True).fill((datetime.now(timezone.utc)+timedelta(days=10)).date().isoformat())
-  root.get_by_label("Chọn tệp TXT hoặc CSV").set_input_files({"name":"qa.txt","mimeType":"text/plain","buffer":"Nội dung QA".encode()})
+  root.get_by_label("Chọn tệp TXT hoặc CSV, Word DOCX hoặc Excel XLSX").set_input_files({"name":"qa.txt","mimeType":"text/plain","buffer":"Nội dung QA".encode()})
   root.locator("#kb-v51-consent").check()
   root.get_by_label("Phân loại tài liệu").select_option("restricted")
   root.get_by_role("button",name="Tải tài liệu vào kho Preview").click()
