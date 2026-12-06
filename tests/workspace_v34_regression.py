@@ -324,7 +324,7 @@ class TestWorkspace(unittest.TestCase):
         self.assertEqual(self.page.locator(".tabs .tab").nth(2).get_attribute("data-view"),"care")
         expect(self.page.locator("#care-operations-link")).to_be_visible()
         self.assertTrue(self.page.locator("#view-care").evaluate("e=>e.firstElementChild.id==='care-heading' && e.lastElementChild.id==='live-publish-v45'"))
-        self.assertEqual(sum(url.endswith("/fanpage-care-v1-prod-status") and action=="status" for url,action,_ in self.calls),1)
+        self.assertEqual(sum(url=="fanpage-care-v1-prod-status" and action=="status" for url,action,_ in self.calls),1)
         self.assertFalse(any(a in ("knowledge_list","care_history") for _,a,_ in self.calls))
         for width in (320,390,430,768):
             self.page.set_viewport_size({"width":width,"height":844})
