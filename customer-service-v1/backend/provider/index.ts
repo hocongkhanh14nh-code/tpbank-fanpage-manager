@@ -127,6 +127,8 @@ Deno.serve(async(req)=>{
   // remains held until provider billing is independently reconciled, including uncertainty.
   try{
    const [guard]=await db`SELECT c.external_data_authorized,c.live_enabled,p.enabled,p.data_authorized,p.price_valid_until,p.price_bound FROM fanpage_care_v1.controls c JOIN fanpage_care_v1.providers p ON p.provider='groq' AND p.model=${MODEL} WHERE c.id`;
+   const [sourceBeforeCall]=await db`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${prepared.sourceId}::uuid AND source_hash=${prepared.sourceHash}`;
+   if(!publicPrompt(sourceBeforeCall)||sourceBeforeCall.version!==prepared.sourceVersion)throw Error("source_guard_changed");
    if(!guard?.external_data_authorized||guard.live_enabled!==false||!guard.enabled||!guard.data_authorized||Date.parse(guard.price_valid_until)<=Date.now()||!freeState(guard.price_bound,keyFp).ok)throw Error("free_guard_changed");
    const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({model:MODEL,messages:prepared.messages,max_completion_tokens:MAX_OUTPUT,reasoning_effort:"low",temperature:0,stream:false}),signal:AbortSignal.timeout(15000)});
    if(!r.ok){
