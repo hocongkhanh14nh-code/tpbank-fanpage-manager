@@ -1,7 +1,7 @@
 name: Customer service V1 isolated regression
 on:
   push:
-    branches: ["feat/customer-service-sales-v1-preview"]
+    branches: ["feat/customer-service-sales-v1-preview","fix/care-safe-fallback"]
   pull_request:
     branches: [main]
     paths:
@@ -27,6 +27,7 @@ jobs:
           node --version
           node --experimental-strip-types --check customer-service-v1/backend/live/index.ts
           node --check customer-service-v1/backend/live/live-faq.mjs
+          node --experimental-strip-types --check supabase/functions/fanpage-webhook-v38/index.ts
           node --check customer-service-v1/status.mjs
           node --check customer-service-v1/preview-auth.mjs
           node --check customer-service-v1/knowledge.mjs
@@ -38,7 +39,7 @@ jobs:
           node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/knowledge/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/production/knowledge.ts
-          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs customer-service-v1/knowledge-library.test.mjs customer-service-v1/backend/live/live-faq.test.mjs customer-service-v1/backend/live/followup.test.mjs
+          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs customer-service-v1/knowledge-library.test.mjs customer-service-v1/backend/live/live-faq.test.mjs customer-service-v1/backend/live/followup.test.mjs customer-service-v1/backend/live/safe-fallback.test.mjs
 
   production-ui-regression:
     runs-on: ubuntu-24.04

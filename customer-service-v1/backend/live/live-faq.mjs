@@ -16,7 +16,11 @@ export function switches(c,legacy,v1,ch){return c?.enabled===true&&c[ch]===true&
 export function firstInbound(d,e){
  if(!Array.isArray(d?.data)||d.data.length!==1||d.paging?.next)return false;
  const m=d.data[0]?.messages;
- return Array.isArray(m?.data)&&m.data.length===1&&!m.paging?.next&&String(m.data[0]?.id)===e.key.slice(2)&&String(m.data[0]?.from?.id)===e.sender;
+ if(!Array.isArray(m?.data)||m.data.length<1||m.data.length>2||m.paging?.next||String(m.data[0]?.id)!==e.key.slice(2)||String(m.data[0]?.from?.id)!==e.sender)return false;
+ if(m.data.length===1)return true;
+ // Complete history only: two inbound messages from the same verified customer, no Page/human message.
+ const [latest,older]=m.data,a=Date.parse(latest.created_time),b=Date.parse(older.created_time);
+ return String(older?.from?.id)===e.sender&&typeof older?.id==='string'&&older.id!==latest.id&&Number.isFinite(a)&&Number.isFinite(b)&&a>=b&&Math.abs(a-e.timestamp)<=60000;
 }
 export function unansweredComment(d,e,post,page){
  return typeof e.post==='string'&&e.post.startsWith(page+'_')&&COMMENT_ID.test(e.post)&&e.parent===e.post&&String(post?.id)===e.post&&String(post?.from?.id)===page&&String(d?.id)===e.target&&String(d?.from?.id)===e.sender&&d?.message===e.text&&!d?.parent?.id&&d?.is_hidden===false&&Array.isArray(d?.comments?.data)&&d.comments.data.length===0&&!d.comments.paging?.next;
@@ -46,9 +50,9 @@ export async function sourceProof(k,fetcher=fetch){
   return h===k.source_hash;
  }catch{return false;}
 }
-export async function verifyContext({version,page,appId,e,token,fetcher=fetch,priorHash=null,hashOutbound=null}){
+export async function contextProof({version,page,appId,e,token,fetcher=fetch,priorHash=null,hashOutbound=null}){
  try{
-  if(!ID.test(page)||!ID.test(appId)||!/^v\d+\.\d+$/.test(version))return false;
+  if(!ID.test(page)||!ID.test(appId)||!/^v\d+\.\d+$/.test(version))return {ok:false,reason:'meta_invalid_context_config'};
   const get=async(path,params)=>{
    if(!graphPathSafe(path))throw Error('unsafe_graph_path');
    const u=new URL('https://graph.facebook.com/'+version+'/'+path);
@@ -57,12 +61,13 @@ export async function verifyContext({version,page,appId,e,token,fetcher=fetch,pr
    const d=await r.json();if(!r.ok||d.error)throw Error('graph_unverified');return d;
   };
   const [me,apps]=await Promise.all([get('me',{fields:'id'}),get(page+'/subscribed_apps',{fields:'id,subscribed_fields',limit:'100'})]);
-  if(!metaReady(me,apps,page,appId,e.channel))return false;
-  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id},created_time}',limit:'2'});return priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);}
+  if(!metaReady(me,apps,page,appId,e.channel))return {ok:false,reason:'meta_identity_or_subscription_unverified'};
+  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id},created_time}',limit:'2'});const ok=priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);return {ok,reason:ok?'context_verified':'meta_messenger_history_unverified'};}
   if(e.channel==='comment'&&e.post?.startsWith(page+'_')&&e.parent===e.post&&COMMENT_ID.test(e.target)&&COMMENT_ID.test(e.post)){
    const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:'id,from{id}'})]);
-   return unansweredComment(comment,e,post,page);
+   const ok=unansweredComment(comment,e,post,page);return {ok,reason:ok?'context_verified':'meta_comment_context_unverified'};
   }
-  return false;
- }catch{return false;}
+  return {ok:false,reason:'meta_event_context_invalid'};
+ }catch{return {ok:false,reason:'meta_context_read_failed'};}
 }
+export async function verifyContext(args){return (await contextProof(args)).ok;}
