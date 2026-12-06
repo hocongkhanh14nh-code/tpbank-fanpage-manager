@@ -102,11 +102,13 @@ async function excel(zip){
  }
  return finish(lines);
 }
-export async function extractKbText(file){
+export async function extractKbText(file,{ocrPdf=false}={}){
  const ext=String(file?.name??"").toLowerCase().split(".").pop();
- if(!["txt","csv","docx","xlsx","pdf"].includes(ext)||!file.size||file.size>MAX_FILE)bad("Chỉ hỗ trợ TXT, CSV, DOCX, XLSX, PDF có lớp chữ tối đa 8 MiB; PDF scan/ảnh và Office cũ cần xử lý riêng.");
+ if(!["txt","csv","docx","xlsx","pdf","jpg","jpeg","png"].includes(ext)||!file.size||file.size>MAX_FILE)bad("Chỉ hỗ trợ TXT, CSV, DOCX, XLSX, PDF, PNG/JPEG tối đa 8 MiB; Office cũ cần xử lý riêng.");
  const bytes=new Uint8Array(await file.arrayBuffer());
  if(ext==="txt"||ext==="csv"){if(bytes.length>MAX_TEXT)bad("TXT/CSV tối đa 200 KB.");return utf8.decode(bytes);}
+ if(["jpg","jpeg","png"].includes(ext)){const {extractImageOcr}=await import("./v51-ocr.js");return (await extractImageOcr(file)).text;}
+ if(ext==="pdf"&&ocrPdf){const {extractScanPdf}=await import("./v51-ocr.js");return (await extractScanPdf(bytes)).text;}
  if(ext==="pdf"){const {extractPdfText}=await import("./v51-kb-pdf.js");return extractPdfText(bytes);}
  const zip=zipDirectory(bytes);
  if(ext==="docx")return word(zip);
