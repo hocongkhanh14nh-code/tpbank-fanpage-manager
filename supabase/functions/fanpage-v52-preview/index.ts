@@ -75,7 +75,7 @@ Deno.serve(async(req:Request)=>{
    if(scope==="fanpage-ai"&&a==="qa_preview_pass"){
     can(role,["owner"]);const i=await getItem(b.id);stale(i,b);if(b.confirm!==true||i.status!=="draft"||metaOf(i).preview_only!==true)throw Error("LOCKED");
     const m={...metaOf(i),requires_compliance_check:false,compliance:{overall:"PASS",notes:"PASS GIẢ LẬP — chỉ kiểm thử Preview, không phải kết quả Meta.",method:"synthetic_fixture"}};
-    const [item]=await tx`UPDATE fanpage_v52_preview.items SET metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;await audit(a,i.id);return {item};
+    const [item]=await tx`UPDATE fanpage_v52_preview.items SET metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;await audit(a,i.id);return {item};
    }
    if((scope==="fanpage-ai"&&a==="review_content")||(scope==="fanpage-owner-v36"&&["owner_review","owner_approve_draft"].includes(a))){
     const ownerAction=scope==="fanpage-owner-v36",direct=a==="owner_approve_draft";can(role,ownerAction?["owner"]:["owner","admin","approver"]);const i=await getItem(b.id);stale(i,b);
@@ -90,7 +90,7 @@ Deno.serve(async(req:Request)=>{
     }else if(note.length<10)throw Error("INVALID");
     if(direct)await audit("submitted",i.id);
     const m={...metaOf(i),preview_review:{decision,reviewer:uid,at:new Date().toISOString(),note}};
-    const [item]=await tx`UPDATE fanpage_v52_preview.items SET status=${approved?"approved":"rejected"},approved_by=${approved?uid:null}::uuid,approved_at=CASE WHEN ${approved} THEN clock_timestamp() ELSE NULL END,metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;await audit(approved?"approved":"rejected",i.id);return {item};
+    const [item]=await tx`UPDATE fanpage_v52_preview.items SET status=${approved?"approved":"rejected"},approved_by=${approved?uid:null}::uuid,approved_at=CASE WHEN ${approved} THEN clock_timestamp() ELSE NULL END,metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;await audit(approved?"approved":"rejected",i.id);return {item};
    }
    if(scope==="fanpage-ai"&&["save_content","reschedule_content","archive_content"].includes(a)){
     can(role,EDITORS);const i=await getItem(b.id);stale(i,b);let item;
@@ -128,11 +128,11 @@ Deno.serve(async(req:Request)=>{
      const next=assets.filter((x:any)=>!(x.bucket===b.bucket&&x.path===b.path));
      if(next.length===assets.length)throw Error("NOT_FOUND");
      const m={...metaOf(i),requires_compliance_check:true};delete m.compliance;
-     const [item]=await tx`UPDATE fanpage_v52_preview.items SET media_assets=${JSON.stringify(next)}::jsonb,metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;await audit(a,i.id);return {item,removed:true};
+     const [item]=await tx`UPDATE fanpage_v52_preview.items SET media_assets=${JSON.stringify(next)}::text::jsonb,metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;await audit(a,i.id);return {item,removed:true};
     }
     if(a==="require_image"){
      const m={...metaOf(i),media_v39_required:true,requires_compliance_check:true};delete m.compliance;
-     const [item]=await tx`UPDATE fanpage_v52_preview.items SET metadata=${JSON.stringify(m)}::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;return {item};
+     const [item]=await tx`UPDATE fanpage_v52_preview.items SET metadata=${JSON.stringify(m)}::text::jsonb,updated_by=${uid}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${i.id}::uuid AND owner_id=${workspace}::uuid RETURNING *`;return {item};
     }
     if(a==="submit_content"){
      stale(i,b);if(required(i)&&!assets.length)throw Error("MEDIA");
@@ -156,5 +156,5 @@ Deno.serve(async(req:Request)=>{
    }
    throw Error("DISABLED");
   });return reply(200,result);
- }catch(e){const message=e instanceof Error?e.message:"";const known=errors[message];if(known)return reply(known[0],{error:known[1],code:message});console.error("v511 preview",e instanceof Error?e.name:"unknown");return reply(503,{error:"Preview chưa xử lý được yêu cầu.",code:"UNAVAILABLE"});}
+ }catch(e){const message=e instanceof Error?e.message:"";const known=errors[message];if(known)return reply(known[0],{error:known[1],code:message});console.error("v52 preview",e instanceof Error?e.name:"unknown",typeof (e as {code?:unknown})?.code==="string"?(e as {code:string}).code:"UNKNOWN");return reply(503,{error:"Preview chưa xử lý được yêu cầu.",code:"UNAVAILABLE"});}
 });
