@@ -16,9 +16,9 @@ for(const r of d.rows){const box=node('section','');box.append(node('h2',r.quest
 if(r.status==='pending'||r.status==='approved'){
  const reviewBtn=(action,label)=>{const b=node('button',label);b.type='button';b.addEventListener('click',()=>{if(!window.confirm(action==='approve'?'Xác nhận đã đọc nguồn, đối chiếu nội dung, phạm vi công bố và điều kiện áp dụng?':'Xác nhận thay đổi trạng thái phiên bản này?'))return;const payload={action,id:r.id,hash:r.source_hash,confirm:true};if(action==='approve'){const d=box.querySelector('input');if(!d?.value){el('notice').textContent='Chọn ngày hết hiệu lực.';return;}payload.validUntil=d.value+'T23:59:59+07:00';}load(null,payload);});box.append(b);};
  if(r.status==='pending'){if(['faq','product','service'].includes(r.category)){const l=node('label','Ngày hết hiệu lực (tối đa 30 ngày)');const d=document.createElement('input');d.type='date';d.setAttribute('aria-label','Ngày hết hiệu lực');l.append(d);box.append(l);reviewBtn('approve','Phê duyệt phiên bản');}reviewBtn('reject','Từ chối');}else reviewBtn('revoke','Thu hồi kiến thức');}
-if(r.status==='approved'&&Date.parse(r.valid_until)>Date.now()&&['faq','product','service'].includes(r.category)){
- const b=node('button','Tạo bản nháp tư vấn bằng Groq');b.type='button';
- const result=node('p','Chỉ dùng nội dung công khai đã duyệt. Không gửi khách hàng.');result.setAttribute('role','status');
+if(r.status==='approved'&&['faq','product','service'].includes(r.category)){
+ const b=node('button','Tạo bản nháp tư vấn bằng Groq');b.type='button';b.disabled=r.draft_eligible!==true;
+ const result=node('p',r.draft_eligible===true?'Chỉ dùng nội dung công khai đã duyệt. Không gửi khách hàng.':'Chưa xác nhận đủ điều kiện sử dụng từ máy chủ. Tải lại kho tri thức để kiểm tra.');result.setAttribute('role','status');
  b.addEventListener('click',async()=>{
  if(busy)return;busy=true;b.disabled=true;
  try{const p=await api({action:'readiness'},'fanpage-care-v1-provider');
@@ -28,7 +28,7 @@ if(r.status==='approved'&&Date.parse(r.valid_until)>Date.now()&&['faq','product'
  const d=await api({action:'draft',id:r.id,hash:r.source_hash,confirm:true},'fanpage-care-v1-provider');
  if(d.sent!==false||d.review_required!==true||typeof d.draft!=='string'||d.source?.id!==r.id||Number(d.source?.version)!==Number(r.version))throw Error('Không xác nhận được nguồn bản nháp.');
  result.textContent='Bản nháp chờ duyệt: '+d.draft+' · Nguồn: phiên bản '+d.source.version+' · Chưa gửi · Giữ chỗ '+Number(d.reserved_vnd).toLocaleString('vi-VN')+' đ.';
- }catch(e){result.textContent=e instanceof Error?e.message:'Không tạo được bản nháp.';}finally{busy=false;b.disabled=false;showSession();}
+ }catch(e){result.textContent=e instanceof Error?e.message:'Không tạo được bản nháp.';}finally{busy=false;b.disabled=r.draft_eligible!==true;showSession();}
  });box.append(b,result);
 }
 el('rows').append(box);}
