@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {routePublicQuery} from "./knowledge-router.mjs";
 import {sources,sourceMatches} from "./source-catalog.mjs";
+import {publicPrompt,validateDraft} from "./provider-policy.mjs";
 const originAllowed="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
@@ -62,7 +63,8 @@ Deno.serve(async(req)=>{
   const [m]=await db`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid`;
   if(!m?.is_active||!["owner","admin"].includes(m.role))return reply(403,{error:"Chỉ Owner/Admin được sử dụng."});
   if(body.action==="list"){
-   const rows=await db`SELECT id,version,category,question,answer,source_url,source_hash,status,valid_from,valid_until,created_at, (status='approved' AND approved_by IS NOT NULL AND valid_from<=now() AND valid_until>now() AND scope->>'conditions_verified'='true' AND scope->>'general'='true' AND category IN ('faq','product','service')) IS TRUE AS draft_eligible FROM fanpage_care_v1.knowledge WHERE visibility='public' ORDER BY created_at DESC LIMIT 50`;
+   const records=await db`SELECT id,version,category,visibility,question,answer,source_url,source_hash,status,valid_from,valid_until,created_at,approved_by,scope FROM fanpage_care_v1.knowledge WHERE visibility='public' ORDER BY created_at DESC LIMIT 50`;
+   const rows=records.map(({approved_by,scope,visibility,...r})=>({...r,draft_eligible:!!publicPrompt({...r,approved_by,scope,visibility})&&validateDraft(r.answer)}));
    return reply(200,{sources:sources.map(s=>({id:s.id,url:s.url,question:s.question})),rows});
   }
 
