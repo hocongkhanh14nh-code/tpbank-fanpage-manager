@@ -1,6 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {getDocumentProxy,extractText} from "npm:unpdf@1.6.2";
 import {PRODUCTS,POLICIES,safeText,validDay,officialUrl,recommendRbo,salesSuggestions,evidence} from "./operations-policy.mjs";
 const ORIGIN="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app",url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
@@ -18,6 +17,7 @@ async function pdfText(b64:string){
  if(bytes.byteLength>2097152||new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")throw Error("INVALID");
  const original=await hash(bytes);
  let pdf;try{
+ const {getDocumentProxy,extractText}=await import("npm:unpdf@1.6.2");
  pdf=await getDocumentProxy(bytes,{isEvalSupported:false,disableFontFace:true,useSystemFonts:false,useWorkerFetch:false,stopAtErrors:true,maxImageSize:1000000});
  if(pdf.numPages<1||pdf.numPages>30)throw Error("LIMIT");
  const result=await extractText(pdf,{mergePages:false});
@@ -67,13 +67,21 @@ Deno.serve(async(req)=>{
     const leads=await tx`select l.id,l.product,l.priority,l.suggested_rbo,l.assigned_rbo,l.state,l.follow_up_at,l.updated_at,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l left join fanpage.leads s on s.id=l.source_lead_id order by l.created_at desc limit 100`;
     const proposals=await tx`select l.id,l.category,l.reason_code,l.status,l.proposed_at,k.question from fanpage_care_v1.learning_proposals l left join fanpage_care_v1.knowledge k on k.id=l.source_id order by l.proposed_at desc limit 100`;
     const quality=await tx`select * from fanpage_care_v1.quality_daily order by day_vn desc limit 14`;
-    return {docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
+    const sourceChecks=await tx`select day_vn::text,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc limit 7`;
+    const [webhook]=await tx`select verified_at from fanpage_preview_v37.webhook_checks where id=true`;
+    const legacy=await tx`select channel,state,count(*)::int n from fanpage_preview_v40.dispatches group by channel,state order by channel,state`;
+    const [budget]=await tx`select coalesce(spent_vnd,0) as spent,coalesce(reserved_vnd,0) as reserved from fanpage_care_v1.monthly_budget where month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
+    const used=Number(budget?.spent??0)+Number(budget?.reserved??0),cap=Number(c.cap_vnd);
+    const budgetAlert=cap<=0||used>=cap?100:used>=cap*.8?80:used>=cap*.5?50:0;
+    const [activeProducts]=await tx`select count(*)::int n from fanpage_care_v1.knowledge where visibility='public' and status='approved' and category in ('product','faq','service') and valid_from<=now() and valid_until>now()`;
+    return {sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
    }
    if(b.action==="doc_get"){const [doc]=await tx`select id,name,content,text_sha,status,category,source_url,valid_from::text,valid_until::text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;if(!doc)throw Error("MISSING");return {doc};}
    if(b.action==="evidence"){
     if(!safeText(b.query,200))throw Error("INVALID");
     const docs=await tx`select id,name,source_url,category,content,status,approved_by,valid_from::text,valid_until::text from fanpage_care_v1.documents where status='approved' and valid_from<=${day()}::date and valid_until>=${day()}::date and category in ('product','faq','service') order by id limit 201`;
-    return evidence(b.query,docs,day());
+    const official=await tx`select id,question as name,source_url,category,answer as content,status,approved_by,(valid_from at time zone 'Asia/Ho_Chi_Minh')::date::text as valid_from,(valid_until at time zone 'Asia/Ho_Chi_Minh')::date::text as valid_until from fanpage_care_v1.knowledge where visibility='public' and status='approved' and valid_from<=now() and valid_until>now() and scope->>'general'='true' and scope->>'conditions_verified'='true' and category in ('product','faq','service') order by id limit 201`;
+    return evidence(b.query,[...docs,...official],day());
    }
    if(b.action==="lead_sources"){
     if(actor.role!=="owner")throw Error("FORBIDDEN");
@@ -140,7 +148,7 @@ Deno.serve(async(req)=>{
     const [l]=await tx`update fanpage_care_v1.lead_reviews set state='closed',updated_at=now() where id=${requireId(b.id)}::uuid and state in ('pending','assigned','accepted') returning id`;if(!l)throw Error("LOCKED");await audit("lead_preview_closed",l.id,"no_conversion_claim");return {ok:true};
    }
    if(b.action==="report_refresh"){await tx`select fanpage_care_v1.refresh_quality()`;return {ok:true};}
-   if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v1.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
+   if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v1.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review','source_snapshot_changed','source_monitor_unavailable') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
    throw Error("INVALID");
   });
   return reply(200,{...result,sent:false});
