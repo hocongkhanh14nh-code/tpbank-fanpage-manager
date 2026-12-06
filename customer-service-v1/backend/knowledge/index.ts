@@ -93,8 +93,8 @@ Deno.serve(async(req)=>{
    if(!actor?.is_active||!["owner","admin"].includes(actor.role))return {forbidden:true};
    const [c]=await tx`SELECT learning,verify_online FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
    if(!c?.learning||!c?.verify_online)return {disabled:true};
-   const [previous]=await tx`SELECT id,family_id,version,source_hash,status FROM fanpage_care_v1.knowledge WHERE source_url=${source.url} AND question=${source.question} ORDER BY version DESC LIMIT 1`;
-   if(previous?.source_hash===hash&&["pending","approved"].includes(previous.status))return {id:previous.id,unchanged:true};
+   const [previous]=await tx`SELECT id,family_id,version,source_hash,status,valid_until FROM fanpage_care_v1.knowledge WHERE source_url=${source.url} AND question=${source.question} ORDER BY version DESC LIMIT 1`;
+   if(previous?.source_hash===hash&&(previous.status==="pending"||(previous.status==="approved"&&Date.parse(previous.valid_until)>Date.now())))return {id:previous.id,unchanged:true};
    // No approval: source reachability/hash does not establish factual support or policy validity.
    // Dates are provisional review bounds only; approved validity must be set by authorized reviewer.
    const scope=JSON.stringify({source_kind:"public_web",review_required:true,conditions_verified:false,provisional_dates:true});
