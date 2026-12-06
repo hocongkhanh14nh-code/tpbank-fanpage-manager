@@ -24,3 +24,17 @@ export function evidence(query,docs,day){
  hits.sort((a,b)=>b.score-a.score||String(a.id).localeCompare(String(b.id)));
  return {mode:'human_review_evidence',method:'lexical_concepts_sparse_trigrams',hits:hits.slice(0,5),sent:false};
 }
+
+// Domain-specific bilingual concept mapping. This is NOT a neural embedding model.
+const intentPatterns={
+ qr:/\b(?:qr|quet ma|scan(?:ning)? (?:a )?code|ma thanh toan|qr code)\b/,
+ softpos:/\b(?:softpos|soft pos|tap to pay|phone as (?:a )?terminal|dien thoai lam may pos|chap nhan the bang dien thoai)\b/,
+ auto:/\b(?:o to|oto|xe hoi|mua xe|car loan|auto loan|vehicle financing)\b/,
+ home:/\b(?:mua nha|nha o|xay sua nha|home loan|housing loan|mortgage)\b/,
+ business:/\b(?:von kinh doanh|vay kinh doanh|vay von|business loan|working capital)\b/,
+ deposit:/\b(?:tiet kiem|tien gui|savings|deposit)\b/,
+ card:/\b(?:the tin dung|credit card)\b/,
+ account:/\b(?:shopname|shop name|nickname|tai khoan thanh toan|payment account|shop account)\b/
+};
+export function intentKeys(s){const t=normalize(s);return Object.keys(intentPatterns).filter(k=>intentPatterns[k].test(t));}
+export function bilingualCandidates(query,rows){const wanted=intentKeys(query);if(wanted.length!==1)return [];return rows.map(r=>({r,keys:intentKeys(r.question)})).filter(x=>x.keys.length===1&&x.keys[0]===wanted[0]).map(x=>x.r);}

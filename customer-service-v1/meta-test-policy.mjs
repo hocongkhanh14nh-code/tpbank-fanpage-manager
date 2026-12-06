@@ -22,6 +22,7 @@ export function testEvents(payload,page,actors,now=Date.now()){
  }
  return out.slice(0,20);
 }
+export function channelEnabled(c,ch){return c?.live_enabled===false&&['messenger','comment'].includes(ch)&&c[ch]===true;}
 export function scopesReady(ch,scopes){const req=ch==='messenger'?['pages_manage_metadata','pages_messaging']:ch==='comment'?['pages_manage_metadata','pages_read_engagement','pages_read_user_content','pages_manage_engagement']:null;return !!req&&Array.isArray(scopes)&&req.every(x=>scopes.includes(x));}
 export function metaRequest(version,page,event,answer,actors){
  if(!/^v\d{1,2}\.\d$/.test(version)||!ID.test(page)||!event||event.actor!==actors[event.channel]||event.actor===page||typeof answer!=='string'||!answer.trim()||answer.length>1500)return null;

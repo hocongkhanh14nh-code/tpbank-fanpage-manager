@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {TEST_TEXT,QUESTION,ID,TARGET,testEvents,scopesReady,metaRequest,fresh} from "./meta-test-policy.mjs";
+import {TEST_TEXT,QUESTION,ID,TARGET,testEvents,scopesReady,metaRequest,fresh,channelEnabled} from "./meta-test-policy.mjs";
 import {publicPrompt,validateDraft} from "./provider-policy.mjs";
 const ORIGIN="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
 const env=(n:string)=>Deno.env.get(n)||"";
@@ -55,19 +55,19 @@ Deno.serve(async(req)=>{
    if(!b||!["status","send"].includes(b.action)||Object.keys(b).some(k=>!["action","id","hash","confirm"].includes(k)))return json(400,{error:"Yêu cầu không hợp lệ."});
    if(b.action==="status"){
     await db`select fanpage_care_v1.expire_meta_tests()`;
-    const [controls]=await db`select live_enabled from fanpage_care_v1.controls where id`;
+    const [controls]=await db`select live_enabled,messenger,comment from fanpage_care_v1.controls where id`;
     const source=await current(db);
     const rows=await db`select id,channel,state,event_at,answer_hash,created_at,finished_at,meta_http_status,reason,knowledge_id,source_hash from fanpage_care_v1.meta_test_outbox order by created_at desc limit 20`;
     const candidates=await Promise.all(rows.map(async r=>{const k=r.state==="pending"?await current(db,r.knowledge_id):null;const valid=!!k&&k.source_hash===r.source_hash&&await digest(k.answer)===r.answer_hash;return {id:r.id,channel:r.channel,state:r.state,event_at:r.event_at,hash:r.answer_hash,meta_http_status:r.meta_http_status,reason:r.reason,answer:valid?k.answer:null};}));
-    return json(200,{configured:configured(),isolated:configured()&&await isolated(db),knowledge_ready:!!source,live_send:controls?.live_enabled===true,test_only:true,test_text:TEST_TEXT,rows:candidates});
+    return json(200,{channels:Object.fromEntries(['messenger','comment'].map(ch=>[ch,{enabled:channelEnabled(controls,ch),actor_configured:ID.test(actors[ch as 'messenger'|'comment'])&&actors[ch as 'messenger'|'comment']!==page}])),configured:configured(),isolated:configured()&&await isolated(db),knowledge_ready:!!source,live_send:controls?.live_enabled===true,test_only:true,test_text:TEST_TEXT,rows:candidates});
    }
    if(!configured()||b.confirm!==true||!uuid.test(b.id||"")||!/^[a-f0-9]{64}$/.test(b.hash||""))return json(409,{error:"Thiếu cấu hình Meta thử nghiệm hoặc xác nhận."});
    const prepared=await db.begin(async(tx)=>{
     const [m]=await tx`select role,is_active from fanpage.members where user_id=${uid}::uuid for share`;
-    const [c]=await tx`select live_enabled from fanpage_care_v1.controls where id for update`;
+    const [c]=await tx`select live_enabled,messenger,comment from fanpage_care_v1.controls where id for update`;
     if(!m?.is_active||m.role!=="owner"||c?.live_enabled!==false||!await isolated(tx))return null;
     const [r]=await tx`select * from fanpage_care_v1.meta_test_outbox where id=${b.id}::uuid for update`;
-    if(!r||r.state!=="pending"||!fresh(new Date(r.event_at).getTime())||r.answer_hash!==b.hash||r.page_hash!==await hmac("page:"+page))return null;
+    if(!r||!channelEnabled(c,r.channel)||r.state!=="pending"||!fresh(new Date(r.event_at).getTime())||r.answer_hash!==b.hash||r.page_hash!==await hmac("page:"+page))return null;
     const actor=actors[r.channel as "messenger"|"comment"];
     if(!ID.test(actor)||r.actor_hash!==await hmac("actor:"+actor))return null;
     const k=await current(tx,r.knowledge_id);
@@ -83,9 +83,9 @@ Deno.serve(async(req)=>{
    let state="blocked",reason="meta_readiness_failed",http:number|null=null;
    try{
     if(await confirmGraph(prepared.event.channel,prepared.event)){
-     const [c]=await db`select live_enabled from fanpage_care_v1.controls where id`;
+     const [c]=await db`select live_enabled,messenger,comment from fanpage_care_v1.controls where id`;
      const k=await current(db,prepared.r.knowledge_id);
-     if(c?.live_enabled===false&&await isolated(db)&&fresh(new Date(prepared.r.event_at).getTime())&&k&&k.source_hash===prepared.r.source_hash&&await digest(k.answer)===prepared.r.answer_hash){
+     if(channelEnabled(c,prepared.event.channel)&&await isolated(db)&&fresh(new Date(prepared.r.event_at).getTime())&&k&&k.source_hash===prepared.r.source_hash&&await digest(k.answer)===prepared.r.answer_hash){
       state="uncertain";reason="network_or_unconfirmed_no_retry";
       const r=await fetch(prepared.request.url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(prepared.request.body),redirect:"error",signal:AbortSignal.timeout(5000)});
       http=r.status;let d;try{d=await r.json();}catch{d=null;}
@@ -104,12 +104,12 @@ Deno.serve(async(req)=>{
   const events=testEvents(JSON.parse(dec.decode(raw)),page,actors);
   if(!events.length)return plain(200,"OK");
   await sql().begin(async(tx)=>{
-   const [c]=await tx`select live_enabled from fanpage_care_v1.controls where id for update`;
+   const [c]=await tx`select live_enabled,messenger,comment from fanpage_care_v1.controls where id for update`;
    if(c?.live_enabled!==false||!await isolated(tx))return;
    const k=await current(tx);if(!k)return;
    const [n]=await tx`select count(*)::int n from fanpage_care_v1.meta_test_outbox where created_at>=now()-interval '1 day'`;
    if(n.n>=20)return;
-   for(const e of events.slice(0,20-n.n))await tx`insert into fanpage_care_v1.meta_test_outbox(event_hash,page_hash,actor_hash,channel,target,event_at,knowledge_id,source_hash,answer_hash) values(${await hmac("event:"+page+":"+e.key)},${await hmac("page:"+page)},${await hmac("actor:"+e.actor)},${e.channel},${e.target},${new Date(e.time).toISOString()}::timestamptz,${k.id}::uuid,${k.source_hash},${await digest(k.answer)}) on conflict(event_hash) do nothing`;
+   for(const e of events.filter(e=>channelEnabled(c,e.channel)).slice(0,20-n.n))await tx`insert into fanpage_care_v1.meta_test_outbox(event_hash,page_hash,actor_hash,channel,target,event_at,knowledge_id,source_hash,answer_hash) values(${await hmac("event:"+page+":"+e.key)},${await hmac("page:"+page)},${await hmac("actor:"+e.actor)},${e.channel},${e.target},${new Date(e.time).toISOString()}::timestamptz,${k.id}::uuid,${k.source_hash},${await digest(k.answer)}) on conflict(event_hash) do nothing`;
   });
   return plain(200,"OK");
  }catch{return origin===ORIGIN?json(503,{error:"Chưa xác nhận được trạng thái kiểm thử Meta. Không tự thử lại."}):plain(503,"UNAVAILABLE");}

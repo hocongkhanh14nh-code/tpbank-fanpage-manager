@@ -66,10 +66,10 @@ Deno.serve(async(req)=>{
   if(!member?.is_active)throw Error("FORBIDDEN");
   const b=await bodyOf(req);
   if(!b||typeof b.action!=="string")throw Error("INVALID");
-  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_archive:["id","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],policy_lookup:["category"],lead_sources:[],doc_official:["valid_until","confirm"],doc_archive:["id","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
   if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
   const staffAction=["rbo_my_queue","rbo_accept","rbo_finish"].includes(b.action);
-  const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","lead_sources","rbo_members","rbo_my_queue"].includes(b.action);
+  const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","policy_lookup","lead_sources","rbo_members","rbo_my_queue"].includes(b.action);
   if(!staffAction&&!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
   if(!read&&(b.confirm!==true||(!staffAction&&member.role!=="owner")))throw Error("FORBIDDEN");
   let layoutResult:any=null;
@@ -184,7 +184,7 @@ Deno.serve(async(req)=>{
     const leads=await tx`select l.id,l.product,l.priority,l.suggested_rbo,l.assigned_rbo,l.state,l.follow_up_at,l.updated_at,l.handoff_verified_at,l.accepted_at,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l left join fanpage.leads s on s.id=l.source_lead_id order by l.created_at desc limit 100`;
     const proposals=await tx`select l.id,l.category,l.reason_code,l.status,l.proposed_at,k.question from fanpage_care_v1.learning_proposals l left join fanpage_care_v1.knowledge k on k.id=l.source_id order by l.proposed_at desc limit 100`;
     const quality=await tx`select * from fanpage_care_v1.quality_daily order by day_vn desc limit 14`;
-    const sourceChecks=await tx`select day_vn::text,source_id,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc,source_id limit 56`;
+    const sourceChecks=await tx`select day_vn::text,source_id,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc,source_id limit 63`;
     const feedback=await tx`select reason,count(*)::int n from fanpage_care_v1.quality_feedback where day_vn>=(now() at time zone 'Asia/Ho_Chi_Minh')::date-29 group by reason order by reason`;
     const [backup]=await tx`select day_vn::text,created_at,payload_sha=encode(sha256(convert_to(payload::text,'UTF8')),'hex') digest_ok,octet_length(payload::text) bytes from fanpage_care_v1.knowledge_backups order by created_at desc limit 1`;
     const researchQueue=await tx`select source_id,source_url,reason,checked_at,refreshed_at from fanpage_care_v1.research_queue order by source_id`;
@@ -223,6 +223,14 @@ Deno.serve(async(req)=>{
     const docs=await tx`select id,name,source_url,category,content,status,approved_by,valid_from::text,valid_until::text from fanpage_care_v1.documents where status='approved' and valid_from<=${day()}::date and valid_until>=${day()}::date and category in ('product','faq','service') order by id limit 201`;
     const official=await tx`select id,question as name,source_url,category,answer as content,status,approved_by,(valid_from at time zone 'Asia/Ho_Chi_Minh')::date::text as valid_from,(valid_until at time zone 'Asia/Ho_Chi_Minh')::date::text as valid_until from fanpage_care_v1.knowledge where visibility='public' and status='approved' and valid_from<=now() and valid_until>now() and scope->>'general'='true' and scope->>'conditions_verified'='true' and category in ('product','faq','service') order by id limit 201`;
     return evidence(b.query,[...docs,...official],day());
+   }
+   if(b.action==="policy_lookup"){
+    if(!POLICIES.includes(b.category))throw Error("INVALID");
+    const rows=await tx`select p.id,p.category,p.exact_text,p.scope,p.valid_from::text,p.valid_until::text,p.content_hash,d.source_url,d.text_sha,d.format,d.content from fanpage_care_v1.policy_cards p join fanpage_care_v1.documents d on d.id=p.document_id where p.category=${b.category} and p.status='approved' and p.approved_by is not null and d.status='approved' and d.approved_by is not null and p.valid_from<=${day()}::date and p.valid_until>=${day()}::date and d.valid_from<=${day()}::date and d.valid_until>=${day()}::date and p.valid_from>=d.valid_from and p.valid_until<=d.valid_until and p.category=d.category order by p.created_at desc limit 21`;
+    if(rows.length>20)return {rows:[],review_required:true,reason:"too_many_policies",external_calls:0};
+    const safe=[];
+    for(const r of rows){if(requiresStructuredReview(r.format,r.category)||!officialUrl(r.source_url)||!r.content.includes(r.exact_text)||await hash(enc.encode(r.content))!==r.text_sha)continue;const {content,format,...rest}=r;safe.push(rest);}
+    return {rows:safe,review_required:true,external_calls:0,reason:safe.length?"approved_evidence_only":"no_approved_policy"};
    }
    if(b.action==="lead_sources"){
     if(actor.role!=="owner")throw Error("FORBIDDEN");
