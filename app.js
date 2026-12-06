@@ -11,8 +11,8 @@ import {automationPanel} from "./auto-control.js";
 import {schedulePanel} from "./publishing-v43.js";
 import {publishingLab} from "./publish-qa-v44.js";
 import {livePublishing} from "./publish-live-v45.js";
-import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
-import {ORIGINALS,requiresImage,normalizedAssets,validAsset} from "./media-v39-policy.js";
+import {batchMediaPanel,originalImagePanel,verifyRequiredImages,validAsset} from "./media-v39.js";
+import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
