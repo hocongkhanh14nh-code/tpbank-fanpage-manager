@@ -70,6 +70,8 @@ jobs:
           for f in owner_v36_policy care_v37_policy webhook_v38 media_v39 automation_v40 publishing_v43 publishing_v44 publishing_v45; do node "tests/$f.mjs"; done
       - name: Verify and prepare pinned PDF reader
         run: python preview/v51/vendor_pdf.py
+      - name: Prepare OCR engine and language models
+        run: python preview/v51/vendor_ocr.py --discover
       - name: Browser setup
         run: |
           python -m pip install playwright==1.57.0
