@@ -1,0 +1,159 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import postgres from "npm:postgres@3.4.7";
+import {createClient} from "npm:@supabase/supabase-js@2.49.4";
+import {PAGE,preflight,normalize} from "./policy.js";
+import {effectiveCompliance,ownerApprovalPolicy} from "./approval.js";
+import {createProvider} from "./meta.js";
+const ORIGIN="https://tpbank-ai-fanpage-manager.netlify.app";
+const URL_BASE=Deno.env.get("SUPABASE_URL")||"",DB=Deno.env.get("SUPABASE_DB_URL")||"",SERVICE=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
+const KEY=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
+const VERSION=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let db:any;
+function sql(){if(!DB)throw Error("UNAVAILABLE");return db??=postgres(DB,{ssl:"require",prepare:false,max:3,connect_timeout:8,idle_timeout:20});}
+const iso=(v:any)=>v?new Date(v).toISOString():null;
+function publicJob(j:any){return {id:j.id,content_id:j.content_id,title:j.snapshot?.title,state:j.state,scheduled_at:j.snapshot?.scheduled_at,remote_id:j.remote_id,reason:j.reason,attempts:j.attempts,revision:Number(j.revision),permalink:j.permalink,verified_published_at:j.verified_published_at,updated_at:j.updated_at};}
+async function audit(tx:any,id:string,state:string,reason:string){await tx`INSERT INTO fanpage_publish_v45.events(job_id,state,reason) VALUES(${id}::uuid,${state},${reason})`;}
+async function owner(tx:any,uid:string){const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${uid}::uuid`;if(m?.role!=="owner"||m.is_active!==true)throw Error("FORBIDDEN");}
+async function config(tx:any){const [s]=await tx`SELECT * FROM fanpage_publish_v45.settings WHERE singleton FOR UPDATE`;if(!s)throw Error("UNAVAILABLE");return s;}
+async function account(tx:any){const a=await tx`SELECT external_page_id,connection_status,granted_scopes,page_tasks,token_vault_id,updated_at FROM fanpage.publishing_accounts WHERE platform='facebook' AND external_page_id=${PAGE} AND connection_status='connected' AND token_vault_id IS NOT NULL`;return a.length===1?a[0]:null;}
+async function secretAccount(){return sql().begin(async(tx:any)=>{const a=await account(tx);if(!a||!a.granted_scopes?.includes("pages_manage_posts")||!a.granted_scopes?.includes("pages_read_engagement")||!a.page_tasks?.some((x:string)=>["CREATE_CONTENT","MANAGE"].includes(x)))throw Error("META_PERMISSION");const [v]=await tx`SELECT fanpage.vault_get(${a.token_vault_id}::uuid) AS token`;if(!v?.token)throw Error("META_PERMISSION");return {a,token:v.token};});}
+async function digest(b:Uint8Array){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),x=>x.toString(16).padStart(2,"0")).join("");}
+function mime(b:Uint8Array){if(b.length<16)return "";const s=(i:number,n:number)=>String.fromCharCode(...b.slice(i,i+n));if(b[0]===137&&s(1,3)==="PNG"&&b[4]===13&&b[5]===10&&b[6]===26&&b[7]===10)return "image/png";if(b[0]===255&&b[1]===216&&b[2]===255&&b[b.length-2]===255&&b[b.length-1]===217)return "image/jpeg";if(s(0,4)==="RIFF"&&s(8,4)==="WEBP")return "image/webp";return "";}
+async function prepare(job:any){
+ const data=await sql().begin(async(tx:any)=>{
+  const [row]=await tx`SELECT i.*,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${job.id}::uuid`;
+  if(!row?.unchanged||row.status!=="approved")throw Error("STALE");
+  const [ap]=await tx`SELECT action,reviewer_id,note FROM fanpage.approval_events WHERE content_id=${row.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;
+  if(ap?.action!=="approved"||ap.reviewer_id!==row.approved_by)throw Error("NOT_APPROVED");
+  await owner(tx,row.approved_by);
+  const a=await account(tx);const item={...row,updated_at:iso(row.updated_at),scheduled_at:iso(row.scheduled_at)};
+  const check=preflight({item,account:a,now:Date.now(),expectedVersion:item.updated_at,approvalEvent:ap,confirm:true,live:true});
+  if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
+  if(effectiveCompliance(row.metadata)!=="PASS"&&!String(ap.note||"").startsWith("[OWNER_OVERRIDE "+effectiveCompliance(row.metadata)+"]"))throw Error("ACK_REQUIRED");
+  const sizes=[];for(const asset of check.assets){const [o]=await tx`SELECT metadata->>'size' AS bytes FROM storage.objects WHERE bucket_id=${asset.bucket} AND name=${asset.path}`;sizes.push({asset,size:Number(o?.bytes||0)});}
+  return {row,check,sizes,account:a};
+ });
+ if(!SERVICE||!URL_BASE)throw Error("STORAGE_UNVERIFIED");
+ const store=createClient(URL_BASE,SERVICE,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(u,opts)=>fetch(u,{...opts,signal:AbortSignal.timeout(10000)})}}).storage;
+ const photos=[];for(const {asset,size} of data.sizes){if(!Number.isSafeInteger(size)||size<16||size>8388608)throw Error("INVALID_IMAGES");const r=await store.from(asset.bucket).download(asset.path);if(r.error||!r.data||r.data.size!==size)throw Error("IMAGE_UNVERIFIED");const bytes=new Uint8Array(await r.data.arrayBuffer()),type=mime(bytes);if(!type||await digest(bytes)!==asset.sha256)throw Error("IMAGE_HASH_MISMATCH");photos.push({blob:new Blob([bytes],{type})});}
+ return {message:data.row.body,at:data.check.at,photos,account:data.account,uid:data.row.approved_by};
+}
+async function reserve(){
+ return sql().begin(async(tx:any)=>{
+  const cfg=await config(tx);
+  await tx`UPDATE fanpage_publish_v45.settings SET last_tick=now(),last_tick_result='running' WHERE singleton`;
+  // An interrupted reserve has made no provider write. Sending/cancelling is ambiguous.
+  const expired=await tx`UPDATE fanpage_publish_v45.jobs SET state=CASE WHEN state='reserved' THEN 'blocked' ELSE 'uncertain' END,reason='WORKER_INTERRUPTED',revision=revision+1,updated_at=now(),next_check_at=now() WHERE state IN ('reserved','sending','canceling') AND updated_at<now()-interval '5 minutes' RETURNING id,state`;
+  for(const r of expired)await audit(tx,r.id,r.state,"WORKER_INTERRUPTED");
+  if((await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE state IN ('reserved','sending','canceling') LIMIT 1`).length)return null;
+  const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE (state='queued' AND ${cfg.auto_enabled}::boolean) OR (state IN ('scheduled','uncertain','cancel_requested') AND next_check_at<=now()) ORDER BY CASE state WHEN 'cancel_requested' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,next_check_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`;
+  const j=rows[0];if(!j)return null;
+  if(j.state==="queued"||j.state==="cancel_requested"){const state=j.state==="queued"?"reserved":"canceling";const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid RETURNING *`;await audit(tx,j.id,state,"WORKER_RESERVED");return r;}
+  // Only one reader per time interval; reads are safe to repeat.
+  const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET next_check_at=now()+interval '5 minutes',revision=revision+1 WHERE id=${j.id}::uuid RETURNING *`;return r;
+ });
+}
+async function transition(j:any,state:string,reason:string,remote:any=null){
+ return sql().begin(async(tx:any)=>{
+  // consistent lock order: content then job; no mutation to an unrelated post.
+  const [content]=await tx`SELECT * FROM fanpage.content_items WHERE id=${j.content_id}::uuid FOR UPDATE`;
+  const [cur]=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE id=${j.id}::uuid FOR UPDATE`;
+  if(!content||!cur||Number(cur.revision)!==Number(j.revision)||cur.state!==j.state)return false;
+  if(["scheduled","published"].includes(state)&&!remote?.id)throw Error("REMOTE_UNVERIFIED");
+  const id=remote?.id||cur.remote_id;
+  await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},reason=${reason},remote_id=${id},permalink=coalesce(${remote?.permalink||null},permalink),verified_published_at=coalesce(${remote?.published_at||null}::timestamptz,verified_published_at),revision=revision+1,updated_at=now(),next_check_at=now()+interval '5 minutes' WHERE id=${j.id}::uuid`;
+  if(state==="scheduled"&&content.status==="approved")await tx`UPDATE fanpage.content_items SET status='scheduled',updated_at=now() WHERE id=${content.id}::uuid`;
+  if(state==="published"&&["approved","scheduled"].includes(content.status))await tx`UPDATE fanpage.content_items SET status='published',published_at=${remote.published_at}::timestamptz,updated_at=now() WHERE id=${content.id}::uuid`;
+  if(state==="cancelled"&&content.status==="scheduled"){await tx`UPDATE fanpage.content_items SET status='approved',updated_at=now() WHERE id=${content.id}::uuid`;}
+  await audit(tx,j.id,state,reason);return true;
+ });
+}
+async function send(j:any){
+ let context:any,sa:any,provider:any;
+ try{context=await prepare(j);sa=await secretAccount();if(iso(sa.a.updated_at)!==iso(context.account.updated_at))throw Error("STALE_ACCOUNT");provider=createProvider({page:PAGE,token:sa.token,version:VERSION,environment:"production",writeEnabled:true});const check=await provider.preflight(context);if(check.state!=="clear")throw Error("META_COLLISION_OR_UNVERIFIED");}
+ catch(e){await transition(j,"blocked",e instanceof Error&&/^[A-Z_]+$/.test(e.message)?e.message:"PRECHECK_FAILED");return "blocked";}
+ const ready=await sql().begin(async(tx:any)=>{
+  const cfg=await config(tx);if(!cfg.auto_enabled)return false;
+  const [c]=await tx`SELECT i.id,i.status,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${j.id}::uuid FOR UPDATE OF i`;
+  if(!c?.unchanged||c.status!=="approved")return false;
+  const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${context.uid}::uuid`;if(m?.role!=="owner"||!m.is_active)return false;
+  const a=await account(tx);if(!a||iso(a.updated_at)!==iso(sa.a.updated_at)||context.at-Math.floor(Date.now()/1000)<720)return false;
+  const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state='sending',attempts=1,revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid AND state='reserved' AND revision=${j.revision} AND attempts=0 RETURNING *`;if(!r)return false;await audit(tx,j.id,"sending","WRITE_RESERVED");return r;
+ });
+ if(!ready){await transition(j,"blocked","STOPPED_OR_STALE");return "blocked";}
+ const stage=async(s:any)=>{
+  // Persist provider IDs immediately; never overwrite known IDs with null.
+  const result=await sql().begin(async(tx:any)=>{
+   const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET remote_id=coalesce(${s.remote_id||null},remote_id),photo_ids=CASE WHEN ${Array.isArray(s.photo_ids)}::boolean THEN ${tx.json(s.photo_ids||[])} ELSE photo_ids END,updated_at=now() WHERE id=${ready.id}::uuid AND state='sending' AND revision=${ready.revision} RETURNING id`;if(!r)throw Error("STALE");return r;
+  });
+ };
+ try{const r=await provider.schedule(context,stage);if(r.state==="scheduled"&&r.id&&await transition(ready,"scheduled","META_VERIFIED",r))return "scheduled";await transition(ready,"uncertain","META_WRITE_UNCERTAIN",r.id?{id:r.id}:null);return "uncertain";}
+ catch{await transition(ready,"uncertain","WRITE_OR_COMMIT_UNCERTAIN");return "uncertain";}
+}
+async function reconcile(j:any){
+ try{const sa=await secretAccount(),provider=createProvider({page:PAGE,token:sa.token,version:VERSION,environment:"production",writeEnabled:j.state==="canceling"});const job={remote_id:j.remote_id,message:j.snapshot.body,at:Math.floor(Date.parse(j.snapshot.scheduled_at)/1000),photo_ids:j.photo_ids};
+ let r=j.remote_id?await provider.lookup(job):await provider.recover(job);
+ if(j.state==="canceling"&&r.state==="scheduled"&&r.id===j.remote_id)r=await provider.cancel(job);
+ if(["scheduled","published","cancelled"].includes(r.state)&&r.id){await transition(j,r.state,"META_VERIFIED",r);return r.state;}
+ await transition(j,"uncertain","META_UNVERIFIED");return "uncertain";
+ }catch{await transition(j,"uncertain","META_READ_OR_CANCEL_UNCERTAIN");return "uncertain";}
+}
+async function tick(){
+ const j=await reserve();let result="idle";
+ if(j)result=j.state==="reserved"?await send(j):await reconcile(j);
+ await sql()`UPDATE fanpage_publish_v45.settings SET last_tick=now(),last_tick_result=${result} WHERE singleton`;return result;
+}
+const errs:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được thực hiện."],INVALID:[400,"Yêu cầu không hợp lệ."],STALE:[409,"Bài đã thay đổi, hãy tải lại."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],ACK_REQUIRED:[400,"Cần xác nhận tuân thủ."],DISABLED:[409,"Chưa bật tự động xuất bản."],NOT_FOUND:[404,"Không tìm thấy giao dịch."],LOCKED:[409,"Giao dịch đang được bảo vệ."],SCHEDULE_WINDOW:[409,"Giờ đăng phải cách hiện tại ít nhất 20 phút và không quá 75 ngày."],INVALID_IMAGES:[409,"Cần 1–4 ảnh hợp lệ."],META_PERMISSION:[409,"Cần kiểm tra quyền Meta."]};
+Deno.serve(async(req:Request)=>{
+ const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===ORIGIN?ORIGIN:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
+ const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
+ if(req.method==="OPTIONS")return origin===ORIGIN?new Response(null,{status:204,headers:cors}):reply(403,{error:"Tên miền không được phép"});
+ if(req.method!=="POST")return reply(405,{error:"POST only"});
+ try{
+ const raw=await req.text();if(raw.length>12000)return reply(413,{error:"Yêu cầu quá lớn"});let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID")}
+ if(b?.action==="tick"){
+  const secret=req.headers.get("x-publish-worker")||"";if(origin||!(/^[0-9a-f]{64}$/.test(secret)))return reply(403,{error:"Forbidden"});
+  const [v]=await sql()`SELECT EXISTS(SELECT 1 FROM vault.decrypted_secrets WHERE name='fanpage_publish_v45_worker' AND extensions.digest(decrypted_secret,'sha256')=extensions.digest(${secret},'sha256')) AS valid`;
+  if(v?.valid!==true)return reply(403,{error:"Forbidden"});
+  return reply(200,{result:await tick()});
+ }
+ if(origin!==ORIGIN)return reply(403,{error:"Chỉ dành cho Production"});
+ const az=req.headers.get("authorization")||"";if(!/^Bearer\s+\S+$/i.test(az)||!URL_BASE||!KEY)return reply(401,{error:"Cần đăng nhập"});
+ const auth=await fetch(URL_BASE+"/auth/v1/user",{headers:{apikey:KEY,authorization:az},signal:AbortSignal.timeout(7500)});if(!auth.ok)return reply(401,{error:"Phiên không hợp lệ"});const u=await auth.json();if(!UUID.test(u?.id||""))return reply(401,{error:"Phiên không hợp lệ"});
+ const uid=u.id;
+ const result=await sql().begin(async(tx:any)=>{
+  await owner(tx,uid);
+  if(b.action==="status"){const [cfg]=await tx`SELECT auto_enabled,last_tick,last_tick_result FROM fanpage_publish_v45.settings WHERE singleton`;const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs ORDER BY created_at DESC LIMIT 50`;return {settings:cfg,items:rows.map(publicJob)};}
+  if(b.action==="set_enabled"){
+   if(b.confirm!==true||typeof b.enabled!=="boolean")throw Error("INVALID");await config(tx);
+   await tx`UPDATE fanpage_publish_v45.settings SET auto_enabled=${b.enabled},enabled_at=CASE WHEN ${b.enabled} THEN now() ELSE enabled_at END,enabled_by=${uid}::uuid WHERE singleton`;
+   if(!b.enabled){const rows=await tx`UPDATE fanpage_publish_v45.jobs SET state='blocked',reason='OWNER_STOP',revision=revision+1,updated_at=now() WHERE state='queued' RETURNING id`;for(const r of rows)await audit(tx,r.id,"blocked","OWNER_STOP");}return {enabled:b.enabled};
+  }
+  if(b.action==="approve_queue"){
+   if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
+   const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");
+   const [i]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;if(!i)throw Error("NOT_FOUND");if(i.status!=="pending_approval")throw Error("NOT_PENDING");if(!i.version_ok)throw Error("STALE");
+   const level=effectiveCompliance(i.metadata),decision=ownerApprovalPolicy(level,b.acknowledge_override);if(!decision.allowed)throw Error("ACK_REQUIRED");
+   if(!i.scheduled_at||Date.parse(i.scheduled_at)-Date.now()<1200000||Date.parse(i.scheduled_at)-Date.now()>75*86400000)throw Error("SCHEDULE_WINDOW");
+   const a=await account(tx);
+   const proposed={...i,status:"approved",approved_at:new Date().toISOString(),approved_by:uid,updated_at:iso(i.updated_at),scheduled_at:iso(i.scheduled_at)};
+   const check=preflight({item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:{action:"approved"},confirm:true,live:true});if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
+   const note=(decision.override?"[OWNER_OVERRIDE "+decision.level+"] ":"")+b.note.trim();
+   const [updated]=await tx`UPDATE fanpage.content_items SET status='approved',approved_by=${uid}::uuid,approved_at=now(),updated_by=${uid}::uuid,updated_at=now() WHERE id=${i.id}::uuid RETURNING *`;
+   const [ap]=await tx`INSERT INTO fanpage.approval_events(content_id,action,reviewer_id,note) VALUES(${i.id}::uuid,'approved',${uid}::uuid,${note}) RETURNING id`;
+   const [j]=await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i) FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;await audit(tx,j.id,"queued","OWNER_APPROVED_AND_QUEUED");return {item:updated,job:publicJob(j)};
+  }
+  if(!UUID.test(b.id||""))throw Error("INVALID");
+  if(b.action==="history"){const rows=await tx`SELECT state,reason,created_at FROM fanpage_publish_v45.events WHERE job_id=${b.id}::uuid ORDER BY id DESC LIMIT 30`;return {items:rows};}
+  if(b.confirm!==true||!Number.isSafeInteger(b.revision))throw Error("INVALID");
+  const [j]=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE id=${b.id}::uuid FOR UPDATE`;if(!j)throw Error("NOT_FOUND");if(Number(j.revision)!==b.revision)throw Error("STALE");
+  if(b.action==="cancel"&&["queued","scheduled"].includes(j.state)){
+   const state=j.state==="queued"?"cancelled":"cancel_requested";if(state==="cancel_requested"&&(!j.remote_id||Date.parse(j.snapshot.scheduled_at)-Date.now()<900000))throw Error("LOCKED");
+   const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},reason='OWNER_CANCEL',revision=revision+1,updated_at=now(),next_check_at=now() WHERE id=${j.id}::uuid RETURNING *`;await audit(tx,j.id,state,"OWNER_CANCEL");return {job:publicJob(r)};
+  }
+  if(b.action==="sync"&&["scheduled","uncertain"].includes(j.state)){await tx`UPDATE fanpage_publish_v45.jobs SET next_check_at=now() WHERE id=${j.id}::uuid`;return {queued:true};}
+  throw Error("LOCKED");
+ });return reply(200,result);
+ }catch(e){const k=e instanceof Error?e.message:"";const x=errs[k];if(x)return reply(x[0],{error:x[1],code:k});console.error("publish-v45",e instanceof Error?e.name:"unknown");return reply(503,{error:"Chưa xử lý được. Không tự gửi lại yêu cầu xuất bản."});}
+});
