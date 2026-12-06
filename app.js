@@ -10,6 +10,7 @@ import {previewQaPanel} from "./v51-qa-panel.js";
 import {vnToday} from "./v51-qa-policy.js";
 import {createV51Realtime} from "./v51-realtime.js";
 import {sharedAiStatus,marketingAdvisoryPanel} from "./v51-shared-ai-ui.js";
+import {mediaReviewPanel} from "./v51-media-review.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
@@ -842,6 +843,7 @@ function renderDetail() {
     el("div", { class: "body", text: str(item.body) }),
     el("div", { class: "section-title", text: "Hình ảnh trong bài đăng" }),
     renderImagePreview(item, meta),
+    ISOLATED_V51&&canSubmit()?mediaReviewPanel({el,assets:[],isCurrent:()=>state.selectedId===item.id&&state.items.find(x=>x.id===item.id)?.updated_at===item.updated_at}):null,
     canSubmit()&&SUBMITTABLE.includes(item.status)?renderBatchImages([item],item.id):null,
     tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
