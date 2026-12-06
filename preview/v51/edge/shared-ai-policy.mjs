@@ -1,19 +1,21 @@
 // V5.1: no external data until shared provider and per-request public-only gates pass.
-import {MODEL,MAX_OUTPUT,costCeiling} from "./care-provider-policy.mjs";
+import {MODEL,MAX_OUTPUT} from "./care-provider-policy.mjs";
+import {freeState} from "./free-first.mjs";
 export {MODEL,MAX_OUTPUT};
-export function readiness(controls,provider,budget,keyConfigured,now=Date.now()){
+export function readiness(controls,provider,budget,keyConfigured,now=Date.now(),keyFingerprint=""){
  const cap=Number(controls?.cap_vnd),spent=Number(budget?.spent_vnd??0),reserved=Number(budget?.reserved_vnd??0),monthlyCap=budget?Number(budget.cap_vnd):cap;
  const valid=Number.isSafeInteger(cap)&&cap>=0&&cap<=150000&&Number.isSafeInteger(monthlyCap)&&monthlyCap>=0&&monthlyCap<=150000&&Number.isSafeInteger(spent)&&spent>=0&&Number.isSafeInteger(reserved)&&reserved>=0;
  const remaining=valid?Math.max(0,Math.min(cap,monthlyCap)-spent-reserved):0;
- const ceiling=provider&&Date.parse(provider.price_valid_until)>now?costCeiling(provider.price_bound,now):null;
+ const free=freeState(provider?.price_bound,keyFingerprint,now);
+ const ceiling=provider&&Date.parse(provider.price_valid_until)>now&&free.ok?free.ceiling:null;
  const reasons=[];
  if(!valid)reasons.push("budget_invalid");
  if(!keyConfigured)reasons.push("missing_key");
  if(controls?.external_data_authorized!==true)reasons.push("external_data_disabled");
  if(!provider?.enabled||!provider?.data_authorized||!provider?.approved_by||!provider?.approved_at)reasons.push("provider_unapproved");
- if(!ceiling)reasons.push("billing_unverified");
+ if(!ceiling)reasons.push(free.ok?"free_attestation_expired":free.reason);
  if(remaining===0||ceiling&&ceiling>remaining)reasons.push("budget_blocked");
- return {ready:reasons.length===0,reasons,cap_vnd:valid?cap:null,spent_vnd:valid?spent:null,reserved_vnd:valid?reserved:null,remaining_vnd:remaining,ceiling_vnd:ceiling,model:MODEL,provider:"groq",fallback_enabled:controls?.allow_fallback===true,live_send:false};
+ return {ready:reasons.length===0,reasons,cap_vnd:valid?cap:null,spent_vnd:valid?spent:null,reserved_vnd:valid?reserved:null,remaining_vnd:remaining,ceiling_vnd:ceiling,model:MODEL,provider:"groq",fallback_enabled:false,free_only:true,free_expires_at:free.ok?free.expiresAt:null,retry_at:free.retryAt??null,live_send:false};
 }
 export function safePublicText(v,max=8000){
  if(typeof v!=="string"||!v.trim()||v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v))return false;
