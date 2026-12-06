@@ -5,7 +5,7 @@ import {fingerprint,makeFreeConfig,freeState,pauseUntil} from "./free-first.mjs"
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,"0")).join("");
 async function sharedState(tx:any,apiKey:string,lock=false){
- const [c]=lock?await tx`SELECT cap_vnd,external_data_authorized,allow_fallback FROM fanpage_care_v1.controls WHERE id FOR UPDATE`:await tx`SELECT cap_vnd,external_data_authorized,allow_fallback FROM fanpage_care_v1.controls WHERE id`;
+ const [c]=lock?await tx`SELECT cap_vnd,external_data_authorized,allow_fallback,live_enabled FROM fanpage_care_v1.controls WHERE id FOR UPDATE`:await tx`SELECT cap_vnd,external_data_authorized,allow_fallback,live_enabled FROM fanpage_care_v1.controls WHERE id`;
  const [p]=lock?await tx`SELECT enabled,data_authorized,approved_by,approved_at,price_valid_until,price_bound FROM fanpage_care_v1.providers WHERE provider='groq' AND model=${MODEL} FOR SHARE`:await tx`SELECT enabled,data_authorized,approved_by,approved_at,price_valid_until,price_bound FROM fanpage_care_v1.providers WHERE provider='groq' AND model=${MODEL}`;
  const [budget]=await tx`SELECT cap_vnd,spent_vnd,reserved_vnd FROM fanpage_care_v1.monthly_budget WHERE month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
  return readiness(c,p,budget,!!apiKey,Date.now(),await fingerprint(apiKey));
