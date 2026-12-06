@@ -1,3 +1,4 @@
+import {liveRiskPanel,fold} from "./v51-tools.js";
 // Màn "Lịch đăng": xem bài theo ngày, kéo-thả đổi ngày đăng dự kiến, sửa bài, lưu trữ / khôi phục.
 // Mọi thay đổi đều đi qua Edge Function fanpage-ai (quyền và chốt chặn do máy chủ quyết định).
 // Ngày giờ ở đây CHỈ là dự kiến: bài chỉ được đăng sau khi được duyệt trong màn "Duyệt bài".
@@ -58,7 +59,7 @@ export function createCalendar(deps) {
     gridHost = el("div", { class: "cal-grid", id: "cal-grid" });
     drawerHost = el("div", { class: "cal-drawer-host", id: "cal-drawer-host", hidden: true });
     root = el("section", { class: "cal", "aria-label": "Lịch đăng" },
-      el("p", { class: "cal-hint", text: "Kéo thẻ bài sang ngày khác để đổi ngày đăng dự kiến, hoặc bấm vào bài để sửa. Ngày giờ chỉ là dự kiến: bài chỉ được đăng sau khi được duyệt." }),
+      fold(el,"Hướng dẫn lịch",el("p", { class: "cal-hint", text: "Kéo thẻ bài sang ngày khác để đổi ngày đăng dự kiến, hoặc bấm vào bài để sửa. Ngày giờ chỉ là dự kiến: bài chỉ được đăng sau khi được duyệt." })),
       toolbarHost, gridHost, drawerHost);
     container.replaceChildren(root);
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && cal.editingId) requestClose(); });
@@ -406,7 +407,7 @@ export function createCalendar(deps) {
       lockedWhy ? el("div", { class: "alert alert-info", text: lockedWhy }) : null,
       el("div", { class: "field" }, el("label", { for: "ed-title", text: "Tiêu đề" }), titleIn),
       el("div", { class: "field" }, el("label", { for: "ed-body", text: "Nội dung bài (gồm hashtag)" }), bodyIn),
-      counter, imageEditor,
+      counter, textEditable?liveRiskPanel(el,titleIn,bodyIn,Array.isArray(item.tags)?item.tags:[]):null, imageEditor,
       el("div", { class: "field" },
         el("label", { for: "ed-date", text: "Ngày giờ đăng dự kiến (giờ Việt Nam)" }), dateIn,
         (canEdit() && MOVABLE.includes(item.status)) ? el("div", { class: "row" }, clearDate) : null),
