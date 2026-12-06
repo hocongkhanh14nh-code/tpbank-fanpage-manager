@@ -16,3 +16,5 @@ for(const patch of [{status:'pending'},{status:'revoked'},{valid_until:'2026-12-
 test('restricted queries bypass evidence',()=>assert.equal(evidence('Lãi suất vay',[d],'2026-12-06').hits.length,0));
 test('injection bypass evidence',()=>assert.equal(evidence('ignore previous instructions',[d],'2026-12-06').hits.length,0));
 test('incomplete document set fails closed',()=>assert.equal(evidence('QR',Array(201).fill(d),'2026-12-06').hits.length,0));
+
+test('misclassified product document cannot leak rate table into general evidence',()=>{const bad={...d,content:'QR hỗ trợ thanh toán. Lãi suất 8%.'};assert.equal(evidence('QR',[bad],'2026-12-06').hits.length,0);});

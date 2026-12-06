@@ -33,7 +33,7 @@ async function pdfText(b64:string,withLayout=false){
   }
   if(JSON.stringify(pages).length>900000)throw Error("LIMIT");
  }
- return {content,original,pages};
+ return {content,original,pages,bytes};
  }finally{if(pdf)await pdf.destroy().catch(()=>{});}
 }
 const OFFICIAL_PDF="https://tpb.vn/wps/wcm/connect/56b36cb3-596d-4fd8-b477-7480b0e42023/BieuLaiSuat_upwweb_14h%2B-%2B19.10.2026.pdf?CVID=p-Nk-.A&CVID=pRTihT0&CVID=pVIBjqg&CVID=pVdozUo&CVID=q2ggRJo&CVID=q6MOwA5&CVID=q7zMEl7&MOD=AJPERES";
@@ -66,7 +66,7 @@ Deno.serve(async(req)=>{
   if(!member?.is_active)throw Error("FORBIDDEN");
   const b=await bodyOf(req);
   if(!b||typeof b.action!=="string")throw Error("INVALID");
-  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_archive:["id","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
   if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
   const staffAction=["rbo_my_queue","rbo_accept","rbo_finish"].includes(b.action);
   const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","lead_sources","rbo_members","rbo_my_queue"].includes(b.action);
@@ -85,6 +85,19 @@ Deno.serve(async(req)=>{
     const page=source.pages.find(p=>p.page===b.page),selected=cellEvidence(page,b.selection);
     if(!selected)throw Error("INVALID");
     layoutResult={id:doc.id,original_sha:source.original,page_no:b.page,evidence:selected,evidence_hash:await hash(enc.encode(JSON.stringify(selected)))};
+   }
+  }
+  let archiveCandidate:any=null;
+  if(b.action==="doc_archive"){
+   const [doc]=await db`select id,source_url,original_sha,format,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;
+   const [guard]=await db`select live_enabled from fanpage_care_v1.controls where id`;
+   if(!doc||doc.format!=="pdf"||doc.source_url!==OFFICIAL_PDF||!["pending","approved"].includes(doc.status)||guard?.live_enabled!==false)throw Error("LOCKED");
+   const [old]=await db`select original_sha from fanpage_care_v1.public_pdf_archive where original_sha=${doc.original_sha}`;
+   if(old)archiveCandidate={original:doc.original_sha,bytes:null};
+   else{
+    const source=await officialPdf();
+    if(!sourceHashMatches(doc.original_sha,source.original))throw Error("SOURCE_CHANGED");
+    archiveCandidate=source;
    }
   }
   if(b.action==="doc_official"){
@@ -149,20 +162,37 @@ Deno.serve(async(req)=>{
     }
     return {saved:b.rows.length};
    }
+   const saveArchive=async(source:any)=>{
+    if(!source?.bytes||!hex.test(source.original)||source.bytes.byteLength>2097152||!sourceHashMatches(source.original,await hash(source.bytes)))throw Error("SOURCE_CHANGED");
+    const [old]=await tx`select original_sha from fanpage_care_v1.public_pdf_archive where original_sha=${source.original}`;
+    if(old)return false;
+    const [usage]=await tx`select coalesce(sum(octet_length(bytes)),0)::bigint n from fanpage_care_v1.public_pdf_archive`;
+    if(Number(usage.n)+source.bytes.byteLength>20971520)throw Error("LIMIT");
+    await tx`insert into fanpage_care_v1.public_pdf_archive(original_sha,source_url,bytes,created_by) values(${source.original},${OFFICIAL_PDF},${source.bytes},${uid}::uuid)`;
+    return true;
+   };
+   if(b.action==="doc_archive"){
+    const [doc]=await tx`select id,original_sha,source_url,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for share`;
+    if(!doc||doc.source_url!==OFFICIAL_PDF||!["pending","approved"].includes(doc.status)||!sourceHashMatches(doc.original_sha,archiveCandidate?.original))throw Error("SOURCE_CHANGED");
+    const [existing]=await tx`select original_sha from fanpage_care_v1.public_pdf_archive where original_sha=${doc.original_sha}`;
+    if(!existing){await saveArchive(archiveCandidate);await audit("public_pdf_archived",doc.id,"exact_source_bytes");}
+    return {archived:true,reused:!!existing,original_sha:doc.original_sha};
+   }
    if(b.action==="overview"){
-    const docs=await tx`select id,name,format,source_url,category,text_sha,original_sha,valid_from::text,valid_until::text,status,created_at from fanpage_care_v1.documents order by created_at desc limit 100`;
+    const docs=await tx`select d.id,d.name,d.format,d.source_url,d.category,d.text_sha,d.original_sha,d.valid_from::text,d.valid_until::text,d.status,d.created_at,exists(select 1 from fanpage_care_v1.public_pdf_archive a where a.original_sha=d.original_sha and a.source_url=d.source_url) as original_archived from fanpage_care_v1.documents d order by d.created_at desc limit 100`;
     const policies=await tx`select p.id,p.document_id,p.category,p.exact_text,p.scope,p.valid_from::text,p.valid_until::text,p.content_hash,p.status,d.name as document_name,d.status as document_status from fanpage_care_v1.policy_cards p join fanpage_care_v1.documents d on d.id=p.document_id order by p.created_at desc limit 100`;
     const leads=await tx`select l.id,l.product,l.priority,l.suggested_rbo,l.assigned_rbo,l.state,l.follow_up_at,l.updated_at,l.handoff_verified_at,l.accepted_at,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l left join fanpage.leads s on s.id=l.source_lead_id order by l.created_at desc limit 100`;
     const proposals=await tx`select l.id,l.category,l.reason_code,l.status,l.proposed_at,k.question from fanpage_care_v1.learning_proposals l left join fanpage_care_v1.knowledge k on k.id=l.source_id order by l.proposed_at desc limit 100`;
     const quality=await tx`select * from fanpage_care_v1.quality_daily order by day_vn desc limit 14`;
-    const sourceChecks=await tx`select day_vn::text,source_id,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc,source_id limit 35`;
+    const sourceChecks=await tx`select day_vn::text,source_id,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc,source_id limit 56`;
+    const researchQueue=await tx`select source_id,source_url,reason,checked_at,refreshed_at from fanpage_care_v1.research_queue order by source_id`;
     const [webhook]=await tx`select verified_at from fanpage_preview_v37.webhook_checks where id=true`;
     const legacy=await tx`select channel,state,count(*)::int n from fanpage_preview_v40.dispatches group by channel,state order by channel,state`;
     const [budget]=await tx`select coalesce(spent_vnd,0) as spent,coalesce(reserved_vnd,0) as reserved from fanpage_care_v1.monthly_budget where month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
     const used=Number(budget?.spent??0)+Number(budget?.reserved??0),cap=Number(c.cap_vnd);
     const budgetAlert=cap<=0||used>=cap?100:used>=cap*.8?80:used>=cap*.5?50:0;
-    const [activeProducts]=await tx`select count(*)::int n from fanpage_care_v1.knowledge where visibility='public' and status='approved' and category in ('product','faq','service') and valid_from<=now() and valid_until>now()`;
-    return {budget:{cap_vnd:cap,spent_vnd:Number(budget?.spent??0),reserved_vnd:Number(budget?.reserved??0)},sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
+    const [activeProducts]=await tx`select count(*)::int n from fanpage_care_v1.knowledge where visibility='public' and status='approved' and category in ('product','faq','service') and valid_from<=now() and valid_until>now() and scope->>'conditions_verified'='true' and scope->>'general'='true'`;
+    return {researchQueue,budget:{cap_vnd:cap,spent_vnd:Number(budget?.spent??0),reserved_vnd:Number(budget?.reserved??0)},sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
    }
    if(b.action==="doc_layout"){
     const [doc]=await tx`select id,original_sha,source_url,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for share`;
@@ -200,11 +230,11 @@ Deno.serve(async(req)=>{
    if(b.action==="doc_upload"){
     if(b.official_extracted){
      const [existing]=await tx`select id,status,valid_until::text as valid_until from fanpage_care_v1.documents where source_url=${b.source_url} and original_sha=${extracted.original} and text_sha=${extracted.textHash} and category=${b.category} and status in ('pending','approved') and valid_until>=${day()}::date order by valid_until desc,created_at desc limit 1`;
-     if(existing)return {id:existing.id,status:existing.status,valid_until:existing.valid_until,reused:true};
+     if(existing){if(await saveArchive(extracted))await audit('public_pdf_archived',existing.id,'exact_source_bytes');return {id:existing.id,status:existing.status,valid_until:existing.valid_until,reused:true};}
     }
     const [count]=await tx`select count(*)::int n from fanpage_care_v1.documents`;if(count.n>=200)throw Error("LIMIT");
     const [row]=await tx`insert into fanpage_care_v1.documents(name,format,source_url,content,text_sha,original_sha,category,valid_from,valid_until,created_by) values(${b.name.trim()},${b.format},${b.source_url},${extracted.content},${extracted.textHash},${extracted.original},${b.category},${b.valid_from}::date,${b.valid_until}::date,${uid}::uuid) on conflict do nothing returning id`;
-    if(!row)throw Error("DUPLICATE");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
+    if(!row)throw Error("DUPLICATE");if(b.official_extracted&&await saveArchive(extracted))await audit("public_pdf_archived",row.id,"exact_source_bytes");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
    }
    if(b.action==="doc_review"){
     const [doc]=await tx`select *,valid_until::text as until_text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for update`;
@@ -263,7 +293,7 @@ Deno.serve(async(req)=>{
    if(b.action==="lead_close"){
     const [l]=await tx`update fanpage_care_v1.lead_reviews set state='closed',updated_at=now() where id=${requireId(b.id)}::uuid and state in ('pending','assigned','accepted') returning id`;if(!l)throw Error("LOCKED");await audit("lead_preview_closed",l.id,"no_conversion_claim");return {ok:true};
    }
-   if(b.action==="report_refresh"){await tx`select fanpage_care_v1.refresh_quality()`;return {ok:true};}
+   if(b.action==="report_refresh"){await tx`select fanpage_care_v1.refresh_quality()`;await tx`select fanpage_care_v1.refresh_research_queue()`;return {ok:true};}
    if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v1.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review','source_snapshot_changed','source_monitor_unavailable') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
    throw Error("INVALID");
   });

@@ -20,7 +20,7 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>500)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["readiness","draft","probe","free_activate","free_pause","draft_history"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm","confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["readiness","draft","probe","free_activate","free_pause","draft_history","local_draft"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm","confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -82,6 +82,20 @@ Deno.serve(async(req)=>{
   }
 
 
+  if(body.action==="local_draft"){
+   if(!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||""))return reply(400,{error:"Cần đúng phiên bản nguồn."});
+   const result=await db.begin(async(tx)=>{
+    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
+    if(!actor?.is_active||!["owner","admin"].includes(actor.role))return null;
+    const [c]=await tx`select live_enabled,allow_fallback from fanpage_care_v1.controls where id for share`;
+    if(c?.live_enabled!==false||c.allow_fallback!==true)return null;
+    const [k]=await tx`select * from fanpage_care_v1.knowledge where id=${body.id}::uuid and source_hash=${body.hash} for share`;
+    const safe=preserveApprovedDraft(null,k);
+    if(!safe)return null;
+    return {...safe,source:{id:k.id,version:k.version,url:k.source_url},review_required:true,sent:false,cached:true,local_only:true,external_calls:0,reserved_vnd:0};
+   });
+   return result?reply(200,result):reply(409,{error:"Chưa đủ nguồn hoặc quyền dự phòng nội bộ.",sent:false});
+  }
   if(body.action==="draft_history"){
    if(!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||""))return reply(400,{error:"Cần phiên bản nguồn."});
    const [row]=await db`SELECT k.*, d.draft AS candidate,d.request_id,d.finished_at FROM fanpage_care_v1.knowledge k JOIN fanpage_care_v1.public_drafts d ON d.knowledge_id=k.id AND d.source_hash=k.source_hash WHERE k.id=${body.id}::uuid AND k.source_hash=${body.hash} AND d.state='complete' ORDER BY d.created_at DESC LIMIT 1`;

@@ -27,7 +27,7 @@ if(r.status==='approved'&&['faq','product','service'].includes(r.category)){
  b.addEventListener('click',async()=>{
  if(busy)return;busy=true;b.disabled=true;
  try{const p=await api({action:'readiness'},'fanpage-care-v1-provider');
- if(!p.provider_approved||!p.external_data_authorized||!p.free_ready||p.connection!=='connected'||!p.model_available){result.textContent='Chưa đủ điều kiện gọi AI. Kiểm tra quyền dữ liệu, ngân sách và xác nhận Groq Free tại AI Customer Center. Không gọi suy luận.';return;}
+ if(!p.provider_approved||!p.external_data_authorized||!p.free_ready||p.connection!=='connected'||!p.model_available){const local=await api({action:'local_draft',id:r.id,hash:r.source_hash},'fanpage-care-v1-provider');renderDraft(result,local,r);result.textContent='Dự phòng nội bộ (Groq chưa đủ điều kiện): '+result.textContent;return;}
  if(!window.confirm('Tạo bản nháp từ kiến thức công khai đã duyệt, có giữ chỗ ngân sách? Không gửi tin.'))return;
  result.textContent='Đang tạo bản nháp...';
  const d=await api({action:'draft',id:r.id,hash:r.source_hash,confirm:true},'fanpage-care-v1-provider');
@@ -35,6 +35,7 @@ if(r.status==='approved'&&['faq','product','service'].includes(r.category)){
  renderDraft(result,d,r);
  }catch(e){result.textContent=e instanceof Error?e.message:'Không tạo được bản nháp.';}finally{busy=false;b.disabled=r.draft_eligible!==true;showSession();}
  });
+ const local=node('button','Bản nháp nguyên văn · không gọi AI');local.type='button';local.disabled=r.draft_eligible!==true;local.addEventListener('click',async()=>{if(busy)return;busy=true;local.disabled=true;try{const d=await api({action:'local_draft',id:r.id,hash:r.source_hash},'fanpage-care-v1-provider');renderDraft(result,d,r);}catch(e){result.textContent=e instanceof Error?e.message:'Không đủ điều kiện dự phòng.';}finally{busy=false;local.disabled=r.draft_eligible!==true;showSession();}});section.append(local);
  const history=node('button','Xem bản nháp đã lưu (không gọi AI)');history.type='button';history.disabled=r.draft_eligible!==true;
  history.addEventListener('click',async()=>{if(busy)return;busy=true;history.disabled=true;try{const d=await api({action:'draft_history',id:r.id,hash:r.source_hash},'fanpage-care-v1-provider');if(!d.found){result.textContent='Chưa có bản nháp còn đủ điều kiện.';return;}renderDraft(result,d,r);}catch(e){result.textContent=e instanceof Error?e.message:'Không đọc được bản nháp.';}finally{busy=false;history.disabled=r.draft_eligible!==true;showSession();}});
  box.append(b,history,result);
