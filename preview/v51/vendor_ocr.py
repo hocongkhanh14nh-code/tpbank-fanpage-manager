@@ -11,7 +11,7 @@ def fetch(url,maxsize):
     if len(data)>maxsize:raise RuntimeError("Vendor download too large")
     return data
 expected=json.loads(lock.read_text()) if lock.is_file() else None
-if expected is None and "--discover" not in sys.argv:raise RuntimeError("OCR integrity lock required")
+if expected is None:raise RuntimeError("OCR integrity lock required")
 found={}
 for name,version in packages.items():
     meta=json.loads(fetch("https://registry.npmjs.org/"+urllib.parse.quote(name,safe="@")+"/"+version,1024*1024))
