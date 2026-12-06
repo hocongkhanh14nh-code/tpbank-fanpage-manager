@@ -19,4 +19,5 @@ jobs:
         run: |
           node --version
           node --check customer-service-v1/status.mjs
+          node --check customer-service-v1/knowledge.mjs
           node --test customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs
