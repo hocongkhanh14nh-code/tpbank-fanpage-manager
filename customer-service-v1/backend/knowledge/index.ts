@@ -55,7 +55,7 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>5000)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["list","propose","approve","reject","revoke","retrieve","route","batch_approve"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query","items"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["list","propose","approve","reject","revoke","retrieve","route","batch_approve","feedback"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query","items","reason"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -63,11 +63,33 @@ Deno.serve(async(req)=>{
   const [m]=await db`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid`;
   if(!m?.is_active||!["owner","admin"].includes(m.role))return reply(403,{error:"Chỉ Owner/Admin được sử dụng."});
   if(body.action==="list"){
-   const records=await db`SELECT id,version,category,visibility,question,answer,source_url,source_hash,status,valid_from,valid_until,created_at,approved_by,scope FROM fanpage_care_v1.knowledge WHERE visibility='public' ORDER BY created_at DESC LIMIT 50`;
+   const records=await db`SELECT id,version,category,visibility,question,answer,source_url,source_hash,status,valid_from,valid_until,created_at,creation_origin,approved_by,scope FROM fanpage_care_v1.knowledge WHERE visibility='public' ORDER BY created_at DESC LIMIT 50`;
    const rows=records.map(({approved_by,scope,visibility,...r})=>({...r,draft_eligible:!!publicPrompt({...r,approved_by,scope,visibility})&&validateDraft(r.answer)}));
    return reply(200,{sources:sources.map(s=>({id:s.id,url:s.url,question:s.question})),rows});
   }
 
+  if(body.action==="feedback"){
+   const reasons=["correct","missing_condition","wrong_product","outdated_source","unclear","needs_human_review"];
+   if(body.confirm!==true||!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||"")||!reasons.includes(body.reason))return reply(400,{error:"Chọn mã đánh giá hợp lệ, không gửi nội dung khách hàng."});
+   const result=await db.begin(async(tx)=>{
+    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
+    const [control]=await tx`select learning,live_enabled from fanpage_care_v1.controls where id for update`;
+    if(!actor?.is_active||!["owner","admin"].includes(actor.role)||!control?.learning||control.live_enabled!==false)return null;
+    const [k]=await tx`select id,category,status,source_hash from fanpage_care_v1.knowledge where id=${body.id}::uuid and visibility='public' for share`;
+    if(!k||k.status!=="approved"||k.source_hash!==body.hash)return null;
+    const [old]=await tx`select id,reason from fanpage_care_v1.quality_feedback where knowledge_id=${k.id}::uuid and source_hash=${body.hash} and reviewed_by=${user.id}::uuid and day_vn=(now() at time zone 'Asia/Ho_Chi_Minh')::date`;
+    if(old)return old.reason===body.reason?{reused:true}:null;
+    const [row]=await tx`insert into fanpage_care_v1.quality_feedback(knowledge_id,source_hash,reason,reviewed_by,day_vn) values(${k.id}::uuid,${body.hash},${body.reason},${user.id}::uuid,(now() at time zone 'Asia/Ho_Chi_Minh')::date) returning id`;
+    if(body.reason!=="correct"){
+     const code="reviewer_"+body.reason;
+     const [existing]=await tx`select id from fanpage_care_v1.learning_proposals where source_id=${k.id}::uuid and reason_code=${code} and status='pending'`;
+     if(!existing)await tx`insert into fanpage_care_v1.learning_proposals(category,source_id,reason_code) values(${k.category},${k.id}::uuid,${code})`;
+    }
+    await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('knowledge_feedback',${user.id}::uuid,${row.id}::uuid,${"reviewer_"+body.reason})`;
+    return {reused:false};
+   });
+   return result?reply(200,{...result,saved:true,sent:false,external_calls:0}):reply(409,{error:"Phiên bản không đủ điều kiện hoặc đã đánh giá khác trong ngày.",sent:false});
+  }
   if(body.action==="route"){
    if(typeof body.query!=="string"||!body.query.trim()||body.query.length>200)return reply(400,{error:"Câu hỏi thử nghiệm không hợp lệ."});
    // Public records only; no query persistence, provider call, or send.
@@ -140,9 +162,9 @@ Deno.serve(async(req)=>{
       if(k.status!=="pending")return "stale";
       if(body.action==="approve"){
        const [newer]=await tx`SELECT id FROM fanpage_care_v1.knowledge WHERE family_id=${k.family_id}::uuid AND version>${k.version} LIMIT 1`;
-       if(newer||!["faq","product","service"].includes(k.category))return "stale";
+       if(newer||!["faq","product","service"].includes(k.category)||!validateDraft(k.answer)||!publicPrompt({...k,status:"approved",approved_by:user.id,scope:{conditions_verified:true,general:true},valid_from:new Date().toISOString(),valid_until:until},Date.now()+1000))return "stale";
        await tx`UPDATE fanpage_care_v1.knowledge SET status='revoked' WHERE family_id=${k.family_id}::uuid AND status='approved'`;
-       await tx`UPDATE fanpage_care_v1.knowledge SET status='approved',approved_by=${user.id}::uuid,approved_at=now(),valid_from=now(),valid_until=${until}::timestamptz,scope=scope||'{"conditions_verified":true,"general":true,"provisional_dates":false,"review_required":false}'::jsonb WHERE id=${k.id}::uuid`;
+       await tx`UPDATE fanpage_care_v1.knowledge SET status='approved',approved_by=${user.id}::uuid,approved_at=now(),valid_from=now(),valid_until=${until}::timestamptz,scope=scope||'{"conditions_verified":true,"general":true,"provisional_dates":false,"review_required":false,"source_monitor_hold":false}'::jsonb WHERE id=${k.id}::uuid`;
       }else await tx`UPDATE fanpage_care_v1.knowledge SET status='rejected' WHERE id=${k.id}::uuid`;
       await tx`UPDATE fanpage_care_v1.learning_proposals SET status=${body.action==="approve"?"approved":"rejected"},reviewed_by=${user.id}::uuid,reviewed_at=now() WHERE source_id=${k.id}::uuid AND status='pending'`;
     }

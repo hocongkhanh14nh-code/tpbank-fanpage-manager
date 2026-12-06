@@ -185,6 +185,8 @@ Deno.serve(async(req)=>{
     const proposals=await tx`select l.id,l.category,l.reason_code,l.status,l.proposed_at,k.question from fanpage_care_v1.learning_proposals l left join fanpage_care_v1.knowledge k on k.id=l.source_id order by l.proposed_at desc limit 100`;
     const quality=await tx`select * from fanpage_care_v1.quality_daily order by day_vn desc limit 14`;
     const sourceChecks=await tx`select day_vn::text,source_id,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc,source_id limit 56`;
+    const feedback=await tx`select reason,count(*)::int n from fanpage_care_v1.quality_feedback where day_vn>=(now() at time zone 'Asia/Ho_Chi_Minh')::date-29 group by reason order by reason`;
+    const [backup]=await tx`select day_vn::text,created_at,payload_sha=encode(sha256(convert_to(payload::text,'UTF8')),'hex') digest_ok,octet_length(payload::text) bytes from fanpage_care_v1.knowledge_backups order by created_at desc limit 1`;
     const researchQueue=await tx`select source_id,source_url,reason,checked_at,refreshed_at from fanpage_care_v1.research_queue order by source_id`;
     const [webhook]=await tx`select verified_at from fanpage_preview_v37.webhook_checks where id=true`;
     const legacy=await tx`select channel,state,count(*)::int n from fanpage_preview_v40.dispatches group by channel,state order by channel,state`;
@@ -192,7 +194,7 @@ Deno.serve(async(req)=>{
     const used=Number(budget?.spent??0)+Number(budget?.reserved??0),cap=Number(c.cap_vnd);
     const budgetAlert=cap<=0||used>=cap?100:used>=cap*.8?80:used>=cap*.5?50:0;
     const [activeProducts]=await tx`select count(*)::int n from fanpage_care_v1.knowledge where visibility='public' and status='approved' and category in ('product','faq','service') and valid_from<=now() and valid_until>now() and scope->>'conditions_verified'='true' and scope->>'general'='true'`;
-    return {researchQueue,budget:{cap_vnd:cap,spent_vnd:Number(budget?.spent??0),reserved_vnd:Number(budget?.reserved??0)},sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
+    return {feedback,backup:backup??null,researchQueue,budget:{cap_vnd:cap,spent_vnd:Number(budget?.spent??0),reserved_vnd:Number(budget?.reserved??0)},sourceChecks,legacyMeta:{verifiedAt:webhook?.verified_at??null,dispatches:legacy,version:"legacy_v38_v40",v1_accepted:false},budgetAlert,approvedPublicKnowledge:activeProducts?.n??0,docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
    }
    if(b.action==="doc_layout"){
     const [doc]=await tx`select id,original_sha,source_url,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for share`;
@@ -293,8 +295,8 @@ Deno.serve(async(req)=>{
    if(b.action==="lead_close"){
     const [l]=await tx`update fanpage_care_v1.lead_reviews set state='closed',updated_at=now() where id=${requireId(b.id)}::uuid and state in ('pending','assigned','accepted') returning id`;if(!l)throw Error("LOCKED");await audit("lead_preview_closed",l.id,"no_conversion_claim");return {ok:true};
    }
-   if(b.action==="report_refresh"){await tx`select fanpage_care_v1.refresh_quality()`;await tx`select fanpage_care_v1.refresh_research_queue()`;return {ok:true};}
-   if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v1.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review','source_snapshot_changed','source_monitor_unavailable') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
+   if(b.action==="report_refresh"){await tx`select fanpage_care_v1.refresh_quality()`;await tx`select fanpage_care_v1.refresh_research_queue()`;await tx`select fanpage_care_v1.prepare_research_drafts()`;await tx`select fanpage_care_v1.refresh_research_queue()`;return {ok:true};}
+   if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v1.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review','source_snapshot_changed','source_monitor_unavailable','reviewer_missing_condition','reviewer_wrong_product','reviewer_outdated_source','reviewer_unclear','reviewer_needs_human_review') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
    throw Error("INVALID");
   });
   return reply(200,{...result,sent:false});
