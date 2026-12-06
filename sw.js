@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-v51-ui-care-controlled-r1";
+const CACHE = "fm-shell-v51-ui-care-controlled-r1-home-icons-v1";
 const SHELL = [
   "./",
   "./index.html",
@@ -22,11 +22,11 @@ const SHELL = [
   "./workspace.css",
   "./config.js",
   "./manifest.webmanifest",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/icon-maskable-512.png",
-  "./icons/apple-touch-icon.png",
-  "./icons/favicon-32.png",
+  "./icons/fanpage-home-v1-192.png",
+  "./icons/fanpage-home-v1-512.png",
+  "./icons/fanpage-home-v1-maskable-512.png",
+  "./icons/fanpage-home-v1-180.png",
+  "./icons/fanpage-home-v1-32.png",
 ];
 
 self.addEventListener("install", (event) => {
