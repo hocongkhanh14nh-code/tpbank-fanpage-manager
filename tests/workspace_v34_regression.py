@@ -49,6 +49,14 @@ class TestWorkspace(unittest.TestCase):
             item=next((i for i in self.items if i["id"]==b.get("id")),None)
             if not item:return ok({"error":"not found"},404)
             if a=="status":return ok({"required":item.get("metadata",{}).get("media_v39_required",False),"present":bool(item["media_assets"])})
+            if a=="remove_image":
+                if self.role not in ["owner","admin","editor"] or item["status"]!="draft":return ok({"error":"LOCKED"},409)
+                if b.get("expected_updated_at")!=item.get("updated_at"):return ok({"error":"STALE"},409)
+                assets=item["media_assets"];assets=json.loads(assets) if isinstance(assets,str) else assets
+                next_assets=[x for x in assets if not (x.get("bucket")==b.get("bucket") and x.get("path")==b.get("path"))]
+                if len(next_assets)==len(assets):return ok({"error":"NOT_FOUND"},404)
+                item["media_assets"]=next_assets;item["metadata"]["requires_compliance_check"]=True
+                return ok({"item":item,"removed":True})
             if a=="upload_original":
                 if self.fail_upload_once:self.fail_upload_once=False;return ok({"error":"Temporary QA failure"},503)
                 blob=base64.b64decode(b["base64"]);self.assertEqual(hashlib.sha256(blob).hexdigest(),b["sha256"])
@@ -140,6 +148,11 @@ class TestWorkspace(unittest.TestCase):
         if url.endswith("/fanpage-owner-v36"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="owner_permissions":return ok({"owner_override":True,"manage_reviewers":True})
+            if a=="owner_approve_draft":
+                i=next(i for i in self.items if i["id"]==b["id"])
+                if i["status"]!="draft" or i["metadata"].get("requires_compliance_check") or i["metadata"].get("compliance",{}).get("overall")!="PASS":return ok({"error":"DIRECT_PASS_REQUIRED"},409)
+                if b.get("expected_updated_at")!=i.get("updated_at"):return ok({"error":"STALE"},409)
+                i["status"]="approved";return ok({"item":i})
             if a=="owner_review":
                 i=next(i for i in self.items if i["id"]==b["id"])
                 if not b.get("acknowledge_override"):return ok({"error":"ACK_REQUIRED"},400)
@@ -178,16 +191,42 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#view-dashboard h2").first).to_have_text("Tổng quan")
         expect(self.page.locator(".workspace-metric")).to_have_count(4)
     def tab(self,t):
-        self.page.locator("#tab-"+t).click()
+        self.page.locator("#tab-"+("content" if t=="review" else t)).click()
+        if t=="review":self.page.locator('#filters [data-filter="pending_approval"]').click()
     def select(self,id):
         self.page.locator('#list [data-id="'+id+'"]').click()
     def tearDown(self):
         try:self.assertEqual(self.errors,[])
         finally:self.browser.close();self.p.stop()
+    def test_v511_unified_owner_draft_approval_and_remove_image(self):
+        self.items[2]["metadata"]["compliance"]["overall"]="PASS"
+        self.login();self.tab("content")
+        expect(self.page.locator("#tab-review")).to_have_count(0)
+        expect(self.page.locator("#tab-content")).to_have_text("Quản lý nội dung")
+        expect(self.page.locator(".release-strip")).to_have_count(0)
+        expect(self.page.locator(".topbar .env")).to_have_count(0)
+        expect(self.page.locator(".topbar")).not_to_contain_text("V5.1")
+        expect(self.page.locator("#editor-head")).not_to_contain_text("null")
+        expect(self.page.locator("#list .item")).to_have_count(5)
+        self.select("3")
+        expect(self.page.get_by_role("button",name="Duyệt ngay",exact=True)).to_be_visible()
+        self.page.get_by_role("button",name="Xóa ảnh",exact=True).click()
+        expect(self.page.locator("#detail")).to_contain_text("Bài nháp chưa có hình ảnh")
+        expect(self.page.get_by_role("button",name="Duyệt ngay",exact=True)).to_have_count(0)
+        self.assertTrue(self.items[2]["metadata"]["requires_compliance_check"])
+        self.assertEqual(self.items[2]["media_assets"],[])
+        self.items[2]["metadata"]={"compliance":{"overall":"PASS"}}
+        self.page.get_by_role("button",name="Tải lại",exact=True).first.click()
+        expect(self.page.get_by_role("button",name="Duyệt ngay",exact=True)).to_be_visible()
+        self.page.get_by_role("button",name="Duyệt ngay",exact=True).click()
+        expect(self.page.locator("#detail .badge.st-approved")).to_be_visible()
+        self.assertEqual(self.items[2]["status"],"approved")
+        self.assertFalse(any(a in ["approve_queue","publish","schedule","schedule_content"] for _,a,_ in self.calls))
     def test_navigation_search_and_cache(self):
         self.login()
         expect(self.page.locator(".workspace-metric").first.locator("strong")).to_have_text("3")
-        self.tab("content");expect(self.page.locator("#list .item")).to_have_count(1)
+        self.tab("content");expect(self.page.locator("#list .item")).to_have_count(5)
+        self.page.locator('#filters [data-filter="draft"]').click();expect(self.page.locator("#list .item")).to_have_count(1)
         self.page.fill("#search-content","notfound");expect(self.page.locator("#list .item")).to_have_count(0)
         self.page.fill("#search-content","");expect(self.page.locator("#list .item")).to_have_count(1)
         self.tab("dashboard");expect(self.page.locator(".workspace-metric")).to_have_count(4)
@@ -441,7 +480,7 @@ class TestWorkspace(unittest.TestCase):
         dash=self.page.locator("#view-dashboard")
         hero=dash.locator(".workspace-hero")
         expect(dash.locator(".workspace-heading .hint")).to_have_count(0)
-        expect(dash.get_by_role("button",name="Mở Content Studio",exact=True)).to_have_count(1)
+        expect(dash.get_by_role("button",name="Mở quản lý nội dung",exact=True)).to_have_count(1)
         expect(hero.get_by_text("Điều phối nội dung hôm nay",exact=True)).to_be_visible()
         expect(hero.get_by_role("button",name="Xem lịch")).to_be_visible()
         expect(dash.locator(".workspace-metric")).to_have_count(4)
@@ -452,7 +491,7 @@ class TestWorkspace(unittest.TestCase):
             self.assertLessEqual(g["gap"],16,(width,g))
             self.assertFalse(g["overflow"],(width,g))
         self.page.set_viewport_size({"width":390,"height":844})
-        hero.get_by_role("button",name="Mở Content Studio",exact=True).click()
+        hero.get_by_role("button",name="Mở quản lý nội dung",exact=True).click()
         self.select("3")
         detail=self.page.locator("#detail")
         expect(detail.locator(".facts")).not_to_contain_text("null")
