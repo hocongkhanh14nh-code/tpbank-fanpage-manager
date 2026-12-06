@@ -1,6 +1,7 @@
 import {safeDocument,validDay} from "./v51-kb-policy.js";
 import {vnDay,fold} from "./v51-tools.js";
 import {hashText} from "./v51-skill-runtime.js";
+import {extractKbText} from "./v51-kb-extract.js";
 export function knowledgeServerPanel({el,call,canManage}){
  if(!canManage())return null;
  const root=el("section",{class:"workspace-card",id:"v51-kb-server"});
@@ -11,7 +12,7 @@ export function knowledgeServerPanel({el,call,canManage}){
  const source=el("input",{placeholder:"URL chính thức hoặc mã tài liệu nội bộ được phép","aria-label":"Nguồn tài liệu",maxlength:500});
  const group=el("input",{placeholder:"Nhóm sản phẩm","aria-label":"Nhóm sản phẩm",maxlength:80});
  const from=el("input",{type:"date",value:day(),"aria-label":"Có hiệu lực từ"}),until=el("input",{type:"date","aria-label":"Hết hiệu lực"});
- const file=el("input",{type:"file",multiple:true,"aria-label":"Chọn tệp TXT hoặc CSV"});
+ const file=el("input",{type:"file",multiple:true,"aria-label":"Chọn tệp TXT hoặc CSV, Word DOCX hoặc Excel XLSX"});
  const fileLabel=el("p",{class:"hint",role:"status",text:"Chưa chọn tệp"}),consent=el("input",{type:"checkbox",id:"kb-v51-consent"});
  const search=el("input",{type:"search",placeholder:"Tìm tài liệu","aria-label":"Tìm tài liệu"});
  const query=el("input",{type:"search",placeholder:"Nhập câu hỏi kiểm thử","aria-label":"Câu hỏi thử nghiệm",maxlength:300});
@@ -20,7 +21,7 @@ export function knowledgeServerPanel({el,call,canManage}){
  const clearResults=()=>{qSeq++;results.replaceChildren();};
  const setFiles=fs=>{if(!busy){selected=Array.from(fs||[]);fileLabel.textContent=selected.length?selected.length+" tệp: "+selected.map(f=>f.name).join(", "):"Chưa chọn tệp";}};
  file.addEventListener("change",()=>setFiles(file.files));
- const drop=el("div",{class:"v51-kb-drop"},el("p",{class:"hint",text:"Chọn hoặc kéo thả TXT/CSV UTF-8 (tối đa 200 KB/tệp)."}),file,fileLabel);
+ const drop=el("div",{class:"v51-kb-drop"},el("p",{class:"hint",text:"Chọn hoặc kéo thả TXT/CSV UTF-8, DOCX, XLSX. Office tối đa 8 MiB; văn bản tối đa 200 KB."}),file,fileLabel);
  drop.addEventListener("dragover",e=>e.preventDefault());drop.addEventListener("drop",e=>{e.preventDefault();setFiles(e.dataTransfer.files);});
  async function load(){const v=++seq;try{const r=await call("kb_list");if(v!==seq||!alive())return;docs=Array.isArray(r.items)?r.items:[];draw();}catch(e){if(v===seq&&alive())status.textContent=e.message;}}
  async function change(d,op,extra={}){
@@ -51,8 +52,7 @@ export function knowledgeServerPanel({el,call,canManage}){
   busy=true;upload.disabled=true;clearResults();let count=0;const failed=[];
   const meta={classification:classification.value,source:source.value,product_group:group.value,valid_from:from.value,valid_until:until.value,confirm_authorized:true};
   try{for(const f of selected.slice()){if(!alive())break;try{
-   if(!/\.(txt|csv)$/i.test(f.name)||!f.size||f.size>200000)throw Error("Định dạng/kích thước chưa hỗ trợ.");
-   const content=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer());if(!safeDocument(content)||!content.trim())throw Error("Tài liệu không hợp lệ hoặc có dấu hiệu nhạy cảm/câu lệnh độc hại.");
+   const content=await extractKbText(f);if(!safeDocument(content)||!content.trim())throw Error("Tài liệu không hợp lệ hoặc có dấu hiệu nhạy cảm/câu lệnh độc hại.");
    const sha256=await hashText(content);if(!alive())break;await call("kb_upload",{...meta,name:f.name,content,sha256});count++;
   }catch(e){failed.push(f.name+": "+e.message);}}
   }finally{busy=false;upload.disabled=false;if(alive()){selected=[];file.value="";fileLabel.textContent="Chưa chọn tệp";status.textContent="Đã xác nhận "+count+" tệp. "+failed.join(" · ");await load();}}
@@ -64,7 +64,7 @@ export function knowledgeServerPanel({el,call,canManage}){
   }catch(e){if(v===qSeq&&alive())results.textContent=e.message;}
  }});
  audience.addEventListener("change",clearResults);query.addEventListener("input",clearResults);
- root.append(el("h3",{text:"Kho tri thức AI · Preview riêng"}),el("p",{class:"note note-WARNING",text:"Chỉ nhập tài liệu đã được ngân hàng cho phép lưu tại hạ tầng này. Không nhập hồ sơ khách hàng, thông tin định danh hoặc tài liệu mật. TXT/CSV được lưu riêng theo tài khoản, không gửi đến AI bên ngoài. PDF/Word/Excel/ảnh, OCR, truy xuất ngữ nghĩa và phản hồi AI thật chưa nghiệm thu."}),classification,source,group,el("label",{text:"Có hiệu lực từ"}),from,el("label",{text:"Hết hiệu lực"}),until,el("label",{class:"ack",for:"kb-v51-consent"},consent," Tôi xác nhận được phép lưu và xử lý tài liệu này tại kho Preview; không chứa dữ liệu bị cấm."),drop,upload,status,search,el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách",onclick:()=>{clearResults();void load();}}),list,el("h4",{text:"Thử nghiệm truy xuất có dẫn nguồn"}),audience,query,run,results);
+ root.append(el("h3",{text:"Kho tri thức AI · Preview riêng"}),el("p",{class:"note note-WARNING",text:"Chỉ nhập tài liệu đã được ngân hàng cho phép lưu tại hạ tầng này. Không nhập hồ sơ khách hàng, thông tin định danh hoặc tài liệu mật. TXT/CSV và văn bản trích xuất từ DOCX/XLSX được lưu riêng theo tài khoản. Không tải bản gốc Office lên máy chủ; không chạy macro, công thức hoặc theo liên kết ngoài. Cần kiểm tra văn bản và giá trị ô trước khi duyệt. PDF/DOC/XLS/ảnh, OCR, truy xuất ngữ nghĩa và phản hồi AI thật chưa nghiệm thu."}),classification,source,group,el("label",{text:"Có hiệu lực từ"}),from,el("label",{text:"Hết hiệu lực"}),until,el("label",{class:"ack",for:"kb-v51-consent"},consent," Tôi xác nhận được phép lưu và xử lý tài liệu này tại kho Preview; không chứa dữ liệu bị cấm."),drop,upload,status,search,el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại danh sách",onclick:()=>{clearResults();void load();}}),list,el("h4",{text:"Thử nghiệm truy xuất có dẫn nguồn"}),audience,query,run,results);
  queueMicrotask(load);
  return root;
 }
