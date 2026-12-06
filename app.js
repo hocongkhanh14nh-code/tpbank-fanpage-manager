@@ -8,6 +8,7 @@ import {validateSkill,buildSkillPrompt} from "./v51-skill-runtime.js";
 import {knowledgeServerPanel} from "./v51-kb-server.js";
 import {previewQaPanel} from "./v51-qa-panel.js";
 import {vnToday} from "./v51-qa-policy.js";
+import {createV51Realtime} from "./v51-realtime.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
@@ -236,6 +237,7 @@ async function rawApi(action, payload = {}, url = FN_URL) {
 const readCache = new Map(), readPending = new Map();
 let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0,v51Writes=0;
 const v51Channel=ISOLATED_V51&&typeof BroadcastChannel!=="undefined"?new BroadcastChannel("v51-isolated-changes"):null;
+const v51Realtime=ISOLATED_V51?createV51Realtime({url:CONFIG.supabaseUrl,publishableKey:CONFIG.publishableKey,getToken,onChange:()=>void syncVisible(),onStatus:s=>{const el=document.getElementById("v51-sync-state");if(el)el.textContent=s==="connected"?"Đồng bộ Realtime":s==="connecting"?"Đang kết nối đồng bộ":"Đồng bộ dự phòng";}}):null;
 function invalidateReads() { dataEpoch++; readCache.clear(); readPending.clear(); }
 async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
@@ -257,7 +259,7 @@ async function api(action,payload={},url=FN_URL) {
   try{return await task;}finally{if(readPending.get(key)===task)readPending.delete(key);}
 }
 function signOutLocal(message) {
-  sessionEpoch++; refreshSeq++; invalidateReads();
+  v51Realtime?.stop();sessionEpoch++; refreshSeq++; invalidateReads();
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
@@ -337,6 +339,7 @@ async function startApp() {
   }
   state.filter = "pending_approval";
   renderShell();
+  v51Realtime?.start(state.me?.user?.id);
   // Quay về từ Facebook (OAuth callback): ?meta=<kết quả>. Xoá tham số khỏi thanh địa chỉ rồi mở màn Facebook.
   const metaResult = new URLSearchParams(location.search).get("meta");
   if (metaResult !== null) {
@@ -462,6 +465,7 @@ function renderShell() {
       }),
       el("div", {}, el("h1", { text: "Phú Quốc" }), el("div", { class: "sub", text: "Fanpage Manager · V5.1" }))),
     el("span", { class: "env v51-env", title: "Môi trường "+CONFIG.environment, text: CONFIG.environment }),
+    ISOLATED_V51?el("small",{id:"v51-sync-state",class:"hint",text:"Đồng bộ dự phòng"}):null,
     el("div", { class: "spacer" }),
     el("div", { class: "who" },
       el("div", { text: member.display_name || state.me?.user?.email || "" }),
@@ -1056,7 +1060,7 @@ async function syncVisible(){
  }catch(e){/* Keep visible data; existing explicit refresh remains available. */}
  finally{v51SyncBusy=false;}
 }
-window.addEventListener("online",()=>void syncVisible());document.addEventListener("visibilitychange",()=>void syncVisible());setInterval(()=>void syncVisible(),ISOLATED_V51?12000:45000);v51Channel?.addEventListener("message",e=>{if(e.data==="refresh")void syncVisible();});
+window.addEventListener("online",()=>{v51Realtime?.activity();void syncVisible();});window.addEventListener("offline",()=>v51Realtime?.activity());document.addEventListener("visibilitychange",()=>{v51Realtime?.activity();void syncVisible();});setInterval(()=>{if(!v51Realtime?.isConnected())void syncVisible();},ISOLATED_V51?12000:45000);v51Channel?.addEventListener("message",e=>{if(e.data==="refresh")void syncVisible();});
 state.session = loadSession();
 if (state.session && idleExpired()) {
   signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
