@@ -13,7 +13,7 @@ export function automationPanel({el,call,readLive=null}){
  const f=liveStatus?.faq_live;status.textContent="Công tắc tổng: "+(s.master_enabled?"BẬT":"TẮT")+(live?(f?" · Messenger "+(f.messenger_effective?"BẬT":"TẮT")+" · Bình luận "+(f.comment_effective?"BẬT":"TẮT"):" · Chưa xác minh trạng thái phản hồi thật"):" · Chế độ thử có kiểm soát");
  switches.replaceChildren(...Object.entries(labels).map(([key,label])=>{
  const on=s[key]===true;
- const btn=el("button",{id:"auto-"+key,class:on?"btn btn-primary":"btn btn-ghost",type:"button",disabled:busy,"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{
+ const btn=el("button",{id:"auto-"+key,class:on?"btn btn-state-on":"btn btn-state-off",type:"button",disabled:busy,"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{
  if(busy)return;if(!on&&!confirm("Bật "+label+"? Công tắc này chỉ cho phép xử lý khi các chốt phản hồi khác cũng hợp lệ."))return;
  busy=true;render();testBox.replaceChildren();
  try{const r=await call("set",{field:key,value:!on,expected_revision:s.revision,confirm:true});data={...data,settings:r.settings};if(readLive)liveStatus=await readLive().catch(()=>null);}
@@ -47,6 +47,6 @@ export function automationPanel({el,call,readLive=null}){
  }catch(e){if(alive())diagnostics.textContent=e.message;}
  }
  root.replaceChildren(el("h3",{text:"Điều khiển phản hồi"}),status,el("p",{class:"hint",text:"Chỉ phản hồi kiến thức công khai đã xác minh; trường hợp nhạy cảm chuyển nhân viên."}),switches,el("div",{class:"row"},el("button",{class:"btn btn-ghost",id:"auto-refresh",type:"button",text:"Đọc lại cài đặt",onclick:load}),el("button",{class:"btn btn-primary",id:"auto-test-messenger",type:"button",text:"Tạo mã thử Messenger",onclick:()=>createTest("messenger")}),el("button",{class:"btn btn-primary",id:"auto-test-comment",type:"button",text:"Tạo mã thử bình luận",onclick:()=>createTest("comment")})),testBox,el("div",{class:"row"},el("button",{class:"btn btn-ghost",id:"auto-read-history",type:"button",text:"Xem nhật ký AI",onclick:log}),el("button",{class:"btn btn-ghost",id:"auto-diagnose",type:"button",text:"Kiểm tra đăng ký Webhook",onclick:inspect}),el("a",{href:"https://business.facebook.com/latest/inbox/",target:"_blank",rel:"noopener noreferrer",text:"Trả lời thủ công tại Meta"})),history,diagnostics);
- if(live){const testMessenger=root.querySelector("#auto-test-messenger"),testComment=root.querySelector("#auto-test-comment");if(testMessenger&&testComment){const fold=el("details",{class:"v51-fold"},el("summary",{text:"Công cụ kiểm tra nâng cao"}));testMessenger.parentElement.after(fold);fold.append(testMessenger,testComment,testBox);}}
+ if(live){const fold=el("details",{class:"v51-fold care-technical"},el("summary",{text:"Công cụ & nhật ký"}));const buttons=el("div",{class:"care-actions"});for(const id of ["auto-refresh","auto-test-messenger","auto-test-comment","auto-read-history","auto-diagnose"]){const b=root.querySelector("#"+id);if(b)buttons.append(b);}for(const link of root.querySelectorAll("a")){link.classList.add("btn","btn-ghost");buttons.append(link);}root.querySelectorAll(":scope > .row").forEach(row=>{if(!row.childNodes.length)row.remove();});fold.append(buttons,testBox,history,diagnostics);root.append(fold);}
  queueMicrotask(load);return root;
 }

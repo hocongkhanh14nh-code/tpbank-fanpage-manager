@@ -459,7 +459,7 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê · Facebook"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
   enableNavSwipe(tabs);
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
@@ -509,7 +509,22 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
-  if(state.view==="care"){const target=document.getElementById("view-care");if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}const readLive=LIVE_ORIGIN?()=>api("status",{},CARE_STATUS_FN_URL):null;const controls=automationPanel({el,readLive,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});if(role()!=="owner"){replaceNodes(target,controls);return;}await renderCare({el,target,readLive,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});if(viewSeq!==refreshSeq||viewEpoch!==sessionEpoch||state.view!=="care"||!target.isConnected)return;if(role()==="owner"&&LIVE_ORIGIN){target.querySelectorAll("#live-publish-v45").forEach(n=>n.remove());target.prepend(livePublishing({el,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onOpen:id=>openInReview(id)}));}if(state.view==="care"&&role()==="owner"&&["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin))target.prepend(publishingLab({el,call:(action,payload={})=>api(action,payload,PUBLISH_QA_URL)}));return;}
+  if(state.view==="care"){
+    const target=document.getElementById("view-care");
+    if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
+    // Single in-flight status request shared by both panels, no persistent cache of live switches.
+    let pendingLive=null;
+    const readLive=LIVE_ORIGIN?()=>{if(!pendingLive){const p=api("status",{},CARE_STATUS_FN_URL);pendingLive=p;p.finally(()=>{if(pendingLive===p)pendingLive=null;}).catch(()=>{});}return pendingLive;}:null;
+    const controls=automationPanel({el,readLive,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});
+    if(role()!=="owner"){replaceNodes(target,controls);return;}
+    const rendered=renderCare({el,target,readLive,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});
+    // Reserve the final position synchronously. Never prepend after asynchronous requests complete.
+    if(LIVE_ORIGIN){target.append(livePublishing({el,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onOpen:id=>openInReview(id)}));}
+    if(["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin))target.append(publishingLab({el,call:(action,payload={})=>api(action,payload,PUBLISH_QA_URL)}));
+    await rendered;
+    if(viewSeq!==refreshSeq||viewEpoch!==sessionEpoch||state.view!=="care"||!target.isConnected)return;
+    return;
+  }
   if(state.view==="settings")return renderWorkspaceSettings();
 }
 async function openInReview(id) {
@@ -660,7 +675,9 @@ function renderFilters() {
 
 async function refresh() {
   const seq=++refreshSeq, epoch=sessionEpoch, filter=state.filter;
-  state.loading = true; state.listError = "";
+  const key="list_content:"+JSON.stringify(filter?{status:filter}:{}),cached=readCache.get(key);
+  state.loading=!(cached&&Date.now()-cached.at<20000);state.listError="";
+  if(!state.loading)state.items=Array.isArray(cached.result.items)?cached.result.items:[];
   renderList();
   try {
     const [dash, list] = await Promise.all([

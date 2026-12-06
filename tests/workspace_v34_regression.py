@@ -318,6 +318,19 @@ class TestWorkspace(unittest.TestCase):
         self.select("6");self.page.locator('[data-lifecycle="restore_post"]').click();self.page.fill("#lifecycle-reason","QA khôi phục");self.page.click("#lifecycle-confirm")
         expect(self.page.locator('#list [data-id="6"]')).to_have_count(0)
         self.assertEqual(self.items[-1]["status"],"draft");self.assertEqual(self.items[-1]["body"],"Synthetic content");self.assertEqual(len(self.items[-1]["media_assets"]),1)
+    def test_care_stable_position_and_lazy_requests(self):
+        self.live_test=True;self.login();self.tab("care")
+        expect(self.page.locator("#care-status")).to_contain_text("Messenger BẬT")
+        self.assertEqual(self.page.locator(".tabs .tab").nth(2).get_attribute("data-view"),"care")
+        expect(self.page.locator("#care-operations-link")).to_be_visible()
+        self.assertTrue(self.page.locator("#view-care").evaluate("e=>e.firstElementChild.id==='care-heading' && e.lastElementChild.id==='live-publish-v45'"))
+        self.assertEqual(sum(url.endswith("/fanpage-care-v1-prod-status") and action=="status" for url,action,_ in self.calls),1)
+        self.assertFalse(any(a in ("knowledge_list","care_history") for _,a,_ in self.calls))
+        for width in (320,390,430,768):
+            self.page.set_viewport_size({"width":width,"height":844})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),width+1)
+        self.page.locator("#automation-control details summary").click()
+        expect(self.page.locator("#auto-test-messenger")).to_be_visible()
     def test_live_care_displays_effective_state(self):
         self.live_test=True;self.login();self.tab("care")
         expect(self.page.locator("#care-status")).to_contain_text("Messenger BẬT")

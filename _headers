@@ -8,3 +8,6 @@
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
+
+/icons/fanpage-home-v1-*.png
+  Cache-Control: public, max-age=31536000, immutable
