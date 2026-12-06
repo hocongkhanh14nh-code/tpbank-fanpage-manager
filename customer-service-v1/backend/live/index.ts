@@ -2,7 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {verifySignature,verificationToken,safeEqual,hmacHex} from "./signature.js";
 import {classify} from "./policy.js";
-import {eligibleFaq,switches,sourceProof,verifyContext} from "./live-faq.mjs";
+import {eligibleFaq,switches,sourceProof,contextProof} from "./live-faq.mjs";
+import {fallbackAllowed,chooseReply} from "./safe-fallback.mjs";
 import {priorBot,handoffReason} from "./followup.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
 const secret=Deno.env.get("META_APP_SECRET")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
@@ -108,13 +109,14 @@ async function liveReserve(a:any,e:any,permit:boolean){
   const inserted=await tx`INSERT INTO fanpage_preview_v37.webhook_receipts(event_key,channel,category,outcome) VALUES(${key},${e.channel},'faq','handoff') ON CONFLICT(event_key) DO NOTHING RETURNING event_key`;
   if(!inserted.length)return {managed:true};
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
+  const fallback=v1.allow_fallback===true&&fallbackAllowed(e);
   const [previous]=await tx`select state,generation,outbound_hash,updated_at from fanpage_care_v1.faq_live_dispatches where actor_hash=${actor} order by created_at desc,event_key limit 1`;
   const priorHash=e.channel==="messenger"&&c.contextual_followup===true?priorBot(previous,c.generation):null;
   let state="handoff",reason=handoffReason(e.text);
-  if(k){
+  if(k||fallback){
    const [n]=await tx`select count(*) filter(where created_at>=now()-interval '1 hour')::int hourly,count(*)::int daily,count(*) filter(where actor_hash=${actor})::int per_actor from fanpage_care_v1.faq_live_dispatches where state in ('reserved','sent','failed','uncertain') and created_at>=now()-interval '24 hours'`;
    if(!permit||n.hourly>=20||n.daily>=100||n.per_actor>=(priorHash?3:1)){state="rate_limited";reason="bounded_live_faq_rate";}
-   else{state="reserved";reason="awaiting_live_proof";}
+   else{state="reserved";reason=k?"awaiting_live_proof":"awaiting_fallback_proof";}
   }
   await tx`insert into fanpage_care_v1.faq_live_dispatches(event_key,actor_hash,channel,knowledge_id,state,reason,generation,legacy_revision) values(${key},${actor},${e.channel},${k?.id??null}::uuid,${state},${reason},${c.generation},${legacy.revision})`;
   return {managed:true,job:state==="reserved"?{key,knowledge:k,generation:c.generation,revision:legacy.revision,priorHash,actor}:null};
@@ -123,7 +125,7 @@ async function liveReserve(a:any,e:any,permit:boolean){
 async function liveDispatch(a:any,e:any,job:any){
  const page=String(a.external_page_id);
  // Prove the exact public source before obtaining a Page token; no external inference.
- const verifiedSource=await sourceProof(job.knowledge);
+ const verifiedSource=job.knowledge?await sourceProof(job.knowledge):false;
  await sql().begin(async(tx:any)=>{
   const [legacy]=await tx`select * from fanpage_preview_v40.controls where id=true for update`;
   const [v1]=await tx`select * from fanpage_care_v1.controls where id for share`;
@@ -135,19 +137,27 @@ async function liveDispatch(a:any,e:any,job:any){
   const current=await account(tx);
   if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("handoff","meta_scope_unverified");return;}
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
-  if(!verifiedSource||!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer){await finish("handoff","source_unverified_or_changed");return;}
+  if(job.knowledge?(!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer):!!k){await finish("handoff","approval_changed");return;}
+  const reply=chooseReply({event:e,knowledge:k,verifiedSource,allowFallback:v1.allow_fallback===true});
+  if(!reply){await finish("handoff",k?"source_unverified_or_changed":handoffReason(e.text));return;}
+  if(reply.mode==="fallback"){
+   const [priorFallback]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} and created_at>now()-interval '24 hours' and (reason in ('fallback_source_unverified','fallback_no_approved_answer','awaiting_fallback_proof') or state='uncertain') limit 1`;
+   if(priorFallback){await finish("handoff","fallback_already_attempted");return;}
+  }
   const tok=await token(tx,current);
   if(!tok){await finish("handoff","page_token_unavailable");return;}
   const appId=Deno.env.get("META_APP_ID")||"1563133192319503";
   const [newer]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches n join fanpage_care_v1.faq_live_dispatches j on j.event_key=${job.key} where n.actor_hash=${job.actor} and n.created_at>j.created_at limit 1`;if(newer){await finish("handoff","newer_event_received");return;}
   if(job.priorHash){const [previous]=await tx`select state,generation,outbound_hash,updated_at from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} order by created_at desc,event_key limit 1`;if(c.contextual_followup!==true||priorBot(previous,c.generation)!==job.priorHash){await finish("handoff","conversation_changed");return;}}
-  if(!await verifyContext({version,page,appId,e,token:tok,priorHash:job.priorHash,hashOutbound:(id:string)=>hmacHex(secret,"faq-live-outbound:"+page+":"+id)})){await finish("handoff","meta_or_human_context_unverified");return;}
+  const proof=await contextProof({version,page,appId,e,token:tok,priorHash:job.priorHash,hashOutbound:(id:string)=>hmacHex(secret,"faq-live-outbound:"+page+":"+id)});
+  if(!proof.ok){await finish("handoff",proof.reason);return;}
   // Re-check source approval under shared row lock and strict event freshness immediately before send.
-  const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
-  const final=eligibleFaq(e,[locked].filter(Boolean),Date.now(),c.public_query_variants===true);
-  if(!final||!fresh(e.timestamp)||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}
-  const sent=await sendOnce({version,page,event:e,answer:"Trợ lý tự động TPBank Phú Quốc: "+k.answer+"\nNguồn: "+k.source_url,token:tok});
-  await finish(sent.state,sent.reason,sent.code??null);
+  if(k){const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
+   const final=eligibleFaq(e,[locked].filter(Boolean),Date.now(),c.public_query_variants===true);
+   if(!final||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}}
+  if(!fresh(e.timestamp)||e.timestamp>Date.now()||reply.mode==="fallback"&&(v1.allow_fallback!==true||!fallbackAllowed(e))){await finish("handoff","approval_changed");return;}
+  const sent=await sendOnce({version,page,event:e,answer:reply.answer,token:tok});
+  await finish(sent.state,sent.state==="sent"&&reply.mode==="fallback"?reply.reason:sent.reason,sent.code??null);
   if(sent.state==="sent"&&e.channel==="messenger"&&sent.messageId){await tx`update fanpage_care_v1.faq_live_dispatches set outbound_hash=${await hmacHex(secret,"faq-live-outbound:"+page+":"+sent.messageId)} where event_key=${job.key} and state='sent'`;}
   if(sent.state!=="sent"){
    await tx`update fanpage_care_v1.faq_live_controls set enabled=false,generation=generation+1,updated_at=now(),stop_reason='meta_send_failed_or_uncertain' where id`;
@@ -183,6 +193,7 @@ Deno.serve(async(req:Request)=>{
  const r=await reserve(a,e,attempted<2);
  if(r){attempted++;await dispatch(a,e,r);}
  }
+ await sql()`UPDATE fanpage_care_v1.faq_live_dispatches SET state='uncertain',reason='interrupted_no_retry',updated_at=now() WHERE state='reserved' AND created_at<now()-interval '2 minutes'`;
  await sql()`UPDATE fanpage_preview_v40.dispatches SET state='uncertain',reason='interrupted_no_retry',updated_at=now() WHERE state='reserved' AND created_at<now()-interval '2 minutes'`;
  await sql()`DELETE FROM fanpage_preview_v40.dispatches WHERE created_at<now()-interval '7 days'`;
  await sql()`DELETE FROM fanpage_preview_v40.diagnostics WHERE hour_at<now()-interval '7 days'`;
