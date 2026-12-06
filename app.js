@@ -1060,7 +1060,7 @@ async function syncVisible(){
  }catch(e){/* Keep visible data; existing explicit refresh remains available. */}
  finally{v51SyncBusy=false;}
 }
-window.addEventListener("online",()=>{v51Realtime?.activity();void syncVisible();});window.addEventListener("offline",()=>v51Realtime?.activity());document.addEventListener("visibilitychange",()=>{v51Realtime?.activity();void syncVisible();});setInterval(()=>{if(!v51Realtime?.isConnected())void syncVisible();},ISOLATED_V51?12000:45000);v51Channel?.addEventListener("message",e=>{if(e.data==="refresh")void syncVisible();});
+window.addEventListener("online",()=>{v51Realtime?.activity();void syncVisible();});window.addEventListener("offline",()=>v51Realtime?.activity());document.addEventListener("visibilitychange",()=>{v51Realtime?.activity();void syncVisible();});let v51LastSafety=0;setInterval(()=>{if(!v51Realtime?.isConnected()||Date.now()-v51LastSafety>=60000){v51LastSafety=Date.now();void syncVisible();}},ISOLATED_V51?12000:45000);v51Channel?.addEventListener("message",e=>{if(e.data==="refresh")void syncVisible();});
 state.session = loadSession();
 if (state.session && idleExpired()) {
   signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
