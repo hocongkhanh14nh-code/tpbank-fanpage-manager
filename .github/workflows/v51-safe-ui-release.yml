@@ -1,7 +1,7 @@
 name: Safe V5.1 UI production release QA
 on:
   push:
-    branches: ["release/v51-safe-ui-null-cleanup"]
+    branches: ["release/v51-safe-ui-null-cleanup", "fix/v511-owner-content-media"]
   workflow_dispatch:
 permissions:
   contents: read
