@@ -1,0 +1,66 @@
+import {routePublicQuery} from './knowledge-router.mjs';
+import {publicPrompt,validateDraft} from './provider-policy.mjs';
+import {sources,sourceMatches} from './source-catalog.mjs';
+import {scopeReady,enabled,ID,COMMENT_ID} from './automation.js';
+export function eligibleFaq(e,rows,now=Date.now()){
+ if(!e||!['messenger','comment'].includes(e.channel)||typeof e.text!=='string'||!e.sender||!ID.test(e.sender)||typeof e.key!=='string'||!Number.isFinite(e.timestamp)||e.timestamp>now||now-e.timestamp>600000)return null;
+ const r=routePublicQuery(e.text,rows,now);
+ if(r.route!=='faq'||r.reason!=='approved_exact_text')return null;
+ const k=rows.find(x=>x.id===r.source?.id&&x.version===r.source?.version);
+ if(!k||k.scope?.source_monitor_hold===true||!publicPrompt(k,now)||!validateDraft(k.answer)||!sources.some(s=>s.url===k.source_url&&s.question===k.question&&s.answer===k.answer)||!/^[a-f0-9]{64}$/.test(k.source_hash))return null;
+ return k;
+}
+export function switches(c,legacy,v1,ch){return c?.enabled===true&&c[ch]===true&&enabled(legacy,ch)&&v1?.live_enabled===false&&v1[ch]===true&&v1.verify_online===true;}
+export function firstInbound(d,e){
+ if(!Array.isArray(d?.data)||d.data.length!==1||d.paging?.next)return false;
+ const m=d.data[0]?.messages;
+ return Array.isArray(m?.data)&&m.data.length===1&&!m.paging?.next&&String(m.data[0]?.id)===e.key.slice(2)&&String(m.data[0]?.from?.id)===e.sender;
+}
+export function unansweredComment(d,e,post,page){
+ return typeof e.post==='string'&&e.post.startsWith(page+'_')&&COMMENT_ID.test(e.post)&&e.parent===e.post&&String(post?.id)===e.post&&String(post?.from?.id)===page&&String(d?.id)===e.target&&String(d?.from?.id)===e.sender&&d?.message===e.text&&!d?.parent?.id&&d?.is_hidden===false&&Array.isArray(d?.comments?.data)&&d.comments.data.length===0&&!d.comments.paging?.next;
+}
+export function metaReady(me,apps,page,appId,ch){
+ return String(me?.id)===page&&Array.isArray(apps?.data)&&!apps.paging?.next&&apps.data.some(a=>String(a.id)===appId&&Array.isArray(a.subscribed_fields)&&a.subscribed_fields.includes(ch==='messenger'?'messages':'feed'));
+}
+export function graphPathSafe(path){return /^(?:me|\d{1,30}(?:_[0-9]{1,30})?)(?:\/(?:conversations|subscribed_apps))?$/.test(path);}
+export async function sourceProof(k,fetcher=fetch){
+ try{
+  let u=new URL(k.source_url);
+  if(!sources.some(s=>s.url===u.href))return false;
+  const signal=AbortSignal.timeout(6000);
+  let r;
+  for(let hop=0;hop<=3;hop++){
+   if(u.protocol!=='https:'||!['tpb.vn','www.tpb.vn'].includes(u.hostname)||u.username||u.password||u.port)return false;
+   r=await fetcher(u.href,{redirect:'manual',signal,headers:{Accept:'text/html','Accept-Language':'vi-VN,vi;q=0.9'}});
+   if(![301,302,303,307,308].includes(r.status))break;
+   const dest=r.headers.get('location');await r.body?.cancel();if(!dest||hop===3)return false;u=new URL(dest,u);
+  }
+  if(!r?.ok||!r.body||!(r.headers.get('content-type')||'').toLowerCase().includes('text/html'))return false;
+  const reader=r.body.getReader(),parts=[];let n=0;
+  try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>2000000)return false;parts.push(value);}}finally{await reader.cancel().catch(()=>{});}
+  if(!n)return false;const bytes=new Uint8Array(n);let at=0;for(const chunk of parts){bytes.set(chunk,at);at+=chunk.length;}
+  if(!sourceMatches(k.source_url,new TextDecoder().decode(bytes)))return false;
+  const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+  return h===k.source_hash;
+ }catch{return false;}
+}
+export async function verifyContext({version,page,appId,e,token,fetcher=fetch}){
+ try{
+  if(!ID.test(page)||!ID.test(appId)||!/^v\d+\.\d+$/.test(version))return false;
+  const get=async(path,params)=>{
+   if(!graphPathSafe(path))throw Error('unsafe_graph_path');
+   const u=new URL('https://graph.facebook.com/'+version+'/'+path);
+   for(const [k,v] of Object.entries(params))u.searchParams.set(k,v);
+   const r=await fetcher(u.href,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(4000)});
+   const d=await r.json();if(!r.ok||d.error)throw Error('graph_unverified');return d;
+  };
+  const [me,apps]=await Promise.all([get('me',{fields:'id'}),get(page+'/subscribed_apps',{fields:'id,subscribed_fields',limit:'100'})]);
+  if(!metaReady(me,apps,page,appId,e.channel))return false;
+  if(e.channel==='messenger')return firstInbound(await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id}}',limit:'2'}),e);
+  if(e.channel==='comment'&&e.post?.startsWith(page+'_')&&e.parent===e.post&&COMMENT_ID.test(e.target)&&COMMENT_ID.test(e.post)){
+   const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:'id,from{id}'})]);
+   return unansweredComment(comment,e,post,page);
+  }
+  return false;
+ }catch{return false;}
+}
