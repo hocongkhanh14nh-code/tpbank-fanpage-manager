@@ -27,7 +27,6 @@ export function formatOf(bytes){
 }
 export function validAsset(itemId,asset){
  if(!asset||asset.type!=="image"||typeof asset.path!=="string")return false;
- if(asset.bucket==="fanpage-v511-preview-media")return UUID.test(itemId)&&HASH.test(asset.sha256||"")&&new RegExp("^"+itemId+"/"+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path);
  if(asset.bucket===ORIGINALS)return HASH.test(asset.sha256||"")&&new RegExp("^"+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path);
  return asset.bucket==="fanpage-draft-media"&&UUID.test(itemId)&&asset.path.startsWith(itemId+"/")&&/^[a-f0-9]{64}\.webp$/.test(asset.path.slice(itemId.length+1));
 }
