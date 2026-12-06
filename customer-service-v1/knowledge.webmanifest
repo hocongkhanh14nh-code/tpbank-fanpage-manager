@@ -1,0 +1,23 @@
+{
+  "id": "/customer-service-v1/knowledge.html",
+  "name": "Kho tri thức AI",
+  "short_name": "Kho tri thức AI",
+  "lang": "vi",
+  "start_url": "./knowledge.html",
+  "scope": "./",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "./icons/knowledge-home-v1-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/knowledge-home-v1-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
