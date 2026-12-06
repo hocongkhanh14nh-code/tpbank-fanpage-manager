@@ -1,6 +1,7 @@
 import base64,json,os,unittest,hashlib,zlib,struct
 from playwright.sync_api import sync_playwright,expect
 BASE="http://127.0.0.1:4173/"
+PROD="https://tpbank-ai-fanpage-manager.netlify.app/"
 SB="https://dxoxpgudpuespexthacv.supabase.co"
 PNG=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=")
 def solid_png(rgb):
@@ -19,7 +20,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
+        self.live_test=False;self.live_jobs=[];self.live_enabled=False;self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -27,6 +28,7 @@ class TestWorkspace(unittest.TestCase):
     def route(self,r):
         url=r.request.url
         if url.startswith(BASE):return r.continue_()
+        if self.live_test and url.startswith(PROD):return r.fulfill(response=r.fetch(url=BASE+url[len(PROD):]))
         if not url.startswith(SB+"/"):return r.abort()
         headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,GET,OPTIONS"}
         def ok(d,status=200):return r.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(d))
@@ -74,6 +76,18 @@ class TestWorkspace(unittest.TestCase):
             if a=="history":return ok({"settings":self.auto_logs,"replies":[]})
             if a=="meta_diagnostics":return ok({"verified":True,"app_subscribed":True,"fields":["feed","messages"]})
             if a=="diagnostics":return ok({"items":[{"kind":"messenger_text","total":1}]})
+        if url.endswith("/fanpage-publish-live-v45"):
+            if not self.live_test or self.role!="owner":return ok({"error":"forbidden"},403)
+            if a=="status":return ok({"settings":{"auto_enabled":self.live_enabled,"last_tick":"2026-12-06T00:00:00Z"},"items":self.live_jobs})
+            if a=="set_enabled":self.live_enabled=b["enabled"];return ok({"enabled":self.live_enabled})
+            if a=="approve_queue":
+                if not self.live_enabled:return ok({"error":"Chưa bật tự động xuất bản"},409)
+                i=next(i for i in self.items if i["id"]==b["id"])
+                i["status"]="approved";j={"id":"live-qa","content_id":i["id"],"title":i["title"],"state":"queued","scheduled_at":i["scheduled_at"],"attempts":0,"revision":0}
+                self.live_jobs.append(j);return ok({"item":i,"job":j})
+            if a=="cancel":
+                self.live_jobs[0]["state"]="cancelled";return ok({"job":self.live_jobs[0]})
+            return ok({"error":"blocked"},403)
         if url.endswith("/fanpage-publish-qa-v44"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             m={"mode":"synthetic_qa_only","live_enabled":False,"real_meta_writes":0}
@@ -157,7 +171,7 @@ class TestWorkspace(unittest.TestCase):
         if url.endswith("/meta-connect") and a=="status":return ok({"api_version":"mock","config":{"server_secret_configured":False,"scopes":[]},"accounts":[],"pending_selection":False,"can_manage":True})
         return ok({"error":"Không có mock cho "+str(a)},400)
     def login(self):
-        self.page.goto(BASE)
+        self.page.goto(PROD if self.live_test else BASE)
         self.page.fill("#email","qa@example.invalid")
         self.page.fill("#password","synthetic")
         self.page.click("button[type=submit]")
@@ -400,4 +414,22 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator('[data-qa-id="qa-2"]')).to_contain_text("Đã hủy mô phỏng")
         self.assertEqual([j["attempts"] for j in self.qa_jobs],[1,1])
         self.assertFalse(any(a in ["publish","schedule","schedule_content","review_content","save_content"] for _,a,_ in self.calls))
+    def test_live_owner_opt_in_queue_cancel(self):
+        self.live_test=True
+        self.items[0].update({"platform":"facebook","content_type":"post"})
+        self.login();self.tab("care")
+        expect(self.page.locator("#live-publish-v45")).to_contain_text("Tự động xuất bản: TẮT")
+        self.page.get_by_role("button",name="Bật tự động đặt lịch",exact=True).click()
+        expect(self.page.locator("#live-publish-v45")).to_contain_text("Tự động xuất bản: BẬT")
+        self.tab("review");self.select("1");self.page.check("#warning-ack")
+        self.page.check("#auto-queue-v45")
+        self.page.locator('[data-action="approve"]').click()
+        self.page.locator('[data-confirm="approve"]').click()
+        expect(self.page.locator("#list .item")).to_have_count(2)
+        self.tab("care")
+        expect(self.page.locator("#live-publish-v45")).to_contain_text("Chờ gửi Meta")
+        self.page.get_by_role("button",name="Yêu cầu hủy",exact=True).click()
+        expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã hủy")
+        self.assertEqual(sum(a=="approve_queue" for _,a,_ in self.calls),1)
+        self.assertFalse(any(a in ["publish","schedule","schedule_content"] for _,a,_ in self.calls))
 if __name__=="__main__":unittest.main(verbosity=2)
