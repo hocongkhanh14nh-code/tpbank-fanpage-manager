@@ -434,6 +434,33 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#live-publish-v45")).to_have_count(1)
         self.assertEqual(sum(a=="approve_queue" for _,a,_ in self.calls),1)
         self.assertFalse(any(a in ["publish","schedule","schedule_content"] for _,a,_ in self.calls))
+    def test_approved_unqueued_warning_and_explicit_recovery(self):
+        self.live_test=True;self.live_enabled=True
+        self.items[0].update({"platform":"facebook","content_type":"post","status":"approved"})
+        self.login();self.tab("care")
+        panel=self.page.locator("#live-publish-v45")
+        expect(panel).to_contain_text("Đã duyệt nhưng chưa đưa vào hàng đợi Facebook")
+        self.assertFalse(any(a=="queue_approved" for _,a,_ in self.calls))
+        panel.get_by_role("button",name="Mở bài để kiểm tra và đặt lịch",exact=True).click()
+        detail=self.page.locator("#live-publish-item")
+        expect(detail).to_contain_text("Đã duyệt nhưng chưa đưa vào hàng đợi Facebook")
+        detail.get_by_role("button",name="Xác nhận đưa vào hàng đợi",exact=True).click()
+        expect(detail).to_contain_text("Chờ gửi Meta")
+        expect(detail.get_by_role("button",name="Xác nhận đưa vào hàng đợi",exact=True)).to_have_count(0)
+        self.assertEqual(sum(a=="queue_approved" for _,a,_ in self.calls),1)
+        self.assertEqual(len(self.live_jobs),1)
+    def test_approve_only_is_explicit_and_warned(self):
+        self.live_test=True;self.live_enabled=True
+        self.items[0].update({"platform":"facebook","content_type":"post"})
+        self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
+        self.page.uncheck("#auto-queue-v45")
+        expect(self.page.locator('[data-action="approve"]')).to_have_text("Chỉ duyệt")
+        self.page.locator('[data-action="approve"]').click()
+        self.page.locator('[data-confirm="approve"]').click()
+        expect(self.page.locator("#list .item")).to_have_count(2)
+        self.tab("care")
+        expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã duyệt nhưng chưa đưa vào hàng đợi Facebook")
+        self.assertFalse(any(a in ("approve_queue","queue_approved") for _,a,_ in self.calls))
     def test_v51_production_ui_optional_nulls_and_compact_overview(self):
         self.live_test=True
         self.items[2]["metadata"].update({"objective":"null","audience":None,"message":"undefined","cta":"0","pillar":"QR"})
