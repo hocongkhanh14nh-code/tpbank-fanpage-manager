@@ -31,6 +31,9 @@ class V51(unittest.TestCase):
   if a=="dashboard":return ok({"counts":{"pending_approval":0,"drafts":len(self.items),"approved":0,"published":0}})
   if a=="list_content":return ok({"items":[x for x in self.items if not b.get("status") or x["status"]==b["status"]]})
   if a=="skill_read":return ok({"version":"1.2","files":[]})
+  if a=="ai_readiness":return ok({"shared":True,"ready":False,"cap_vnd":150000,"spent_vnd":0,"reserved_vnd":5000,"remaining_vnd":145000,"reasons":["provider_unapproved"],"provider":"groq","model":"openai/gpt-oss-20b"})
+  if a in ("ai_marketing_review","ai_kb_answer"):
+   self.assertTrue(b["confirm_public"]);return ok({"status":"BLOCKED","reasons":["provider_unapproved"],"called":False})
   if a=="kb_list":return ok({"items":self.docs})
   if a=="kb_upload":
    self.assertTrue(b["confirm_authorized"]);self.assertEqual(hashlib.sha256(b["content"].encode()).hexdigest(),b["sha256"]);self.assertEqual(b["classification"],"public")
@@ -131,5 +134,31 @@ class V51(unittest.TestCase):
   expect(root).to_contain_text("qa.docx · V1")
   upload=next(b for b in self.calls if b["action"]=="kb_upload")
   self.assertEqual(upload["content"],"Thanh toán QR Việt Nam");self.assertNotIn("base64",upload)
+
+
+ def test_shared_budget_and_explicit_ai_consent(self):
+  self.login();self.tab("ai")
+  root=self.page.locator("#v51-shared-ai")
+  expect(root).to_contain_text("150.000");expect(root).to_contain_text("145.000");expect(root).to_contain_text("Đang chặn API")
+  kb=self.page.locator("#v51-kb-server")
+  kb.get_by_label("Câu hỏi thử nghiệm").fill("QR là gì")
+  btn=kb.get_by_role("button",name="Soạn câu trả lời thử bằng AI")
+  expect(btn).to_be_disabled()
+  kb.locator("#kb-v51-ai-public").check()
+  kb.get_by_label("Phạm vi truy xuất").select_option("staff")
+  expect(btn).to_be_disabled()
+  self.assertFalse(any(b["action"]=="ai_kb_answer" for b in self.calls))
+  kb.get_by_label("Phạm vi truy xuất").select_option("public")
+  kb.locator("#kb-v51-ai-public").check();btn.click()
+  expect(kb).to_contain_text("Không gọi AI")
+  self.assertEqual(sum(b["action"]=="ai_kb_answer" for b in self.calls),1)
+  self.tab("content");self.page.locator('[data-id="'+IDS[1]+'"]').click()
+  review=self.page.locator("#v51-ai-review")
+  review.locator("summary").click()
+  run=review.get_by_role("button",name="Rà soát văn bản bằng AI")
+  expect(run).to_be_disabled()
+  review.locator("#v51-ai-public-confirm").check();run.click()
+  expect(review).to_contain_text("Không gọi AI")
+  self.assertEqual(sum(b["action"]=="ai_marketing_review" for b in self.calls),1)
 
 if __name__=="__main__":unittest.main(verbosity=2)
