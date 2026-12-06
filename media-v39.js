@@ -70,12 +70,12 @@ export function batchMediaPanel({el,items,selectedId=null,call,origin,onItem,onF
  const select=el("select",{id:"media-batch-destination"},el("option",{value:"",text:"Chọn bài đích (hoặc tên tệp có mã bài)"}),...drafts.map(i=>el("option",{value:i.id,text:i.title||i.id})));
  if(selectedId&&drafts.some(i=>i.id===selectedId)){select.value=selectedId;select.disabled=true;}
  const input=el("input",{id:"media-batch-files",type:"file",accept:"image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp",multiple:true});
- const bundleInput=el("input",{id:"media-chatgpt-bundle",type:"file",accept:".json,application/json"});
+ const bundleInput=el("input",{id:"media-chatgpt-bundle",type:"file"}); // iOS: allow picker; existing JSON parser, size and SHA-256 checks remain.
  const report=el("div",{id:"media-batch-report",role:"status"}),mapping=el("div",{id:"media-batch-mapping"}),hint=el("p",{class:"hint",id:"media-batch-hint"});
  const submit=el("button",{class:"btn btn-primary",id:"media-batch-upload",type:"button",disabled:true,text:"Xác nhận tải ảnh"});
  const again=el("button",{class:"btn btn-ghost",id:"media-batch-retry",type:"button",hidden:true,text:"Thử lại các ảnh lỗi"});
- const zone=el("div",{class:"workspace-card",id:"media-drop-zone"},el("p",{class:"hint",text:"Chọn nhiều tệp hoặc kéo thả ảnh gốc vào đây."}),input,el("label",{for:"media-chatgpt-bundle",text:"Nhập gói ảnh ChatGPT (.json)"}),bundleInput);
- const panel=el("section",{class:"workspace-card hybrid-import",id:"media-batch-panel"},el("h3",{text:"Nhập ảnh gốc hàng loạt"}),el("p",{class:"hint",text:"Tối đa 12 tệp/lượt, 8 MiB/tệp. Giữ nguyên byte ảnh, không nén. Tự gắn theo tên <ID bài>__tên-ảnh.png nếu ID khớp bản nháp; nếu không, phải chọn bài đích. Không lấy ảnh từ đường dẫn chia sẻ tùy ý."}),el("label",{for:"media-batch-destination",text:"Bài đích"}),select,zone,hint,mapping,submit,again,report);
+ const zone=el("div",{class:"workspace-card",id:"media-drop-zone"},el("p",{class:"hint",text:"Chọn nhiều tệp hoặc kéo thả ảnh gốc vào đây."}),input,el("label",{for:"media-chatgpt-bundle",class:"v51-file-label",text:"Nhập gói ảnh ChatGPT (.json)"}),bundleInput);
+ const panel=el("section",{class:"workspace-card hybrid-import",id:"media-batch-panel"},el("h3",{text:"Nhập ảnh gốc hàng loạt"}),el("details",{class:"v51-fold"},el("summary",{text:"Hướng dẫn nhập ảnh"}),el("p",{class:"hint",text:"Tối đa 12 tệp/lượt, 8 MiB/tệp. Giữ nguyên byte ảnh, không nén. Tự gắn theo tên <ID bài>__tên-ảnh.png nếu ID khớp bản nháp; nếu không, phải chọn bài đích. Không lấy ảnh từ đường dẫn chia sẻ tùy ý."})),el("label",{for:"media-batch-destination",text:"Bài đích"}),select,zone,hint,mapping,submit,again,report);
  let files=[],plan=[],failed=[],busy=false;
  const known=drafts.map(x=>x.id);
  function buildPlan(){

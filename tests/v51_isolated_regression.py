@@ -1,0 +1,197 @@
+"""V5.1 isolated browser QA. All authenticated requests are intercepted; no live writes."""
+import json,hashlib,unittest
+from datetime import datetime,timedelta,timezone
+from playwright.sync_api import sync_playwright,expect
+BASE="http://127.0.0.1:4173/"
+PREVIEW="https://deploy-preview-4--tpbank-ai-fanpage-manager.netlify.app/"
+SB="https://dxoxpgudpuespexthacv.supabase.co/"
+IDS=["11111111-2222-4333-8444-555555555551","11111111-2222-4333-8444-555555555552","11111111-2222-4333-8444-555555555553"]
+def iso(days):return (datetime.now(timezone.utc)+timedelta(days=days)).isoformat().replace("+00:00","Z")
+class V51(unittest.TestCase):
+ def setUp(self):
+  self.p=sync_playwright().start();self.browser=self.p.chromium.launch();self.context=self.browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+  self.page=self.context.new_page();self.errors=[];self.calls=[];self.docs=[]
+  self.items=[{"id":i,"title":title,"body":"Nội dung kiểm thử","status":"draft","scheduled_at":date,"created_at":iso(-2),"updated_at":iso(-1),"source_notes":"Nguồn QA tổng hợp","media_assets":[],"metadata":{"requires_compliance_check":True},"tags":[]} for i,title,date in zip(IDS,["QA chưa lịch","QA ngày mai","QA quá hạn"],[None,iso(1),iso(-1)])]
+  self.page.on("pageerror",lambda e:self.errors.append(str(e)));self.page.on("dialog",lambda d:d.accept());self.context.route("**/*",self.route)
+ def route(self,r):
+  url=r.request.url
+  if url.startswith(BASE):return r.continue_()
+  if url.startswith(PREVIEW):return r.fulfill(response=r.fetch(url=BASE+url[len(PREVIEW):]))
+  if not url.startswith(SB):return r.abort()
+  headers={"Access-Control-Allow-Origin":PREVIEW.rstrip("/"),"Access-Control-Allow-Headers":"authorization,apikey,content-type","Access-Control-Allow-Methods":"POST,OPTIONS"}
+  def ok(d,status=200):return r.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(d))
+  if r.request.method=="OPTIONS":return r.fulfill(status=204,headers=headers,body="")
+  if "/auth/v1/token" in url:return ok({"access_token":"synthetic","refresh_token":"synthetic","expires_in":3600,"user":{"email":"qa@example.invalid"}})
+  if "/auth/v1/" in url:return ok({})
+  self.assertTrue(url.endswith("/functions/v1/fanpage-v51-sandbox"),url)
+  b=json.loads(r.request.post_data or "{}");a=b.get("action");self.calls.append(b)
+  self.assertIn("scope",b)
+  if a=="me":return ok({"user":{"email":"qa@example.invalid"},"member":{"role":"owner","display_name":"QA synthetic","is_active":True},"permissions":{"self_approve":False},"api_version":"isolated QA"})
+  if a=="owner_permissions":return ok({"owner_override":False,"manage_reviewers":False})
+  if a=="dashboard":return ok({"counts":{"pending_approval":0,"drafts":len(self.items),"approved":0,"published":0}})
+  if a=="list_content":return ok({"items":[x for x in self.items if not b.get("status") or x["status"]==b["status"]]})
+  if a=="skill_read":return ok({"version":"1.2","files":[]})
+  if a=="ai_free_activate":
+   self.assertEqual({k for k,v in b.items() if v is True},{"confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"});return ok({"status":"ACTIVATED","called":False,"expires_at":iso(0)})
+  if a=="ai_free_pause":return ok({"status":"PAUSED","called":False})
+  if a=="create_draft" and b.get("title","").startswith("[QA PREVIEW]"):
+   self.assertFalse(b["image_required"]);return ok({"item":{"id":IDS[0],"updated_at":iso(0)},"duplicate":False})
+  if a=="ai_readiness":return ok({"shared":True,"ready":False,"cap_vnd":150000,"spent_vnd":0,"reserved_vnd":5000,"remaining_vnd":145000,"reasons":["provider_unapproved"],"provider":"groq","model":"openai/gpt-oss-20b"})
+  if a in ("ai_marketing_review","ai_kb_answer"):
+   self.assertTrue(b["confirm_public"]);return ok({"status":"BLOCKED","reasons":["provider_unapproved"],"called":False})
+  if a=="kb_list":return ok({"items":self.docs})
+  if a=="kb_upload":
+   self.assertTrue(b["confirm_authorized"]);self.assertEqual(hashlib.sha256(b["content"].encode()).hexdigest(),b["sha256"]);self.assertEqual(b["classification"],"public")
+   doc={k:b[k] for k in ["name","source","classification","sha256","valid_from","valid_until","product_group"]};doc.update({"id":IDS[0],"version":1,"active":False,"approved":False,"archived":False,"description":"","updated_at":iso(0)})
+   self.docs.append(doc);return ok({"item":doc})
+  if a=="kb_query":return ok({"status":"handoff","hits":[]})
+  return ok({"error":"Isolated operation blocked"},403)
+ def login(self):
+  self.page.goto(PREVIEW);self.page.fill("#email","qa@example.invalid");self.page.fill("#password","synthetic");self.page.click("button[type=submit]")
+  expect(self.page.locator("#view-dashboard h2").first).to_have_text("Tổng quan")
+ def tab(self,t):self.page.locator("#tab-"+t).evaluate("(b)=>b.click()")
+ def tearDown(self):
+  try:self.assertEqual(self.errors,[])
+  finally:self.browser.close();self.p.stop()
+ def test_draft_order_sources_and_live_risk(self):
+  self.login();self.tab("content");expect(self.page.locator("#list .item")).to_have_count(3)
+  self.assertEqual(self.page.locator("#list .item").evaluate_all("(els)=>els.map(e=>e.dataset.id)"),[IDS[2],IDS[1],IDS[0]])
+  self.page.locator('[data-id="'+IDS[1]+'"]').click()
+  s=self.page.locator("#detail details").filter(has=self.page.locator("summary",has_text="Nguồn xác minh")).first
+  expect(s).to_be_visible();self.assertIsNone(s.get_attribute("open"));s.locator("summary").click();expect(s).to_have_attribute("open","")
+  self.page.locator('[data-action="edit-draft"]').click()
+  self.page.fill("#draft-title","Bảo duyệt 100%")
+  expect(self.page.locator("#detail .v51-risk .alert-error")).to_have_count(1)
+  self.page.fill("#draft-title","An toàn giao dịch");self.page.fill("#draft-body","Không gửi OTP cho bất kỳ ai.")
+  expect(self.page.locator("#detail .v51-risk")).to_contain_text("Ngữ cảnh cảnh báo")
+  expect(self.page.locator("#detail .v51-risk .alert-error")).to_have_count(0)
+ def test_plan_from_schedule_and_sync(self):
+  self.login();self.tab("relaunch")
+  expect(self.page.locator("#v51-actual-plan")).to_contain_text("QA ngày mai")
+  expect(self.page.locator("#v51-actual-plan")).not_to_contain_text("QA quá hạn")
+  self.items[0]["scheduled_at"]=iso(3);self.items[0]["updated_at"]=iso(0)
+  self.page.evaluate("(()=>{const c=new BroadcastChannel('v51-isolated-changes');c.postMessage('refresh');setTimeout(()=>c.close(),100)})()")
+  expect(self.page.locator("#v51-actual-plan")).to_contain_text("QA chưa lịch",timeout=16000)
+ def test_skill_fail_closed_and_meta_isolation(self):
+  self.login();self.tab("ai")
+  expect(self.page.locator("#v51-skill-status")).to_contain_text("Không nạp được Skill chính thức")
+  expect(self.page.get_by_role("button",name="Sao chép prompt",exact=True)).to_be_disabled()
+  expect(self.page.locator("#hybrid-prompt")).to_have_value("")
+  self.tab("facebook");expect(self.page.locator("#view-facebook")).to_contain_text("không kết nối Meta thật")
+  self.tab("care");expect(self.page.locator("#view-care")).to_contain_text("không thay đổi công tắc trả lời tự động")
+  self.assertFalse(any(b["scope"] in ("meta-connect","fanpage-care-control-v40","fanpage-publish-live-v45") for b in self.calls))
+ def test_kb_import_and_retrieval(self):
+  self.login();self.tab("ai");root=self.page.locator("#v51-kb-server");expect(root).to_be_visible()
+  root.get_by_label("Nguồn tài liệu",exact=True).fill("https://tpb.vn/")
+  root.get_by_label("Nhóm sản phẩm",exact=True).fill("QR")
+  root.get_by_label("Có hiệu lực từ",exact=True).fill((datetime.now(timezone.utc)-timedelta(days=2)).date().isoformat())
+  root.get_by_label("Hết hiệu lực",exact=True).fill((datetime.now(timezone.utc)+timedelta(days=10)).date().isoformat())
+  root.get_by_label("Chọn tệp TXT hoặc CSV, Word DOCX hoặc Excel XLSX").set_input_files({"name":"qa.txt","mimeType":"text/plain","buffer":"Nội dung QA".encode()})
+  root.locator("#kb-v51-consent").check()
+  root.get_by_label("Phân loại tài liệu").select_option("restricted")
+  root.get_by_role("button",name="Tải tài liệu vào kho Preview").click()
+  self.assertFalse(any(b["action"]=="kb_upload" for b in self.calls))
+  root.get_by_label("Phân loại tài liệu").select_option("public")
+  root.get_by_role("button",name="Tải tài liệu vào kho Preview").click()
+  expect(root).to_contain_text("qa.txt · V1")
+  root.get_by_label("Câu hỏi thử nghiệm").fill("QR là gì")
+  root.get_by_role("button",name="Tra cứu thử").click();expect(root).to_contain_text("Không đủ căn cứ")
+ def test_json_picker_validation(self):
+  self.login();self.tab("media");picker=self.page.locator("#media-chatgpt-bundle")
+  expect(picker).to_be_visible();self.assertIsNone(picker.get_attribute("accept"))
+  picker.set_input_files({"name":"invalid.json","mimeType":"application/json","buffer":b'{"version":1}'})
+  expect(self.page.locator("#media-batch-hint")).to_contain_text("version=39")
+  self.assertFalse(any(b["action"]=="upload_original" for b in self.calls))
+
+ def test_office_local_extraction_and_rejects(self):
+  import io,zipfile
+  self.login();self.tab("ai");root=self.page.locator("#v51-kb-server")
+  def makezip(parts):
+   out=io.BytesIO()
+   with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+    for name,body in parts.items():z.writestr(name,body)
+   return out.getvalue()
+  W='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  S='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  R='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  P='http://schemas.openxmlformats.org/package/2006/relationships'
+  word=makezip({"word/document.xml":f'<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>Thanh toán QR Việt Nam</w:t></w:r></w:p></w:body></w:document>'})
+  excel=makezip({"xl/workbook.xml":f'<workbook xmlns="{S}" xmlns:r="{R}"><sheets><sheet name="Bảng phí" r:id="rId1"/></sheets></workbook>',"xl/_rels/workbook.xml.rels":f'<Relationships xmlns="{P}"><Relationship Id="rId1" Type="{R}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',"xl/worksheets/sheet1.xml":f'<worksheet xmlns="{S}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Phí thử nghiệm</t></is></c><c r="B1"><f>2+3</f><v>5</v></c></row></sheetData></worksheet>'})
+  def extract(data,name):
+   return self.page.evaluate("""async ({data,name})=>{const {extractKbText}=await import('/v51-kb-extract.js');return await extractKbText(new File([new Uint8Array(data)],name));}""",{"data":list(data),"name":name})
+  self.assertEqual(extract(word,"qa.docx"),"Thanh toán QR Việt Nam")
+  result=extract(excel,"qa.xlsx")
+  self.assertIn("[Sheet: Bảng phí]",result);self.assertIn("A1: Phí thử nghiệm",result);self.assertIn("[Giá trị lưu sẵn của công thức] 5",result)
+  with self.assertRaises(Exception):extract(makezip({"word/document.xml":'<x/>',"../malicious":"abc"}),"bad.docx")
+  with self.assertRaises(Exception):extract(makezip({"word/document.xml":'<x/>',"word/vbaProject.bin":"abc"}),"bad.docx")
+  with self.assertRaises(Exception):extract(makezip({"word/document.xml":'<!DOCTYPE x [<!ENTITY test "hello">]><x>&test;</x>'}),"bad.docx")
+  with self.assertRaises(Exception):extract(b"not OOXML","bad.xlsx")
+  with self.assertRaises(Exception):extract(b"scan","bad.pdf")
+  root.get_by_label("Nguồn tài liệu",exact=True).fill("https://tpb.vn/")
+  root.get_by_label("Nhóm sản phẩm",exact=True).fill("QR")
+  root.get_by_label("Có hiệu lực từ",exact=True).fill((datetime.now(timezone.utc)-timedelta(days=2)).date().isoformat())
+  root.get_by_label("Hết hiệu lực",exact=True).fill((datetime.now(timezone.utc)+timedelta(days=10)).date().isoformat())
+  root.get_by_label("Phân loại tài liệu").select_option("public")
+  root.locator("#kb-v51-consent").check()
+  root.get_by_label("Chọn tệp TXT hoặc CSV, Word DOCX hoặc Excel XLSX").set_input_files({"name":"qa.docx","mimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","buffer":word})
+  root.get_by_role("button",name="Tải tài liệu vào kho Preview").click()
+  expect(root).to_contain_text("qa.docx · V1")
+  upload=next(b for b in self.calls if b["action"]=="kb_upload")
+  self.assertEqual(upload["content"],"Thanh toán QR Việt Nam");self.assertNotIn("base64",upload)
+
+
+ def test_shared_budget_and_explicit_ai_consent(self):
+  self.login();self.tab("ai")
+  root=self.page.locator("#v51-shared-ai")
+  expect(root).to_contain_text("150.000");expect(root).to_contain_text("145.000");expect(root).to_contain_text("Đang chặn API")
+  kb=self.page.locator("#v51-kb-server")
+  kb.get_by_label("Câu hỏi thử nghiệm").fill("QR là gì")
+  btn=kb.get_by_role("button",name="Soạn câu trả lời thử bằng AI")
+  expect(btn).to_be_disabled()
+  kb.locator("#kb-v51-ai-public").check()
+  kb.get_by_label("Phạm vi truy xuất").select_option("staff")
+  expect(btn).to_be_disabled()
+  self.assertFalse(any(b["action"]=="ai_kb_answer" for b in self.calls))
+  kb.get_by_label("Phạm vi truy xuất").select_option("public")
+  kb.locator("#kb-v51-ai-public").check();btn.click()
+  expect(kb).to_contain_text("Không gọi AI")
+  self.assertEqual(sum(b["action"]=="ai_kb_answer" for b in self.calls),1)
+  self.tab("content");self.page.locator('[data-id="'+IDS[1]+'"]').click()
+  review=self.page.locator("#v51-ai-review")
+  review.locator("summary").click()
+  run=review.get_by_role("button",name="Rà soát văn bản bằng AI")
+  expect(run).to_be_disabled()
+  review.locator("#v51-ai-public-confirm").check();run.click()
+  expect(review).to_contain_text("Không gọi AI")
+  self.assertEqual(sum(b["action"]=="ai_marketing_review" for b in self.calls),1)
+
+
+ def test_free_only_owner_attestation(self):
+  self.login();self.tab("ai");root=self.page.locator("#v51-shared-ai")
+  expect(root).to_contain_text("Groq Free-first")
+  root.locator("summary",has_text="Xác nhận tài khoản Free").click()
+  button=root.get_by_role("button",name="Xác nhận Groq Free trong 12 giờ")
+  expect(button).to_be_disabled()
+  for key in ["confirm_free","confirm_retention","confirm_key"]:
+   root.locator("#v51-free-"+key).check()
+  expect(button).to_be_disabled()
+  self.assertFalse(any(b["action"]=="ai_free_activate" for b in self.calls))
+  root.locator("#v51-free-confirm_no_upgrade").check()
+  expect(button).to_be_enabled();button.click()
+  expect(root).to_contain_text("Đã lưu xác nhận Owner")
+  self.assertEqual(sum(b["action"]=="ai_free_activate" for b in self.calls),1)
+  self.assertFalse(any(b["action"] in ("ai_marketing_review","ai_kb_answer") for b in self.calls))
+  root.get_by_role("button",name="Tạm dừng API dùng chung").click()
+  expect(root).to_contain_text("Đã tạm dừng API dùng chung.")
+  self.assertEqual(sum(b["action"]=="ai_free_pause" for b in self.calls),1)
+
+
+ def test_real_smoke_button_blocks_before_creating_fixture(self):
+  self.login();self.tab("ai")
+  root=self.page.locator("#v51-shared-ai")
+  root.get_by_role("button",name="Kiểm thử AI thật").click()
+  expect(root).to_contain_text("Không gọi AI")
+  self.assertFalse(any(b["action"] in ("create_draft","ai_marketing_review") for b in self.calls))
+
+if __name__=="__main__":unittest.main(verbosity=2)

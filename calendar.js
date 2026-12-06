@@ -1,3 +1,4 @@
+import {liveRiskPanel,fold} from "./v51-tools.js";
 // Màn "Lịch đăng": xem bài theo ngày, kéo-thả đổi ngày đăng dự kiến, sửa bài, lưu trữ / khôi phục.
 // Mọi thay đổi đều đi qua Edge Function fanpage-ai (quyền và chốt chặn do máy chủ quyết định).
 // Ngày giờ ở đây CHỈ là dự kiến: bài chỉ được đăng sau khi được duyệt trong màn "Duyệt bài".
@@ -12,7 +13,7 @@ const TITLE_MAX = 200;
 const BODY_MAX = 8000;
 
 export function createCalendar(deps) {
-  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor } = deps;
+  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor, isolatedPreview=false } = deps;
   const TZ = config.timeZone;
   const OFFSET = config.utcOffset || "+07:00";
   const TARGET = Number(config.weeklyTarget) || 5;
@@ -38,6 +39,8 @@ export function createCalendar(deps) {
 
   const cal = { items: [], loading: false, error: "", startKey: null, weeks: 3, showArchived: false, editingId: null, loaded: false };
   let dragId = null;
+  const moving=new Set();
+  const expected=item=>isolatedPreview?{expected_updated_at:item.updated_at}:{};
   let root = null;
   let drawerHost = null;
   let gridHost = null;
@@ -58,7 +61,7 @@ export function createCalendar(deps) {
     gridHost = el("div", { class: "cal-grid", id: "cal-grid" });
     drawerHost = el("div", { class: "cal-drawer-host", id: "cal-drawer-host", hidden: true });
     root = el("section", { class: "cal", "aria-label": "Lịch đăng" },
-      el("p", { class: "cal-hint", text: "Kéo thẻ bài sang ngày khác để đổi ngày đăng dự kiến, hoặc bấm vào bài để sửa. Ngày giờ chỉ là dự kiến: bài chỉ được đăng sau khi được duyệt." }),
+      fold(el,"Hướng dẫn lịch",el("p", { class: "cal-hint", text: "Kéo thẻ bài sang ngày khác để đổi ngày đăng dự kiến, hoặc bấm vào bài để sửa. Ngày giờ chỉ là dự kiến: bài chỉ được đăng sau khi được duyệt." })),
       toolbarHost, gridHost, drawerHost);
     container.replaceChildren(root);
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && cal.editingId) requestClose(); });
@@ -166,7 +169,7 @@ export function createCalendar(deps) {
     });
   }
 
-  function render() {
+  function render({keepEditor=false}={}) {
     if (!root) return;
     if (!cal.startKey) cal.startKey = mondayOf(todayKey());
     renderToolbar();
@@ -220,7 +223,7 @@ export function createCalendar(deps) {
         el("div", { class: "cal-days" }, cells)));
     }
     gridHost.replaceChildren(tray, ...weeks);
-    renderEditor();
+    if(!keepEditor)renderEditor();
   }
 
   /* ---------- Đổi ngày ---------- */
@@ -228,10 +231,12 @@ export function createCalendar(deps) {
     const item = find(id);
     if (!item) return;
     const prevIso = item.scheduled_at ?? null;
+    if(isolatedPreview&&moving.has(id)){toast("Đang lưu lịch của bài này; thử lại sau khi hệ thống xác nhận.");return;}
     if(item.status==="approved"&&nextIso===null){toast("Hãy mở bài và dùng Hủy lịch đăng để kiểm tra lịch Facebook.");await openInReview(id);return;}
+    if(isolatedPreview)moving.add(id);
     item.scheduled_at = nextIso; render(); // cập nhật ngay trên màn hình, lỗi thì trả lại
     try {
-      const res = await api("reschedule_content", { id, scheduled_at: nextIso });
+      const res = await api("reschedule_content", { id, scheduled_at: nextIso,...expected(item) });
       merge(res.item); render();
       if (announce) {
         const label = nextIso ? `${vn(nextIso).hm} ${dm(vn(nextIso).key)}` : "chưa hẹn ngày";
@@ -240,7 +245,7 @@ export function createCalendar(deps) {
     } catch (err) {
       item.scheduled_at = prevIso; render();
       if (err.status !== 401) toast(err.message);
-    }
+    }finally{moving.delete(id);}
   }
 
   function moveItem(id, targetKey) {
@@ -341,10 +346,10 @@ export function createCalendar(deps) {
         if (tc) {
           res = await api("save_content", {
             id: item.id, title: titleIn.value.trim(), body: bodyIn.value.trim(), content_type: item.content_type || "post",
-            tags: Array.isArray(item.tags) ? item.tags : [], scheduled_at: nextIso,
+            tags: Array.isArray(item.tags) ? item.tags : [], scheduled_at: nextIso,...expected(item),
           });
         } else {
-          res = await api("reschedule_content", { id: item.id, scheduled_at: nextIso });
+          res = await api("reschedule_content", { id: item.id, scheduled_at: nextIso,...expected(item) });
         }
         merge(res.item);
         cal.editingId = null; render();
@@ -368,7 +373,7 @@ export function createCalendar(deps) {
         if(noteIn.value.trim().length<3){error.textContent="Nhập lý do lưu trữ tối thiểu 3 ký tự.";error.hidden=false;return;}
         yes.disabled = true; no.disabled = true;
         try {
-          const res = await api("archive_content", { id: item.id, note: noteIn.value.trim() });
+          const res = await api("archive_content", { id: item.id, note: noteIn.value.trim(),...expected(item) });
           merge(res.item); cal.editingId = null; render();
           toast(`Đã lưu trữ “${titleOf(item).slice(0, 40)}”. Owner có thể khôi phục tại chi tiết bài.`);
         } catch (err) {
@@ -406,7 +411,7 @@ export function createCalendar(deps) {
       lockedWhy ? el("div", { class: "alert alert-info", text: lockedWhy }) : null,
       el("div", { class: "field" }, el("label", { for: "ed-title", text: "Tiêu đề" }), titleIn),
       el("div", { class: "field" }, el("label", { for: "ed-body", text: "Nội dung bài (gồm hashtag)" }), bodyIn),
-      counter, imageEditor,
+      counter, textEditable?liveRiskPanel(el,titleIn,bodyIn,Array.isArray(item.tags)?item.tags:[]):null, str(item.source_notes)?fold(el,"Nguồn xác minh",el("p",{class:"sources",text:str(item.source_notes)})):null, imageEditor,
       el("div", { class: "field" },
         el("label", { for: "ed-date", text: "Ngày giờ đăng dự kiến (giờ Việt Nam)" }), dateIn,
         (canEdit() && MOVABLE.includes(item.status)) ? el("div", { class: "row" }, clearDate) : null),
@@ -420,5 +425,13 @@ export function createCalendar(deps) {
     update();
   }
 
-  return { mount, load, reset, render };
+  async function sync(){
+    if(!root?.isConnected||cal.loading||(!isolatedPreview&&cal.editingId)||dragId||moving.size||!cal.loaded)return;
+    try{
+      const res=await api("list_content",{});if(!root?.isConnected||!cal.loaded||(!isolatedPreview&&cal.editingId)||dragId||moving.size||cal.loading)return;
+      const rows=Array.isArray(res.items)?res.items:[],fp=a=>JSON.stringify(a.map(i=>[i.id,i.updated_at,i.scheduled_at,i.status,i.title]));
+      if(fp(rows)!==fp(cal.items)){const previous=cal.editingId?find(cal.editingId):null;cal.items=rows;cal.error="";const keep=!!(isolatedPreview&&cal.editingId);render({keepEditor:keep});if(keep&&previous?.updated_at!==find(cal.editingId)?.updated_at){const drawer=drawerHost.querySelector(".cal-drawer");if(drawer&&!drawer.querySelector(".v51-conflict"))drawer.prepend(el("p",{class:"note note-WARNING v51-conflict",text:"Bài đã đổi trên thiết bị khác. Nội dung đang sửa được giữ lại; lưu sẽ kiểm tra phiên bản."}));}}
+    }catch{/* keep existing data on transient read errors */}
+  }
+  return { mount, load, reset, render, sync };
 }

@@ -1,9 +1,9 @@
-import {scanPost} from "./care-policy.js";
+import {contextualRisk,fold} from "./v51-tools.js";
 const ACTIONS=[["cancel_approval","Hủy phê duyệt","Chuyển về Nháp, bỏ lịch dự kiến và hiệu lực duyệt."],["cancel_schedule","Hủy lịch đăng","Bỏ lịch dự kiến, giữ nguyên hiệu lực duyệt."],["archive_post","Hủy bài viết","Chuyển vào kho lưu trữ, không xóa nội dung hay ảnh."],["restore_post","Khôi phục bài","Chuyển về Nháp, không tự đặt lịch hay duyệt lại."]];
 const CAT={faq:"Câu trả lời chuẩn",sensitive:"Thông tin nhạy cảm",complaint:"Khiếu nại",loan_or_rate:"Vay vốn / lãi suất / phí",lead:"Nhu cầu tư vấn",interest:"Quan tâm sản phẩm",unknown:"Chưa xác minh"};
 export function policyPanel(el,item){
- const warnings=scanPost((item.title||"")+"\n"+(item.body||""));
- return el("section",{class:"workspace-card",id:"post-policy-risk"},el("h3",{text:"Cảnh báo nội dung Facebook / TPBank"}),el("p",{class:"hint",text:"Quét từ ngữ và mẫu câu hỗ trợ rà soát. Không phải kết luận của Meta, không bảo đảm bài được phân phối. Chính sách quảng cáo và bài hữu cơ có thể khác nhau."}),warnings.length?warnings.map(w=>el("p",{class:w.level==="HIGH"?"alert alert-error":"hint",text:w.level+" · "+w.label})):el("p",{class:"hint",text:"Không phát hiện mẫu cảnh báo hiện có; vẫn cần kiểm tra nguồn, hình ảnh và ngữ cảnh."}));
+ const warnings=contextualRisk([item.title||"",item.body||"",...(Array.isArray(item.tags)?item.tags:[])].join("\n"));
+ return el("section",{class:"workspace-card",id:"post-policy-risk"},el("h3",{text:"Cảnh báo nội dung Facebook / TPBank"}),warnings.length?warnings.map(w=>el("div",{class:w.level==="HIGH"?"alert alert-error":"note note-WARNING"},el("strong",{text:w.level+" · "+w.label}),el("p",{text:w.excerpt}),el("small",{text:w.fix}))):el("p",{class:"note note-NONE",text:"Chưa phát hiện mẫu cảnh báo văn bản; chưa xác minh đầy đủ."}),el("small",{class:"hint",text:"Rà soát sơ bộ, không phải kết luận Meta."}),fold(el,"Nguồn chính sách và phạm vi kiểm tra",el("div",{},el("a",{href:"https://business-auth.facebook.com/business/learn/lessons/advertising-standards-best-practices",target:"_blank",rel:"noopener noreferrer",text:"Meta Advertising & Community Standards"}),el("p",{text:"Kiểm tra chính sách hiện hành, điều kiện TPBank, hình ảnh, video, trang đích và phân biệt bài tự nhiên với quảng cáo trước khi duyệt. Không bảo đảm phân phối."}))));
 }
 export function lifecyclePanel({el,item,call,onChanged}){
  if(!["approved","archived","scheduled"].includes(item.status))return null;
