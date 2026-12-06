@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readiness,safePublicText,marketingInput,reviewRequest,answerRequest,parseAdvisory,localizeReview,MODEL,MAX_OUTPUT} from "../preview/v51/edge/shared-ai-policy.mjs";
+import {readiness,safePublicText,marketingInput,reviewRequest,answerRequest,parseAdvisory,localizeReview,semanticCandidates,semanticRequest,parseSemantic,MODEL,MAX_OUTPUT} from "../preview/v51/edge/shared-ai-policy.mjs";
 const now=Date.parse("2026-12-06T00:00:00Z");
 import {makeFreeConfig,freeState,pauseUntil,FREE_WINDOW_MS} from "../preview/v51/edge/free-first.mjs";
 const key="a".repeat(64);
@@ -39,4 +39,14 @@ test("AI risk labels rendered in Vietnamese",()=>{const input={title:"QA",body:"
 test("legacy English result localized without extra API call",()=>{const r=localizeReview({overall:"UNVERIFIED",method:"ai_text_advisory",summary:"English",risks:[{severity:"high",excerpt:"Cam kết duyệt 100%.",reason:"English",suggestion:"English"}]});assert.equal(r.language,"vi");assert.equal(r.risks[0].category,"credit_guarantee");assert(!JSON.stringify(r).includes("English"));});
 test("unknown risk never becomes a fabricated specific reason",()=>{const r=localizeReview({overall:"UNVERIFIED",method:"ai_text_advisory",risks:[{severity:"review",excerpt:"Thông tin khác",reason:"English",suggestion:"English"}]});assert.equal(r.risks[0].category,"other");assert.match(r.risks[0].reason,/chưa phân loại/);});
 test("reject unknown model risk category",()=>assert.throws(()=>parseAdvisory(JSON.stringify({risks:[{severity:"high",excerpt:"QA",category:"invented"}]}),"marketing_review",{title:"QA",body:"",tags:[]})));
+
+const day="2026-12-06",source={id:"qa-1",name:"QA",version:1,source:"https://tpb.vn/",sha256:"a".repeat(64),updated_at:"2026-12-05T00:00:00Z",classification:"public",approved:true,active:true,archived:false,valid_from:"2026-12-01",valid_until:"2026-12-31",text:"Thanh toán bằng QR. Điều kiện áp dụng cần được kiểm tra."};
+const other={...source,id:"qa-2",text:"Tư vấn vay mua ô tô theo điều kiện."};
+test("semantic request contains only source slots, not internal metadata",()=>{const s=semanticCandidates([source,other],"Cách trả tiền qua mã?",[],day);assert(s);const p=semanticRequest(s.input);assert.equal(p.model,MODEL);assert.equal(p.max_completion_tokens,MAX_OUTPUT);assert(!JSON.stringify(p).includes("https://tpb.vn"));assert(!JSON.stringify(p).includes("qa-1"));});
+test("semantic answer preserves every condition verbatim",()=>{const x=semanticCandidates([source,other],"Cách trả tiền qua mã?",[],day);const r=parseSemantic('{"slots":[1]}',x.input);assert.equal(r.answer,source.text);assert.equal(r.overall,"UNVERIFIED");assert.equal(r.source_slot,1);});
+test("semantic disagreement and multiple sources require review",()=>{const x=semanticCandidates([source,other],"QR?",["qa-1"],day);assert.equal(parseSemantic('{"slots":[2]}',x.input).quality,"review_conflict");assert.equal(parseSemantic('{"slots":[1,2]}',x.input).quality,"review_conflict");assert.equal(parseSemantic('{"slots":[]}',x.input).quality,"handoff");});
+test("semantic selection rejects hallucinated slot or injected output",()=>{const x=semanticCandidates([source],"QR?",[],day);for(const bad of ['{"slots":[2]}','{"slots":[1,1]}','{"slots":[1],"answer":"invented"}'])assert.throws(()=>parseSemantic(bad,x.input));});
+test("semantic refuses internal, expired, inactive, restricted and unapproved source",()=>{for(const changes of [{classification:"internal"},{valid_until:"2026-12-05"},{active:false},{approved:false},{archived:true},{text:"OTP: 123456"}])assert.equal(semanticCandidates([source,{...other,...changes}],"QR?",[],day),null);});
+test("semantic never truncates oversized or excessive document set",()=>{assert.equal(semanticCandidates([{...source,text:"a".repeat(1801)}],"QR?",[],day),null);assert.equal(semanticCandidates(Array.from({length:6},(_,i)=>({...source,id:String(i)})),"QR?",[],day),null);});
+
 console.log(n+" shared AI policy assertions passed");
