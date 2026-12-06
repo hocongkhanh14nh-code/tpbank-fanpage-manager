@@ -2,6 +2,7 @@ import base64,json,os,unittest,hashlib,zlib,struct
 from playwright.sync_api import sync_playwright,expect
 BASE="http://127.0.0.1:4173/"
 PROD="https://tpbank-ai-fanpage-manager.netlify.app/"
+UNSUPPORTED="https://candidate-unapproved--tpbank-ai-fanpage-manager.netlify.app/"
 SB="https://dxoxpgudpuespexthacv.supabase.co"
 PNG=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=")
 def solid_png(rgb):
@@ -29,6 +30,7 @@ class TestWorkspace(unittest.TestCase):
         url=r.request.url
         if url.startswith(BASE):return r.continue_()
         if self.live_test and url.startswith(PROD):return r.fulfill(response=r.fetch(url=BASE+url[len(PROD):]))
+        if url.startswith(UNSUPPORTED):return r.fulfill(response=r.fetch(url=BASE+url[len(UNSUPPORTED):]))
         if not url.startswith(SB+"/"):return r.abort()
         headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,GET,OPTIONS"}
         def ok(d,status=200):return r.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(d))
@@ -208,6 +210,8 @@ class TestWorkspace(unittest.TestCase):
                 self.tab(v)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),w+1,v)
     def test_approved_premium_design(self):
+        # This flow needs an actual attachable draft, unlike the legacy numeric-ID fixtures.
+        self.items[2]["id"]=NEW_ID
         self.login();self.tab("content")
         expect(self.page.locator("#counts .count")).to_have_count(4)
         expect(self.page.locator(".premium-post-actions").first).to_be_visible()
@@ -217,10 +221,29 @@ class TestWorkspace(unittest.TestCase):
         self.page.locator(".premium-segment").get_by_role("button",name="Tháng",exact=True).click()
         self.assertGreaterEqual(self.page.locator(".cal-week").count(),4)
         self.tab("media");expect(self.page.locator(".premium-library")).to_be_visible()
+        expect(self.page.locator(".media-guide")).to_have_count(1)
         expect(self.page.locator(".media-guide")).not_to_have_attribute("open","")
+        expect(self.page.locator("#media-batch-destination option[value=\""+NEW_ID+"\"]")).to_have_count(1)
+        self.page.locator(".media-guide summary").click()
+        expect(self.page.locator(".media-guide")).to_have_attribute("open","")
+        self.page.locator(".media-guide summary").click()
         for width in [320,390,430,768]:
             self.page.set_viewport_size({"width":width,"height":844})
             self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),width+1)
+    def test_media_without_attachable_draft(self):
+        self.items=[i for i in self.items if i["status"]!="draft"]
+        self.login();self.tab("media")
+        expect(self.page.locator(".premium-library")).to_be_visible()
+        expect(self.page.get_by_text("Cần có bản nháp trước khi gắn ảnh.")).to_be_visible()
+        expect(self.page.locator("#media-batch-upload, .media-guide")).to_have_count(0)
+    def test_unknown_origin_blocks_auth_and_api(self):
+        requests=[]
+        self.page.on("request",lambda r: requests.append(r.url) if r.url.startswith(SB+"/") else None)
+        self.page.goto(UNSUPPORTED)
+        expect(self.page.get_by_role("alert")).to_contain_text("Tên miền chưa được cấp phép")
+        expect(self.page.locator("#email")).to_be_disabled()
+        expect(self.page.locator("button[type=submit]")).to_be_disabled()
+        self.assertEqual(requests,[])
     def test_unified_editorial_no_structural_null(self):
         self.live_test=True;self.login()
         expect(self.page.locator("#tab-review, #tab-posts, .release-strip, .topbar .env")).to_have_count(0)

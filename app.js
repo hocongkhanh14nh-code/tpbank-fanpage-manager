@@ -24,6 +24,9 @@ const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publis
 const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
 const ISOLATED_PREVIEW=location.origin==="https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app";
+// Candidate supports only the canonical Production and isolated Preview origins, plus the existing local QA harness.
+const APP_ORIGIN_ALLOWED=LIVE_ORIGIN||ISOLATED_PREVIEW||location.origin==="http://127.0.0.1:4173";
+const UNSUPPORTED_ORIGIN_MESSAGE="Tên miền chưa được cấp phép. Hãy mở ứng dụng từ địa chỉ Production hoặc Preview #15 chính thức.";
 const PREVIEW_FN_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-v52-preview`;
 const PREVIEW_CARE_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v52-status`;
 const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v44`;
@@ -148,6 +151,7 @@ function idleExpired() {
 }
 
 async function authRequest(path, body, token) {
+  if (!APP_ORIGIN_ALLOWED) throw new Error(UNSUPPORTED_ORIGIN_MESSAGE);
   const headers = { apikey: CONFIG.publishableKey, "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   let res;
@@ -200,6 +204,7 @@ async function getToken() {
 }
 
 async function rawApi(action, payload = {}, url = FN_URL) {
+  if (!APP_ORIGIN_ALLOWED) throw new ApiError(UNSUPPORTED_ORIGIN_MESSAGE,403);
   const requestSession = sessionEpoch;
   const token = await getToken();
   if (requestSession !== sessionEpoch) throw new ApiError("Phiên đăng nhập đã thay đổi.",401);
@@ -1063,18 +1068,23 @@ window.addEventListener("beforeinstallprompt", (event) => {
   const btn = document.getElementById("install-btn");
   if (btn) btn.hidden = false;
 });
-if ("serviceWorker" in navigator) {
+if (APP_ORIGIN_ALLOWED && "serviceWorker" in navigator) {
   window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => { /* ứng dụng vẫn chạy không cần SW */ }); });
 }
 
 watchNetwork();
-watchActivity();
-state.session = loadSession();
-if (state.session && idleExpired()) {
-  signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
-} else if (state.session) {
-  markActive();
-  startApp();
+if (!APP_ORIGIN_ALLOWED) {
+  renderLogin(UNSUPPORTED_ORIGIN_MESSAGE);
+  for (const field of document.querySelectorAll(".login input, .login button[type=submit]")) field.disabled = true;
 } else {
-  renderLogin();
+  watchActivity();
+  state.session = loadSession();
+  if (state.session && idleExpired()) {
+    signOutLocal(`Bạn đã được đăng xuất vì không dùng quá ${CONFIG.idleMinutes} phút.`);
+  } else if (state.session) {
+    markActive();
+    startApp();
+  } else {
+    renderLogin();
+  }
 }

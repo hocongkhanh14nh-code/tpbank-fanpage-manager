@@ -25,6 +25,8 @@ jobs:
         include:
           - module: care
             script: care_webhook.py
+          - module: publish
+            script: publish_queue_backend.py
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
