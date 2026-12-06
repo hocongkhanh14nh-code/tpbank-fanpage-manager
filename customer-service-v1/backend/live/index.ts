@@ -140,8 +140,8 @@ async function liveDispatch(a:any,e:any,job:any){
   // Re-check source approval under shared row lock and strict event freshness immediately before send.
   const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
   const final=eligibleFaq(e,[locked].filter(Boolean));
-  if(!final||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}
-  const sent=await sendOnce({version,page,event:e,answer:"Trợ lý tự động TPBank Phú Quốc: "+k.answer+"\\nNguồn: "+k.source_url,token:tok});
+  if(!final||!fresh(e.timestamp)||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}
+  const sent=await sendOnce({version,page,event:e,answer:"Trợ lý tự động TPBank Phú Quốc: "+k.answer+"\nNguồn: "+k.source_url,token:tok});
   await finish(sent.state,sent.reason,sent.code??null);
   if(sent.state!=="sent"){
    await tx`update fanpage_care_v1.faq_live_controls set enabled=false,generation=generation+1,updated_at=now(),stop_reason='meta_send_failed_or_uncertain' where id`;
