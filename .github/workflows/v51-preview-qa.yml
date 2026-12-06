@@ -71,7 +71,7 @@ jobs:
       - name: Verify and prepare pinned PDF reader
         run: python preview/v51/vendor_pdf.py
       - name: Prepare OCR engine and language models
-        run: python preview/v51/vendor_ocr.py --discover
+        run: python preview/v51/vendor_ocr.py
       - name: Browser setup
         run: |
           python -m pip install playwright==1.57.0
