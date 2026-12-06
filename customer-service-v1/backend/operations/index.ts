@@ -1,0 +1,148 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import postgres from "npm:postgres@3.4.7";
+import {getDocumentProxy,extractText} from "npm:unpdf@1.6.2";
+import {PRODUCTS,POLICIES,safeText,validDay,officialUrl,recommendRbo,salesSuggestions,evidence} from "./operations-policy.mjs";
+const ORIGIN="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app",url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
+const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,hex=/^[a-f0-9]{64}$/;
+const MAX_BODY=2900000,MAX_TEXT=200000,enc=new TextEncoder();
+const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+let db:ReturnType<typeof postgres>|undefined;
+const hash=async(bytes:Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+const requireId=(v:any)=>{if(typeof v!=="string"||!uuid.test(v))throw Error("INVALID");return v;};
+const fail=(code:string)=>{throw Error(code);};
+async function bodyOf(req:Request){const reader=req.body?.getReader();if(!reader)throw Error("INVALID");let size=0;const chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BODY)throw Error("LIMIT");chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}const bytes=new Uint8Array(size);let p=0;for(const c of chunks){bytes.set(c,p);p+=c.length;}try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{throw Error("INVALID");}}
+async function pdfText(b64:string){
+ if(typeof b64!=="string"||b64.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))throw Error("INVALID");
+ let bytes:Uint8Array;try{bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));}catch{throw Error("INVALID");}
+ if(bytes.byteLength>2097152||new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")throw Error("INVALID");
+ const original=await hash(bytes);
+ let pdf;try{
+ pdf=await getDocumentProxy(bytes,{isEvalSupported:false,disableFontFace:true,useSystemFonts:false,useWorkerFetch:false,stopAtErrors:true,maxImageSize:1000000});
+ if(pdf.numPages<1||pdf.numPages>30)throw Error("LIMIT");
+ const result=await extractText(pdf,{mergePages:false});
+ if(!Array.isArray(result.text)||result.text.some(x=>typeof x!=="string"||!x.trim()))throw Error("EXTRACTION");
+ const content=result.text.map((x,i)=>"[Trang "+(i+1)+"]\n"+x).join("\n\n");return {content,original};
+ }finally{if(pdf)await pdf.destroy().catch(()=>{});}
+}
+const errors:Record<string,[number,string]>={INVALID:[400,"Dữ liệu hoặc xác nhận không hợp lệ."],FORBIDDEN:[403,"Không đủ quyền."],LOCKED:[409,"Trạng thái đã thay đổi hoặc không đủ điều kiện."],LIMIT:[413,"Vượt giới hạn xử lý Preview."],EXTRACTION:[422,"Không trích xuất đầy đủ được văn bản PDF; tệp scan cần OCR và đối chiếu riêng."],DUPLICATE:[409,"Đã có bản ghi cùng nguồn."],MISSING:[404,"Không tìm thấy bản ghi đủ điều kiện."]};
+Deno.serve(async(req)=>{
+ const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===ORIGIN?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
+ const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
+ if(origin!==ORIGIN)return reply(403,{error:"Chỉ Preview 5."});
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
+ if(req.method!=="POST")return reply(405,{error:"POST only"});
+ const authorization=req.headers.get("authorization")||"";
+ if(!/^Bearer\s+\S+$/i.test(authorization)||!url||!key||!dbUrl)return reply(401,{error:"Cần đăng nhập."});
+ try{
+  const a=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
+  if(!a.ok)return reply(401,{error:"Phiên không hợp lệ."});const user=await a.json(),uid=requireId(user.id);
+  db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
+  const [member]=await db`select role,is_active from fanpage.members where user_id=${uid}::uuid`;
+  if(!member?.is_active||!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
+  const b=await bodyOf(req);
+  if(!b||typeof b.action!=="string")throw Error("INVALID");
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],evidence:["query"],lead_sources:[],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],lead_create:["source_id","product","priority","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
+  const read=["overview","doc_get","evidence","lead_sources"].includes(b.action);
+  if(!read&&(member.role!=="owner"||b.confirm!==true))throw Error("FORBIDDEN");
+  // Only attested public uploads; no internal or customer files, no external AI.
+  let extracted:any=null;
+  if(b.action==="doc_upload"){
+   if(!safeText(b.name,160)||!officialUrl(b.source_url)||!["docx","xlsx","pdf","txt","csv"].includes(b.format)||!["product","faq","service",...POLICIES].includes(b.category)||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until||b.valid_until<day())throw Error("INVALID");
+   if(b.format==="pdf")extracted=await pdfText(b.pdf_base64);
+   else{if(typeof b.original_sha!=="string"||!hex.test(b.original_sha))throw Error("INVALID");extracted={content:b.content,original:b.original_sha};}
+   if(!safeText(extracted.content)||enc.encode(extracted.content).length>MAX_TEXT)throw Error("EXTRACTION");extracted.textHash=await hash(enc.encode(extracted.content));
+  }
+  const result=await db.begin(async(tx)=>{
+   const [actor]=await tx`select role,is_active from fanpage.members where user_id=${uid}::uuid for share`;
+   if(!actor?.is_active||!["owner","admin"].includes(actor.role)||(!read&&actor.role!=="owner"))throw Error("FORBIDDEN");
+   const [c]=await tx`select live_enabled,cross_sell,learning,verify_online,cap_vnd from fanpage_care_v1.controls where id for update`;
+   if(!c||c.live_enabled!==false)throw Error("LOCKED");
+   const audit=async(action:string,id:string|null,reason:string)=>{await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values(${action},${uid}::uuid,${id}::uuid,${reason})`;};
+   const roster=async()=>await tx`select r.*, (select count(*)::int from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id and s.consent_status='consented' and s.status not in ('closed','not_interested','converted') where l.assigned_rbo=r.id and l.state in ('assigned','accepted')) as load from fanpage_care_v1.rbo_roster r order by r.staff_code limit 100`;
+   if(b.action==="overview"){
+    const docs=await tx`select id,name,format,source_url,category,text_sha,original_sha,valid_from::text,valid_until::text,status,created_at from fanpage_care_v1.documents order by created_at desc limit 100`;
+    const policies=await tx`select p.id,p.document_id,p.category,p.exact_text,p.scope,p.valid_from::text,p.valid_until::text,p.content_hash,p.status,d.name as document_name,d.status as document_status from fanpage_care_v1.policy_cards p join fanpage_care_v1.documents d on d.id=p.document_id order by p.created_at desc limit 100`;
+    const leads=await tx`select l.id,l.product,l.priority,l.suggested_rbo,l.assigned_rbo,l.state,l.follow_up_at,l.updated_at,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l left join fanpage.leads s on s.id=l.source_lead_id order by l.created_at desc limit 100`;
+    const proposals=await tx`select l.id,l.category,l.reason_code,l.status,l.proposed_at,k.question from fanpage_care_v1.learning_proposals l left join fanpage_care_v1.knowledge k on k.id=l.source_id order by l.proposed_at desc limit 100`;
+    const quality=await tx`select * from fanpage_care_v1.quality_daily order by day_vn desc limit 14`;
+    return {docs,policies,roster:await roster(),leads:leads.map(l=>({...l,suggestions:c.cross_sell?salesSuggestions(l.product,l.priority,l.consent_status==="consented",["closed","not_interested","converted"].includes(l.source_status)||["closed","withdrawn"].includes(l.state),l.priority==="SERVICE"):[]})),proposals,quality,owner:actor.role==="owner",live_send:false,external_calls:0};
+   }
+   if(b.action==="doc_get"){const [doc]=await tx`select id,name,content,text_sha,status,category,source_url,valid_from::text,valid_until::text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;if(!doc)throw Error("MISSING");return {doc};}
+   if(b.action==="evidence"){
+    if(!safeText(b.query,200))throw Error("INVALID");
+    const docs=await tx`select id,name,source_url,category,content,status,approved_by,valid_from::text,valid_until::text from fanpage_care_v1.documents where status='approved' and valid_from<=${day()}::date and valid_until>=${day()}::date and category in ('product','faq','service') order by id limit 201`;
+    return evidence(b.query,docs,day());
+   }
+   if(b.action==="lead_sources"){
+    if(actor.role!=="owner")throw Error("FORBIDDEN");
+    const items=await tx`select s.id,s.status,s.created_at from fanpage.leads s where s.consent_status='consented' and s.status in ('new','contacting','qualified') and not exists(select 1 from fanpage_care_v1.lead_reviews l where l.source_lead_id=s.id) order by s.created_at desc limit 100`;
+    return {items,read_only:true};
+   }
+   if(b.action==="doc_upload"){
+    const [count]=await tx`select count(*)::int n from fanpage_care_v1.documents`;if(count.n>=200)throw Error("LIMIT");
+    const [row]=await tx`insert into fanpage_care_v1.documents(name,format,source_url,content,text_sha,original_sha,category,valid_from,valid_until,created_by) values(${b.name.trim()},${b.format},${b.source_url},${extracted.content},${extracted.textHash},${extracted.original},${b.category},${b.valid_from}::date,${b.valid_until}::date,${uid}::uuid) on conflict do nothing returning id`;
+    if(!row)throw Error("DUPLICATE");await audit("document_uploaded",row.id,"public_pending_review");return {id:row.id,status:"pending"};
+   }
+   if(b.action==="doc_review"){
+    const [doc]=await tx`select * from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for update`;
+    if(!doc||doc.text_sha!==b.text_sha)throw Error("LOCKED");
+    if(b.op==="approve"&&doc.status==="pending"&&String(doc.valid_until).slice(0,10)>=day()){
+     await tx`update fanpage_care_v1.documents set status='approved',approved_by=${uid}::uuid,approved_at=now() where id=${doc.id}::uuid`;
+    }else if(b.op==="reject"&&doc.status==="pending")await tx`update fanpage_care_v1.documents set status='rejected' where id=${doc.id}::uuid`;
+    else if(b.op==="revoke"&&doc.status==="approved"){
+     await tx`update fanpage_care_v1.documents set status='revoked' where id=${doc.id}::uuid`;
+     await tx`update fanpage_care_v1.policy_cards set status='revoked' where document_id=${doc.id}::uuid and status='approved'`;
+    }else throw Error("LOCKED");
+    await audit("document_"+b.op,doc.id,"owner_public_source_review");return {ok:true};
+   }
+   if(b.action==="policy_create"){
+    if(!safeText(b.exact_text,3000)||!safeText(b.scope,1000)||!validDay(b.valid_from)||!validDay(b.valid_until)||b.valid_from>b.valid_until||b.valid_until<day())throw Error("INVALID");
+    const [doc]=await tx`select id,category,content,status,valid_from::text,valid_until::text from fanpage_care_v1.documents where id=${requireId(b.document_id)}::uuid for share`;
+    if(!doc||doc.status!=="approved"||!POLICIES.includes(doc.category)||!doc.content.includes(b.exact_text)||b.valid_from<doc.valid_from||b.valid_until>doc.valid_until)throw Error("LOCKED");
+    const digest=await hash(enc.encode(JSON.stringify([doc.id,doc.category,b.exact_text,b.scope,b.valid_from,b.valid_until])));
+    const [row]=await tx`insert into fanpage_care_v1.policy_cards(document_id,category,exact_text,scope,valid_from,valid_until,content_hash,created_by) values(${doc.id}::uuid,${doc.category},${b.exact_text},${b.scope},${b.valid_from}::date,${b.valid_until}::date,${digest},${uid}::uuid) on conflict do nothing returning id`;
+    if(!row)throw Error("DUPLICATE");await audit("policy_proposed",row.id,"exact_text_owner_review_required");return {id:row.id,status:"pending"};
+   }
+   if(b.action==="policy_review"){
+    const [p]=await tx`select p.*,d.status as doc_status,d.valid_from::text as doc_from,d.valid_until::text as doc_until,p.valid_until::text as until_text from fanpage_care_v1.policy_cards p join fanpage_care_v1.documents d on d.id=p.document_id where p.id=${requireId(b.id)}::uuid for update of p`;
+    if(!p||p.content_hash!==b.content_hash)throw Error("LOCKED");
+    if(b.op==="approve"&&p.status==="pending"&&p.doc_status==="approved"&&p.until_text>=day()&&p.doc_until>=day()){
+     await tx`update fanpage_care_v1.policy_cards set status='approved',approved_by=${uid}::uuid,approved_at=now() where id=${p.id}::uuid`;
+    }else if(b.op==="reject"&&p.status==="pending")await tx`update fanpage_care_v1.policy_cards set status='rejected' where id=${p.id}::uuid`;
+    else if(b.op==="revoke"&&p.status==="approved")await tx`update fanpage_care_v1.policy_cards set status='revoked' where id=${p.id}::uuid`;
+    else throw Error("LOCKED");
+    await audit("policy_"+b.op,p.id,"owner_exact_policy_review_no_dispatch");return {ok:true};
+   }
+   if(b.action==="roster_save"){
+    if(typeof b.staff_code!=="string"||!/^[A-Z][A-Z0-9_-]{1,19}$/.test(b.staff_code)||!Array.isArray(b.specialty)||!b.specialty.length||b.specialty.length>8||!b.specialty.every((x:string)=>PRODUCTS.includes(x))||!Number.isInteger(b.capacity)||b.capacity<1||b.capacity>50||typeof b.available!=="boolean")throw Error("INVALID");
+    const [row]=await tx`insert into fanpage_care_v1.rbo_roster(staff_code,specialty,capacity,available) values(${b.staff_code},${tx.array([...new Set(b.specialty)])}::text[],${b.capacity},${b.available}) on conflict(staff_code) do update set specialty=excluded.specialty,capacity=excluded.capacity,available=excluded.available,updated_at=now() returning id`;
+    await audit("rbo_roster_saved",row.id,"owner_preview_roster");return {id:row.id};
+   }
+   if(b.action==="lead_create"){
+    if(!PRODUCTS.includes(b.product)||!["HOT","WARM","COLD","SERVICE"].includes(b.priority)||(b.product==="service")!==(b.priority==="SERVICE"))throw Error("INVALID");
+    const [s]=await tx`select id from fanpage.leads where id=${requireId(b.source_id)}::uuid and consent_status='consented' and status in ('new','contacting','qualified') for share`;
+    if(!s)throw Error("LOCKED");
+    const suggested=recommendRbo(b.product,await roster());
+    const [row]=await tx`insert into fanpage_care_v1.lead_reviews(source_lead_id,product,priority,suggested_rbo,created_by) values(${s.id}::uuid,${b.product},${b.priority},${suggested}::uuid,${uid}::uuid) on conflict do nothing returning id`;
+    if(!row)throw Error("DUPLICATE");await audit("lead_review_created",row.id,"consented_source_preview_only");return {id:row.id,suggested};
+   }
+   if(b.action==="lead_assign"){
+    const [l]=await tx`select l.*,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id where l.id=${requireId(b.id)}::uuid for update of l for share of s`;
+    if(!l||l.consent_status!=="consented"||!["new","contacting","qualified"].includes(l.source_status)||!["pending","assigned"].includes(l.state))throw Error("LOCKED");
+    const r=(await roster()).find(x=>x.id===requireId(b.rbo_id));
+    if(!r||!r.available||!r.specialty.includes(l.product)||Number(r.load)-(l.assigned_rbo===r.id?1:0)>=r.capacity||typeof b.follow_up_at!=="string"||!Number.isFinite(Date.parse(b.follow_up_at))||Date.parse(b.follow_up_at)<=Date.now()||Date.parse(b.follow_up_at)>Date.now()+90*86400000)throw Error("INVALID");
+    await tx`update fanpage_care_v1.lead_reviews set assigned_rbo=${r.id}::uuid,state='assigned',follow_up_at=${b.follow_up_at}::timestamptz,updated_at=now() where id=${l.id}::uuid`;
+    await audit("lead_assignment_preview",l.id,"owner_override_or_suggestion_no_customer_send");return {ok:true};
+   }
+   if(b.action==="lead_close"){
+    const [l]=await tx`update fanpage_care_v1.lead_reviews set state='closed',updated_at=now() where id=${requireId(b.id)}::uuid and state in ('pending','assigned','accepted') returning id`;if(!l)throw Error("LOCKED");await audit("lead_preview_closed",l.id,"no_conversion_claim");return {ok:true};
+   }
+   if(b.action==="report_refresh"){await tx`select fanpage_care_v1.refresh_quality()`;return {ok:true};}
+   if(b.action==="proposal_reject"){const [l]=await tx`update fanpage_care_v1.learning_proposals set status='rejected',reviewed_by=${uid}::uuid,reviewed_at=now() where id=${requireId(b.id)}::uuid and status='pending' and reason_code in ('approved_text_not_preserved','source_expired_review') returning id`;if(!l)throw Error("LOCKED");await audit("learning_proposal_rejected",l.id,"owner_review");return {ok:true};}
+   throw Error("INVALID");
+  });
+  return reply(200,{...result,sent:false});
+ }catch(e){const code=e instanceof Error?e.message:"";const found=errors[code];if(!found)console.warn("care_operations_failure",typeof (e as {code?:unknown})?.code==="string"?(e as {code:string}).code:"UNKNOWN");return reply(found?.[0]??503,{error:found?.[1]??"Không xử lý được. Không thực hiện gửi tin.",sent:false});}
+});
