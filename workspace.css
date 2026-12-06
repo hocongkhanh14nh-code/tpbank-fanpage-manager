@@ -240,3 +240,22 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 
 /* V5.1 authenticated isolated Preview KB */
 #v51-kb-server input:not([type=checkbox]),#v51-kb-server select{display:block;width:100%;max-width:100%;margin:8px 0;min-height:44px}#v51-kb-server .workspace-card{margin:6px 0}#v51-kb-server .sources{max-height:280px;overflow:auto}.v51-kb-drop{border:1px dashed var(--line);border-radius:10px;padding:10px;margin:10px 0}.v51-conflict{margin:8px 0}.v51-sync-warning{margin:8px 0;font-size:13px}
+
+/* V5.1: compact header only; background synchronization and error notices unchanged. */
+.v51-topbar{gap:10px;padding:10px 20px;align-items:center}
+.v51-topbar #v51-sync-state{display:none!important}
+.v51-topbar>.brand-lockup{flex:1 1 180px;min-width:0;min-height:44px;gap:9px}
+.v51-topbar>.brand-lockup>div{min-width:0;overflow-wrap:normal}
+.v51-topbar>.spacer{display:none}
+.v51-topbar>.who{flex:0 1 auto;max-width:180px;overflow-wrap:anywhere}
+.v51-topbar>.btn-top{flex:0 0 auto;white-space:nowrap;min-height:44px}
+@media(max-width:760px){
+ .v51-topbar{padding:8px 12px;gap:8px}
+ .v51-topbar>.brand-lockup{flex-basis:165px;gap:7px}
+ .v51-topbar .tpbank-official-logo{width:clamp(76px,24vw,110px);flex:0 0 auto;max-height:40px}
+ .v51-topbar .brand-lockup h1{font-size:15px;line-height:1.25}
+ .v51-topbar .brand-lockup .sub{font-size:11px;line-height:1.35}
+ .v51-topbar>.who{display:none}
+ .v51-topbar>.btn-top{padding:6px 10px}
+}
+@media(max-width:359px){.v51-topbar{padding-inline:10px;gap:6px}.v51-topbar>.brand-lockup{gap:6px}.v51-topbar .brand-lockup .sub{font-size:10px}}
