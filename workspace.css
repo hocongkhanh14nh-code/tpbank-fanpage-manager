@@ -232,6 +232,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 .login input{min-height:52px;border:1px solid #ded3e5;border-radius:11px;background:#fefcff;font-size:16px}
 .login .btn{min-height:53px;border-radius:11px;background:#762b83}
 .login .foot{font-size:12px;line-height:1.5}
-@media(max-width:760px){.wrap{padding:12px}.workspace-card,.detail,.workspace-hero{padding:12px}.workspace-metrics,.counts{gap:7px}.workspace-metric.v51-status-tile,.count.v51-status-tile{padding:8px 10px}.workspace-metric.v51-status-tile strong,.count.v51-status-tile b{font-size:21px}.login .card{padding:22px}.workspace-heading h2{font-size:23px}.v51-risk{padding:9px}.workspace-heading{margin-bottom:10px}}
+@media(max-width:760px){.wrap{padding:12px 12px calc(96px + env(safe-area-inset-bottom))}.workspace-card,.detail,.workspace-hero{padding:12px}.workspace-metrics,.counts{gap:7px}.workspace-metric.v51-status-tile,.count.v51-status-tile{padding:8px 10px}.workspace-metric.v51-status-tile strong,.count.v51-status-tile b{font-size:21px}.login .card{padding:22px}.workspace-heading h2{font-size:23px}.v51-risk{padding:9px}.workspace-heading{margin-bottom:10px}}
 @media(max-width:1100px){.tabs .tab{min-height:44px;flex-shrink:0;user-select:none;-webkit-user-select:none}.tabs .tab::before{pointer-events:none}.tabs{overscroll-behavior-x:contain}}
 @media(prefers-reduced-motion:reduce){.v51-fold,.login .card{animation:none;transition:none}}
+
+#v51-kb-preview input:not([type=checkbox]),#v51-kb-preview select{display:block;width:100%;max-width:100%;margin:8px 0;min-height:44px}#v51-kb-preview .workspace-card{margin:6px 0}#v51-kb-preview .sources{max-height:240px;overflow:auto}
