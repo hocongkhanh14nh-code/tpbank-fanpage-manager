@@ -237,3 +237,6 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 @media(prefers-reduced-motion:reduce){.v51-fold,.login .card{animation:none;transition:none}}
 
 #v51-kb-preview input:not([type=checkbox]),#v51-kb-preview select{display:block;width:100%;max-width:100%;margin:8px 0;min-height:44px}#v51-kb-preview .workspace-card{margin:6px 0}#v51-kb-preview .sources{max-height:240px;overflow:auto}
+
+/* V5.1 authenticated isolated Preview KB */
+#v51-kb-server input:not([type=checkbox]),#v51-kb-server select{display:block;width:100%;max-width:100%;margin:8px 0;min-height:44px}#v51-kb-server .workspace-card{margin:6px 0}#v51-kb-server .sources{max-height:280px;overflow:auto}.v51-kb-drop{border:1px dashed var(--line);border-radius:10px;padding:10px;margin:10px 0}.v51-conflict{margin:8px 0}.v51-sync-warning{margin:8px 0;font-size:13px}
