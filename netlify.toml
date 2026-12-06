@@ -1,0 +1,4 @@
+# V5.2 integration Preview only. No changes to main or hosted backend.
+[context.deploy-preview]
+  command = "bash scripts/build-ocr-assets.sh"
+  publish = "."

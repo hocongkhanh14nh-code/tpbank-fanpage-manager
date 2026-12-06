@@ -2,3 +2,5 @@
 *,*::before,*::after{box-sizing:border-box}.two>div{min-width:0}input[type=date],input[type=datetime-local],input[type=file]{display:block;width:100%;min-width:0;max-width:100%}.import-result{overflow-wrap:anywhere;font-size:.92rem;margin:12px 0 6px}.import-result[data-state=ok]{color:#206442}.import-result[data-state=error]{color:#9c3329}.import-result[data-state=busy]{color:#502b79}#doc-list{scroll-margin-top:24px}
 
 .pdf-scroll{max-width:100%;overflow:auto;border:1px solid #ddd;border-radius:8px;background:#fff;touch-action:pan-x pan-y}.pdf-scroll canvas{display:block;max-width:none;width:auto;height:auto}.layout-output{min-width:0;max-width:100%}.layout-output pre{white-space:pre;overflow:auto}
+
+#ocr-original{display:block;max-width:100%;max-height:420px;width:auto;height:auto;margin:8px auto;border:1px solid #e1d9e8;border-radius:8px}#ocr-original[hidden]{display:none}#ocr-progress{width:100%;height:12px;accent-color:#64258b}#ocr-analysis p{white-space:pre-wrap;overflow-wrap:anywhere}#ocr-result{overflow-wrap:anywhere}#ocr-analysis details{max-height:240px;overflow:auto}

@@ -32,6 +32,8 @@ jobs:
           node --check customer-service-v1/operations.mjs
           node --check customer-service-v1/rbo.mjs
           node --check customer-service-v1/office-extract.mjs
+          node --check customer-service-v1/image-ocr.mjs
+          node --test customer-service-v1/image-ocr.test.mjs
           node --experimental-strip-types --check customer-service-v1/backend/operations/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/meta-test/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
@@ -61,10 +63,13 @@ jobs:
         run: |
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps chromium
+      - name: Build local OCR assets
+        run: bash scripts/build-ocr-assets.sh
       - name: Existing production UI regression (intercepted APIs only)
         run: |
           python -m http.server 4173 --bind 127.0.0.1 > "$RUNNER_TEMP/ui-http.log" 2>&1 &
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          python tests/image_ocr_browser.py
           python tests/workspace_v34_regression.py
           python tests/care_preview_browser.py
           python tests/care_production_browser.py
