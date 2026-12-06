@@ -1,0 +1,9 @@
+// Presentation only. Never changes review status or grants permission.
+export const groups=[['loan','Vay vốn'],['merchant','Thanh toán & hộ kinh doanh'],['deposit','Tiết kiệm'],['card','Thẻ'],['account','Tài khoản'],['other','Kiến thức khác']];
+export function fold(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().trim();}
+export function productGroup(r,sources=[]){const id=sources.find(s=>s.url===r.source_url)?.id||'';if(['auto-product','home-product','business-product'].includes(id))return 'loan';if(['qr-product','softpos-product'].includes(id))return 'merchant';if(id==='deposit-product')return 'deposit';if(id==='card-product')return 'card';if(['account-product','account-shopname'].includes(id))return 'account';return 'other';}
+export function reviewState(r){if(r.is_latest===false&&!r.draft_eligible)return 'history';if(r.status==='approved')return r.draft_eligible===true?'ready':'held';if(r.status==='pending')return 'pending';return 'closed';}
+export function currentRow(r){return r.is_latest!==false||r.draft_eligible===true;}
+export function matches(r,group,{query='',state='all',category='all',history=false}={}){if(!history&&!currentRow(r))return false;if(category!=='all'&&category!==group)return false;if(state!=='all'&&reviewState(r)!==state)return false;const terms=fold(query).split(/\s+/).filter(Boolean);const hay=fold([r.question,r.answer,groups.find(g=>g[0]===group)?.[1],r.status].join(' '));return terms.every(x=>hay.includes(x));}
+export function counts(rows){const c={all:0,ready:0,pending:0,held:0,closed:0,history:0};for(const r of rows){const s=reviewState(r);c[s]++;if(currentRow(r))c.all++;}return c;}
+export const stateLabels={ready:'Đã duyệt · Đủ điều kiện',pending:'Chờ duyệt',held:'Đã duyệt · Tạm giữ',closed:'Không sử dụng',history:'Phiên bản cũ'};

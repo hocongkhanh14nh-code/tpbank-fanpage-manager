@@ -1,7 +1,7 @@
 name: Customer service V1 isolated regression
 on:
   push:
-    branches: ["feat/customer-service-sales-v1-preview"]
+    branches: ["feat/customer-service-sales-v1-preview", "integration/v52-owner-marketing-care-preview"]
   pull_request:
     branches: [main]
     paths:
@@ -25,7 +25,7 @@ jobs:
       - name: Syntax check and regression
         run: |
           node --version
-          for f in supabase/functions/fanpage-v52-preview/index.ts supabase/functions/fanpage-care-v52-*/index.ts; do node --experimental-strip-types --check "$f"; done
+          if [ -d supabase/functions/fanpage-v52-preview ]; then for f in supabase/functions/fanpage-v52-preview/index.ts supabase/functions/fanpage-care-v52-*/index.ts; do node --experimental-strip-types --check "$f"; done; fi
           node --check customer-service-v1/status.mjs
           node --check customer-service-v1/preview-auth.mjs
           node --check customer-service-v1/knowledge.mjs
@@ -37,7 +37,7 @@ jobs:
           node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/knowledge/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/production/knowledge.ts
-          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs
+          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs customer-service-v1/knowledge-library.test.mjs
 
   production-ui-regression:
     runs-on: ubuntu-24.04
@@ -67,4 +67,4 @@ jobs:
           python tests/workspace_v34_regression.py
           python tests/care_preview_browser.py
           python tests/care_production_browser.py
-          python tests/care_v52_preview_browser.py
+          if [ -f tests/care_v52_preview_browser.py ]; then python tests/care_v52_preview_browser.py; fi

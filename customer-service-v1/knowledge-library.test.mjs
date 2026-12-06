@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {fold,productGroup,reviewState,matches,counts} from './knowledge-library.mjs';
+const approved={question:'Vay mua ô tô',answer:'Điều kiện áp dụng',status:'approved',draft_eligible:true,is_latest:true,source_url:'https://tpb.vn/auto'};
+const old={...approved,is_latest:false,draft_eligible:false,status:'pending'};
+const pending={...approved,status:'pending',draft_eligible:false};
+test('accent insensitive text filter',()=>assert.equal(matches(approved,'loan',{query:'vay mua o to'}),true));
+test('no matching text',()=>assert.equal(matches(approved,'loan',{query:'tiet kiem'}),false));
+test('old pending is hidden by default',()=>{assert.equal(matches(old,'loan',{}),false);assert.equal(matches(old,'loan',{history:true}),true);});
+test('active older source stays visible',()=>assert.equal(matches({...approved,is_latest:false},'loan',{}),true));
+test('held is not ready',()=>assert.equal(reviewState({...approved,draft_eligible:false}),'held'));
+test('group by official source mapping',()=>assert.equal(productGroup(approved,[{id:'auto-product',url:approved.source_url}]),'loan'));
+test('unknown groups are not inferred',()=>assert.equal(productGroup(approved,[]),'other'));
+test('counts exclude old unavailable',()=>assert.deepEqual(counts([approved,old,pending]),{all:2,ready:1,pending:1,held:0,closed:0,history:1}));
+test('group and status filters compose',()=>{assert.equal(matches(pending,'loan',{category:'loan',state:'pending'}),true);assert.equal(matches(pending,'loan',{category:'card'}),false);});

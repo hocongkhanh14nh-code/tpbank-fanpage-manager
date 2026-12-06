@@ -40,3 +40,7 @@ Read-only. Target UUID e712adc0-e4c4-4f16-bd42-a0960f23425d. Status approved. On
 - Test Owner actual device: open #9; login; inspect three synthetic posts; edit and approve, upload/delete test image, reload and verify states. Verify approver cannot self approve. In AI tab verify all 3 Skill files loaded; copy only if hash verifies. In Care enable simulation switch and test both channels, sensitive/urgent/unknown routes, budget stays zero. Upload public synthetic doc and image transcript, review, retrieve evidence, verify reports. Do not enter real customer data.
 - Release blockers: latest CI pass, signed-in Owner test, automated document OCR if required, independently approved live Meta dispatch and provider authorization if future scope allows. Never send live messages or publish from this Preview. Do not claim a successful post or customer answer based on internal status.
 - Rollback: keep PR #9 draft; close/unpublish Preview if needed; Production unchanged. New functions only serve exact #9 origin. No migration on live tables; no deletion of live rows, media, memberships or tokens.
+
+
+## Cập nhật Production đồng thời
+Tại thời điểm kiểm tra cuối, Production đã cập nhật đến `f7517ff2705b20a253184dead5233d2a96682cb9` (kho tri thức tìm kiếm, nhóm sản phẩm và trạng thái duyệt). Đã tích hợp toàn bộ 7 tệp thay đổi từ mốc mới, giữ nguyên khóa an toàn Preview và bổ sung kiểm thử tương ứng.
