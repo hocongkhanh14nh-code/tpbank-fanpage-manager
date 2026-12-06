@@ -19,7 +19,7 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>500)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["readiness","draft"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["readiness","draft","probe"].includes(body.action)||Object.keys(body).some(k=>!["action","id","hash","confirm"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -40,7 +40,43 @@ Deno.serve(async(req)=>{
         else connection=check.status===401||check.status===403?"key_rejected":check.status===429?"rate_limited":"provider_error";
       }catch{connection="network_error";}
     }
-    return reply(200,{connection,model_available:modelAvailable,model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:!!(p&&Date.parse(p.price_valid_until)>Date.now()&&costCeiling(p.price_bound)),cap_vnd:c?.cap_vnd??null,live_send:false});
+    const [probe]=await db`SELECT state,http_status,started_at,finished_at FROM fanpage_care_v1.provider_probe WHERE id`;
+    return reply(200,{probe:probe??null,connection,model_available:modelAvailable,model:MODEL,key_configured:!!apiKey,provider_approved:!!(p?.enabled&&p?.data_authorized),external_data_authorized:!!c?.external_data_authorized,billing_ready:!!(p&&Date.parse(p.price_valid_until)>Date.now()&&costCeiling(p.price_bound)),cap_vnd:c?.cap_vnd??null,live_send:false});
+  }
+
+  if(body.action==="probe"){
+   if(!apiKey||body.confirm!==true||Object.keys(body).some(k=>!["action","confirm"].includes(k)))return reply(400,{error:"Cần xác nhận kiểm thử bằng dữ liệu công khai."});
+   // One lifetime attempt, reserved in the same monthly ledger. This is QA only,
+   // not an approval of a provider, a pricing contract or customer-data egress.
+   const prep=await db.begin(async(tx)=>{
+    const [actor]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR SHARE`;
+    if(!actor?.is_active||!["owner","admin"].includes(actor.role))return {status:"forbidden"};
+    const [c]=await tx`SELECT cap_vnd,live_enabled,external_data_authorized FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
+    if(!c||c.live_enabled||c.external_data_authorized)return {status:"disabled"};
+    const [old]=await tx`SELECT state,http_status FROM fanpage_care_v1.provider_probe WHERE id`;
+    if(old)return {status:"already_attempted",probe:old};
+    const [month]=await tx`SELECT date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date::text AS m`;
+    await tx`INSERT INTO fanpage_care_v1.monthly_budget(month_start,cap_vnd) VALUES (${month.m}::date,${c.cap_vnd}) ON CONFLICT DO NOTHING`;
+    const [b]=await tx`SELECT cap_vnd,spent_vnd,reserved_vnd FROM fanpage_care_v1.monthly_budget WHERE month_start=${month.m}::date FOR UPDATE`;
+    if(!b||Math.min(Number(b.cap_vnd),Number(c.cap_vnd))-Number(b.spent_vnd)-Number(b.reserved_vnd)<5000)return {status:"budget_blocked"};
+    await tx`INSERT INTO fanpage_care_v1.provider_probe(id,month_start,reserved_vnd,actor) VALUES (true,${month.m}::date,5000,${user.id}::uuid)`;
+    await tx`UPDATE fanpage_care_v1.monthly_budget SET reserved_vnd=reserved_vnd+5000 WHERE month_start=${month.m}::date`;
+    return {status:"reserved"};
+   });
+   if(prep.status!=="reserved")return reply(prep.status==="already_attempted"?200:409,{...prep,sent:false});
+   let state="uncertain",httpStatus:null|number=null;
+   try{
+    const check=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({model:MODEL,messages:[{role:"user",content:"Trả lời đúng một từ OK. Đây chỉ là kiểm tra kỹ thuật."}],max_completion_tokens:256,reasoning_effort:"low",temperature:0,stream:false}),signal:AbortSignal.timeout(15000)});
+    httpStatus=check.status;
+    if(!check.ok)state="failed";else{
+      const out=await check.json();
+      const answer=out?.choices?.[0]?.message?.content;
+      state=typeof answer==="string"&&answer.trim().toUpperCase()==="OK"?"passed":"failed";
+    }
+   }catch{state="uncertain";}
+   // Keep full reserve until actual billing evidence is reconciled. No automatic retry.
+   await db`UPDATE fanpage_care_v1.provider_probe SET state=${state},http_status=${httpStatus},finished_at=now() WHERE id AND state='reserved'`;
+   return reply(200,{status:state,http_status:httpStatus,reserved_vnd:5000,sent:false,review_required:true});
   }
   if(!apiKey||body.confirm!==true||!uuid.test(body.id||"")||!/^[a-f0-9]{64}$/.test(body.hash||""))return reply(409,{error:"Thiếu khóa riêng hoặc xác nhận nguồn."});
   const requestId=crypto.randomUUID();
