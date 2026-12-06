@@ -1,0 +1,22 @@
+name: Customer service V1 isolated regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'customer-service-v1/**'
+      - '.github/workflows/customer-service-v1-ci.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Syntax check and regression
+        run: |
+          node --version
+          node --check customer-service-v1/status.mjs
+          node --test customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs
