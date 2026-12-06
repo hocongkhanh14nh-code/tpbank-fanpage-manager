@@ -1,4 +1,4 @@
 # V5.1 Preview #4 only. No production or branch deploy overrides.
 [context.deploy-preview]
-  command = "test \"$CONTEXT\" = deploy-preview && test \"$REVIEW_ID\" = 4 && python3 preview/v51/vendor_pdf.py"
+  command = "test \"$CONTEXT\" = deploy-preview && test \"$REVIEW_ID\" = 4 && python3 preview/v51/vendor_pdf.py && python3 preview/v51/vendor_ocr.py"
   publish = "."
