@@ -1,22 +1,43 @@
 // Shared AI UI for isolated Preview only. No automatic egress, approval or publication.
 import {fold} from "./v51-tools.js";
 const format=n=>Number.isFinite(Number(n))?Number(n).toLocaleString("vi-VN")+" đ":"Chưa xác minh";
-const reasonText={budget_invalid:"Sổ ngân sách chưa hợp lệ",missing_key:"Chưa có khóa CARE_GROQ_API_KEY riêng",external_data_disabled:"Quyền gửi dữ liệu công khai ra AI đang tắt",provider_unapproved:"Nhà cung cấp/mô hình chưa được duyệt",billing_unverified:"Chưa xác minh giá, cấu hình giới hạn chi tiêu và lưu giữ dữ liệu",budget_blocked:"Ngân sách không đủ hoặc chưa xác minh được"};
+const reasonText={budget_invalid:"Sổ ngân sách chưa hợp lệ",missing_key:"Chưa có khóa CARE_GROQ_API_KEY riêng",external_data_disabled:"Quyền gửi dữ liệu công khai ra AI đang tắt",provider_unapproved:"Nhà cung cấp/mô hình chưa được duyệt",billing_unverified:"Chưa xác minh giá, cấu hình giới hạn chi tiêu và lưu giữ dữ liệu",budget_blocked:"Ngân sách không đủ hoặc chưa xác minh được",free_attestation_required:"Chưa xác nhận Groq Free hiện tại",free_attestation_expired:"Xác nhận Free đã hết hiệu lực",key_changed:"Khóa API thay đổi, cần xác minh lại",provider_cooldown:"Groq đang giới hạn hoặc báo lỗi; tạm dừng cả hai hệ thống",preview_only:"Chỉ cho phép Preview",provider_metadata_failed:"Không xác minh được khóa/mô hình Groq",provider_model_unavailable:"Mô hình không khả dụng",provider_probe_required:"Chưa có probe thành công",existing_provider_review:"Cần kiểm tra cấu hình nhà cung cấp hiện hữu"};
 const statusText={UNSAFE:"Văn bản chưa đạt điều kiện dữ liệu công khai; không gửi AI. Dùng rà soát cục bộ hoặc nhân viên kiểm tra.",NO_EVIDENCE:"Không đủ nguồn công khai còn hiệu lực hoặc có nhiều nguồn cần đối chiếu; không gọi AI.",DAILY_LIMIT:"Đã đạt giới hạn kiểm thử trong ngày.",BUDGET_BLOCKED:"Ngân sách chung không đủ; không gọi AI.",UNCERTAIN:"Chưa xác nhận được kết quả. Khoản dự phòng vẫn được giữ; không tự thử lại.",STALE:"Dữ liệu đã thay đổi; kết quả AI không còn được sử dụng."};
 export function blockedText(r){return (r.reasons||[]).map(x=>reasonText[x]||"Điều kiện chưa xác minh").join(" · ")||"Chưa đủ điều kiện gọi AI.";}
-export function sharedAiStatus({el,call,canManage}){
+export function sharedAiStatus({el,call,canManage,canActivate=()=>false}){
  if(!canManage())return null;
- const status=el("p",{role:"status",class:"hint",text:"Đang kiểm tra ngân sách chung…"}),detail=el("div",{class:"v51-ai-details"}),root=el("section",{class:"workspace-card",id:"v51-shared-ai"},el("h3",{text:"AI dùng chung · Ngân sách tháng"}),status,detail);
+ const status=el("p",{role:"status",class:"hint",text:"Đang kiểm tra ngân sách chung…"}),detail=el("div",{class:"v51-ai-details"}),root=el("section",{class:"workspace-card",id:"v51-shared-ai"},el("h3",{text:"AI dùng chung · Groq Free-first"}),status,detail);
  let seq=0;
  async function load(){const n=++seq;status.textContent="Đang đối chiếu sổ ngân sách…";
   try{const r=await call("ai_readiness",{});if(n!==seq||!root.isConnected)return;
    const valid=r.shared===true&&r.cap_vnd!==null&&Number.isSafeInteger(r.cap_vnd)&&r.cap_vnd>=0&&r.cap_vnd<=150000;
    if(!valid)throw Error("Không xác nhận được sổ ngân sách chung.");
-   status.className=r.ready?"note note-PASS":"note note-WARNING";status.textContent=r.ready?"Đủ điều kiện ngân sách/cấu hình. Mọi lần gọi vẫn kiểm tra lại.":"Đang chặn API: "+blockedText(r);
-   detail.replaceChildren(el("dl",{class:"facts"},...[["Hạn mức tháng",r.cap_vnd],["Đã ghi nhận",r.spent_vnd],["Đang dự phòng",r.reserved_vnd],["Còn khả dụng",r.remaining_vnd]].flatMap(([k,v])=>[el("dt",{text:k}),el("dd",{text:format(v)})])),el("p",{class:"hint",text:"Chung Customer Service & Sales AI + Marketing Studio · "+r.provider+" / "+r.model+". Chưa đối soát hóa đơn nhà cung cấp. Không có tự gửi tin, tự duyệt hoặc tự đăng."}));
+   status.className=r.ready?"note note-PASS":"note note-WARNING";status.textContent=r.ready?"Free-first đã xác nhận đến "+new Date(r.free_expires_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"})+". Mỗi lần gọi kiểm tra lại.":"Đang chặn API: "+blockedText(r)+(r.retry_at?" · Kiểm tra lại sau "+new Date(r.retry_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}):"");
+   detail.replaceChildren(el("dl",{class:"facts"},...[["Hạn mức tháng",r.cap_vnd],["Đã ghi nhận",r.spent_vnd],["Đang dự phòng",r.reserved_vnd],["Còn khả dụng",r.remaining_vnd]].flatMap(([k,v])=>[el("dt",{text:k}),el("dd",{text:format(v)})])),el("p",{class:"hint",text:"Chung Customer Service & Sales AI + Marketing Studio · "+r.provider+" / "+r.model+". Không tự nâng cấp, không có fallback tính phí. Giữ chỗ 1.000 đ/lần gọi được chấp nhận để phòng rủi ro; không phải phí thực tế. Chưa đối soát hóa đơn. Không tự gửi tin, tự duyệt hoặc tự đăng."}));
   }catch(e){if(n===seq&&root.isConnected){status.className="note note-WARNING";status.textContent=e.message;detail.replaceChildren();}}
  }
- root.append(el("button",{class:"btn btn-ghost",type:"button",text:"Kiểm tra trạng thái AI",onclick:()=>void load()}));queueMicrotask(load);return root;
+ root.append(el("button",{class:"btn btn-ghost",type:"button",text:"Kiểm tra trạng thái AI",onclick:()=>void load()}));
+ if(canActivate()){
+  const flags=[["confirm_free","Tôi đã kiểm tra Groq Console: tổ chức chứa khóa riêng đang ở gói Free."],["confirm_retention","Zero Data Retention cho inference đang bật; không gửi dữ liệu nội bộ."],["confirm_key","CARE_GROQ_API_KEY là khóa riêng của đúng tổ chức Free vừa kiểm tra."],["confirm_no_upgrade","Không nâng cấp gói hoặc thay đổi thanh toán trong thời gian xác nhận; tạm dừng trước khi đổi."]];
+  const checks=flags.map(([key,label])=>({key,input:el("input",{type:"checkbox",id:"v51-free-"+key}),label}));
+  const msg=el("p",{class:"hint",role:"status"}),activate=el("button",{class:"btn btn-primary",type:"button",text:"Xác nhận Groq Free trong 12 giờ",disabled:true});
+  const pause=el("button",{class:"btn btn-ghost",type:"button",text:"Tạm dừng API dùng chung"});
+  let changing=false;
+  const sync=()=>{activate.disabled=changing||!checks.every(x=>x.input.checked);pause.disabled=changing;};
+  checks.forEach(x=>x.input.addEventListener("change",sync));
+  async function change(action){if(changing||!canActivate())return;if(action==="ai_free_activate"&&!checks.every(x=>x.input.checked))return;
+   if(action==="ai_free_pause"&&!window.confirm("Tạm dừng gọi AI ở cả hai Preview?"))return;
+   changing=true;sync();msg.textContent="Đang xác minh…";
+   try{const payload=action==="ai_free_activate"?Object.fromEntries(checks.map(x=>[x.key,true])):{};
+    const r=await call(action,payload);if(!root.isConnected)return;
+    msg.textContent=r.status==="ACTIVATED"?"Đã lưu xác nhận Owner và cấu hình Free-only; chưa gọi suy luận.":r.status==="PAUSED"?"Đã tạm dừng API dùng chung.":"Chưa kích hoạt: "+blockedText(r);
+    checks.forEach(x=>x.input.checked=false);await load();
+   }catch(e){if(root.isConnected)msg.textContent=e.message;}finally{changing=false;sync();}
+  }
+  activate.addEventListener("click",()=>void change("ai_free_activate"));pause.addEventListener("click",()=>void change("ai_free_pause"));
+  root.append(fold(el,"Xác nhận tài khoản Free · Owner",el("div",{},el("p",{class:"note note-WARNING",text:"Groq không cung cấp tín hiệu Billing đáng tin cậy trong API suy luận. Cần xác nhận trạng thái thực tế từ Console. Hết 12 giờ hoặc đổi khóa thì chặn API; không giả lập Spend Limits."}),el("a",{href:"https://console.groq.com/settings/billing",target:"_blank",rel:"noopener noreferrer",text:"Mở Groq Console Billing"}),...checks.map(x=>el("label",{class:"ack",for:x.input.id},x.input,x.label)),activate,pause,msg)));
+ }
+ queueMicrotask(load);return root;
 }
 export function advisoryResult(el,r){
  if(r.status==="BLOCKED")return el("p",{class:"note note-WARNING",text:"Không gọi AI: "+blockedText(r)});
