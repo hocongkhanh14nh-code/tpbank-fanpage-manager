@@ -255,4 +255,32 @@ class V51(unittest.TestCase):
   expect(panel.get_by_role("button",name="Rà soát chữ trên ảnh / video")).to_be_disabled()
   self.assertFalse(any(b["action"]=="upload_original" for b in self.calls))
 
+
+ def test_scanned_pdf_ocr_real(self):
+  import base64
+  self.login()
+  # Real scanned PDF fixture: the only page content is an image XObject, no font/text layer.
+  jpg=base64.b64decode(self.page.evaluate("""async ()=>{
+   const c=document.createElement('canvas');c.width=1200;c.height=420;
+   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';x.font='bold 70px Arial';x.fillText('KIỂM TRA QR',80,130);x.font='50px Arial';x.fillText('Điều kiện áp dụng',80,250);
+   return c.toDataURL('image/jpeg',0.95).split(',')[1];
+  }"""))
+  content=b'q 600 0 0 210 0 0 cm /Im1 Do Q'
+  objects=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Count 1 /Kids [3 0 R] >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 210] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>',b'<< /Type /XObject /Subtype /Image /Width 1200 /Height 420 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+str(len(jpg)).encode()+b' >>\nstream\n'+jpg+b'\nendstream',b'<< /Length '+str(len(content)).encode()+b' >>\nstream\n'+content+b'\nendstream']
+  out=bytearray(b'%PDF-1.4\n');offsets=[]
+  for i,obj in enumerate(objects,1):
+   offsets.append(len(out));out+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+  xref=len(out);out+=b'xref\n0 '+str(len(objects)+1).encode()+b'\n0000000000 65535 f \n'
+  for off in offsets:out+=f'{off:010d} 00000 n \n'.encode()
+  out+=b'trailer\n<< /Size '+str(len(objects)+1).encode()+b' /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n'
+  data=base64.b64encode(out).decode()
+  result=self.page.evaluate("""async data=>{
+   const {extractKbText}=await import('/v51-kb-extract.js');
+   const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'scan.pdf',{type:'application/pdf'});
+   let rejected=false;try{await extractKbText(file);}catch{rejected=true;}
+   return {rejected,text:await extractKbText(file,{ocrPdf:true})};
+  }""",data)
+  self.assertTrue(result["rejected"]);self.assertIn("[Trang 1]",result["text"]);self.assertIn("QR",result["text"]);self.assertIn("áp dụng",result["text"].lower())
+  self.assertFalse(any(b["action"] in ("kb_upload","ai_marketing_review","ai_kb_answer") for b in self.calls))
+
 if __name__=="__main__":unittest.main(verbosity=2)
