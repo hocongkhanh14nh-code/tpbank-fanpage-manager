@@ -63,13 +63,15 @@ Deno.serve(async(req)=>{
   if(!a.ok)return reply(401,{error:"Phiên không hợp lệ."});const user=await a.json(),uid=requireId(user.id);
   db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
   const [member]=await db`select role,is_active from fanpage.members where user_id=${uid}::uuid`;
-  if(!member?.is_active||!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
+  if(!member?.is_active)throw Error("FORBIDDEN");
   const b=await bodyOf(req);
   if(!b||typeof b.action!=="string")throw Error("INVALID");
-  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],lead_create:["source_id","product","priority","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],roster_batch:["rows","confirm"],rbo_members:[],rbo_my_queue:[],rbo_accept:["id","confirm"],rbo_finish:["id","confirm"],lead_create:["source_id","product","priority","handoff_verified","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
   if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
-  const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","lead_sources"].includes(b.action);
-  if(!read&&(member.role!=="owner"||b.confirm!==true))throw Error("FORBIDDEN");
+  const staffAction=["rbo_my_queue","rbo_accept","rbo_finish"].includes(b.action);
+  const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","lead_sources","rbo_members","rbo_my_queue"].includes(b.action);
+  if(!staffAction&&!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
+  if(!read&&(b.confirm!==true||(!staffAction&&member.role!=="owner")))throw Error("FORBIDDEN");
   let layoutResult:any=null;
   if(["doc_layout","doc_cell_save"].includes(b.action)){
    const [doc]=await db`select id,format,source_url,original_sha,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;
@@ -105,18 +107,55 @@ Deno.serve(async(req)=>{
   }
   const result=await db.begin(async(tx)=>{
    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${uid}::uuid for share`;
-   if(!actor?.is_active||!["owner","admin"].includes(actor.role)||(!read&&actor.role!=="owner"))throw Error("FORBIDDEN");
+   if(!actor?.is_active||(!staffAction&&(!["owner","admin"].includes(actor.role)||(!read&&actor.role!=="owner"))))throw Error("FORBIDDEN");
    const [c]=await tx`select live_enabled,cross_sell,learning,verify_online,cap_vnd from fanpage_care_v1.controls where id for update`;
    if(!c||c.live_enabled!==false)throw Error("LOCKED");
    const audit=async(action:string,id:string|null,reason:string)=>{await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values(${action},${uid}::uuid,${id}::uuid,${reason})`;};
-   const roster=async()=>await tx`select r.*, (select count(*)::int from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id and s.consent_status='consented' and s.status not in ('closed','not_interested','converted') where l.assigned_rbo=r.id and l.state in ('assigned','accepted')) as load from fanpage_care_v1.rbo_roster r order by r.staff_code limit 100`;
+   const roster=async()=>await tx`select r.*,exists(select 1 from fanpage.members m where m.user_id=r.member_user_id and m.is_active) as member_active, (select count(*)::int from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id and s.consent_status='consented' and s.status not in ('closed','not_interested','converted') where l.assigned_rbo=r.id and l.state in ('assigned','accepted')) as load from fanpage_care_v1.rbo_roster r order by r.staff_code limit 100`;
+   if(staffAction){
+    const [staff]=await tx`select id,staff_code from fanpage_care_v1.rbo_roster where member_user_id=${uid}::uuid for share`;
+    if(!staff)throw Error("FORBIDDEN");
+    if(b.action==="rbo_my_queue"){
+     const rows=await tx`select l.id,l.product,l.priority,l.state,l.follow_up_at,l.accepted_at from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id where l.assigned_rbo=${staff.id}::uuid and l.handoff_verified_at is not null and s.consent_status='consented' and s.status in ('new','contacting','qualified') and l.state in ('assigned','accepted') order by case l.priority when 'HOT' then 1 when 'WARM' then 2 when 'COLD' then 3 else 0 end,l.follow_up_at nulls last limit 100`;
+     return {staff_code:staff.staff_code,rows,preview_only:true};
+    }
+    const [lead]=await tx`select l.id,l.state from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id where l.id=${requireId(b.id)}::uuid and l.assigned_rbo=${staff.id}::uuid and l.handoff_verified_at is not null and s.consent_status='consented' and s.status in ('new','contacting','qualified') for update of l for share of s`;
+    if(!lead||lead.state!==(b.action==="rbo_accept"?"assigned":"accepted"))throw Error("LOCKED");
+    if(b.action==="rbo_accept")await tx`update fanpage_care_v1.lead_reviews set state='accepted',accepted_at=now(),updated_at=now() where id=${lead.id}::uuid`;
+    else await tx`update fanpage_care_v1.lead_reviews set state='closed',updated_at=now() where id=${lead.id}::uuid`;
+    await audit(b.action,lead.id,"authenticated_rbo_preview_no_conversion");return {ok:true,preview_only:true};
+   }
+   if(b.action==="rbo_members"){
+    if(actor.role!=="owner")throw Error("FORBIDDEN");
+    const rows=await tx`select user_id as id,display_name,role from fanpage.members where is_active order by display_name nulls last,user_id limit 100`;
+    return {rows};
+   }
+   if(b.action==="roster_batch"){
+    if(!Array.isArray(b.rows)||!b.rows.length||b.rows.length>30)throw Error("INVALID");
+    const codes=new Set(),members=new Set();
+    for(const r of b.rows){
+     if(!r||Object.keys(r).some(k=>!["staff_code","specialty","capacity","available","member_user_id"].includes(k))||typeof r.staff_code!=="string"||!/^[A-Z][A-Z0-9_-]{1,19}$/.test(r.staff_code)||codes.has(r.staff_code)||!Array.isArray(r.specialty)||!r.specialty.length||r.specialty.length>8||!r.specialty.every((x:string)=>PRODUCTS.includes(x))||!Number.isInteger(r.capacity)||r.capacity<1||r.capacity>50||typeof r.available!=="boolean"||!uuid.test(r.member_user_id||"")||members.has(r.member_user_id))throw Error("INVALID");
+     codes.add(r.staff_code);members.add(r.member_user_id);
+     const [m]=await tx`select user_id from fanpage.members where user_id=${r.member_user_id}::uuid and is_active for share`;
+     if(!m)throw Error("LOCKED");
+     const [old]=await tx`select id,member_user_id from fanpage_care_v1.rbo_roster where staff_code=${r.staff_code} for update`;
+     if(old&&old.member_user_id&&old.member_user_id!==r.member_user_id)throw Error("LOCKED");
+     const [duplicate]=await tx`select id from fanpage_care_v1.rbo_roster where member_user_id=${r.member_user_id}::uuid and staff_code<>${r.staff_code}`;
+     if(duplicate)throw Error("DUPLICATE");
+    }
+    for(const r of b.rows){
+     const [saved]=await tx`insert into fanpage_care_v1.rbo_roster(staff_code,specialty,capacity,available,member_user_id) values(${r.staff_code},${tx.array([...new Set(r.specialty)])}::text[],${r.capacity},${r.available},${r.member_user_id}::uuid) on conflict(staff_code) do update set specialty=excluded.specialty,capacity=excluded.capacity,available=excluded.available,member_user_id=excluded.member_user_id,updated_at=now() returning id`;
+     await audit("rbo_roster_saved",saved.id,"owner_batch_authenticated_roster");
+    }
+    return {saved:b.rows.length};
+   }
    if(b.action==="overview"){
     const docs=await tx`select id,name,format,source_url,category,text_sha,original_sha,valid_from::text,valid_until::text,status,created_at from fanpage_care_v1.documents order by created_at desc limit 100`;
     const policies=await tx`select p.id,p.document_id,p.category,p.exact_text,p.scope,p.valid_from::text,p.valid_until::text,p.content_hash,p.status,d.name as document_name,d.status as document_status from fanpage_care_v1.policy_cards p join fanpage_care_v1.documents d on d.id=p.document_id order by p.created_at desc limit 100`;
-    const leads=await tx`select l.id,l.product,l.priority,l.suggested_rbo,l.assigned_rbo,l.state,l.follow_up_at,l.updated_at,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l left join fanpage.leads s on s.id=l.source_lead_id order by l.created_at desc limit 100`;
+    const leads=await tx`select l.id,l.product,l.priority,l.suggested_rbo,l.assigned_rbo,l.state,l.follow_up_at,l.updated_at,l.handoff_verified_at,l.accepted_at,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l left join fanpage.leads s on s.id=l.source_lead_id order by l.created_at desc limit 100`;
     const proposals=await tx`select l.id,l.category,l.reason_code,l.status,l.proposed_at,k.question from fanpage_care_v1.learning_proposals l left join fanpage_care_v1.knowledge k on k.id=l.source_id order by l.proposed_at desc limit 100`;
     const quality=await tx`select * from fanpage_care_v1.quality_daily order by day_vn desc limit 14`;
-    const sourceChecks=await tx`select day_vn::text,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc limit 7`;
+    const sourceChecks=await tx`select day_vn::text,source_id,state,http_status,checked_at from fanpage_care_v1.source_checks order by day_vn desc,source_id limit 35`;
     const [webhook]=await tx`select verified_at from fanpage_preview_v37.webhook_checks where id=true`;
     const legacy=await tx`select channel,state,count(*)::int n from fanpage_preview_v40.dispatches group by channel,state order by channel,state`;
     const [budget]=await tx`select coalesce(spent_vnd,0) as spent,coalesce(reserved_vnd,0) as reserved from fanpage_care_v1.monthly_budget where month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
@@ -206,18 +245,18 @@ Deno.serve(async(req)=>{
     await audit("rbo_roster_saved",row.id,"owner_preview_roster");return {id:row.id};
    }
    if(b.action==="lead_create"){
-    if(!PRODUCTS.includes(b.product)||!["HOT","WARM","COLD","SERVICE"].includes(b.priority)||(b.product==="service")!==(b.priority==="SERVICE"))throw Error("INVALID");
+    if(b.handoff_verified!==true||!PRODUCTS.includes(b.product)||!["HOT","WARM","COLD","SERVICE"].includes(b.priority)||(b.product==="service")!==(b.priority==="SERVICE"))throw Error("INVALID");
     const [s]=await tx`select id from fanpage.leads where id=${requireId(b.source_id)}::uuid and consent_status='consented' and status in ('new','contacting','qualified') for share`;
     if(!s)throw Error("LOCKED");
-    const suggested=recommendRbo(b.product,await roster());
-    const [row]=await tx`insert into fanpage_care_v1.lead_reviews(source_lead_id,product,priority,suggested_rbo,created_by) values(${s.id}::uuid,${b.product},${b.priority},${suggested}::uuid,${uid}::uuid) on conflict do nothing returning id`;
+    const suggested=recommendRbo(b.product,(await roster()).filter(r=>r.member_active));
+    const [row]=await tx`insert into fanpage_care_v1.lead_reviews(source_lead_id,product,priority,suggested_rbo,created_by,handoff_verified_by,handoff_verified_at) values(${s.id}::uuid,${b.product},${b.priority},${suggested}::uuid,${uid}::uuid,${uid}::uuid,now()) on conflict do nothing returning id`;
     if(!row)throw Error("DUPLICATE");await audit("lead_review_created",row.id,"consented_source_preview_only");return {id:row.id,suggested};
    }
    if(b.action==="lead_assign"){
     const [l]=await tx`select l.*,s.consent_status,s.status as source_status from fanpage_care_v1.lead_reviews l join fanpage.leads s on s.id=l.source_lead_id where l.id=${requireId(b.id)}::uuid for update of l for share of s`;
-    if(!l||l.consent_status!=="consented"||!["new","contacting","qualified"].includes(l.source_status)||!["pending","assigned"].includes(l.state))throw Error("LOCKED");
+    if(!l||!l.handoff_verified_at||l.consent_status!=="consented"||!["new","contacting","qualified"].includes(l.source_status)||!["pending","assigned"].includes(l.state))throw Error("LOCKED");
     const r=(await roster()).find(x=>x.id===requireId(b.rbo_id));
-    if(!r||!r.available||!r.specialty.includes(l.product)||Number(r.load)-(l.assigned_rbo===r.id?1:0)>=r.capacity||typeof b.follow_up_at!=="string"||!Number.isFinite(Date.parse(b.follow_up_at))||Date.parse(b.follow_up_at)<=Date.now()||Date.parse(b.follow_up_at)>Date.now()+90*86400000)throw Error("INVALID");
+    if(!r||!r.member_active||!r.available||!r.specialty.includes(l.product)||Number(r.load)-(l.assigned_rbo===r.id?1:0)>=r.capacity||typeof b.follow_up_at!=="string"||!Number.isFinite(Date.parse(b.follow_up_at))||Date.parse(b.follow_up_at)<=Date.now()||Date.parse(b.follow_up_at)>Date.now()+90*86400000)throw Error("INVALID");
     await tx`update fanpage_care_v1.lead_reviews set assigned_rbo=${r.id}::uuid,state='assigned',follow_up_at=${b.follow_up_at}::timestamptz,updated_at=now() where id=${l.id}::uuid`;
     await audit("lead_assignment_preview",l.id,"owner_override_or_suggestion_no_customer_send");return {ok:true};
    }
