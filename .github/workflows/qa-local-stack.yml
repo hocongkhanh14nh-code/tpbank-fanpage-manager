@@ -1,0 +1,61 @@
+name: Production branch QA — isolated local-stack E2E
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'tests/e2e/**'
+      - '.github/workflows/qa-local-stack.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-local-stack
+  cancel-in-progress: true
+jobs:
+  local-e2e:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check out pinned V5.2 QA implementation (not deployed Production)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 'f355cf40a87784ca7595d105d18a462f89b31da9'
+          path: qa-source
+          persist-credentials: false
+      - name: Verify current main image policy and JavaScript syntax
+        run: |
+          node --input-type=module --check < media-v39.js
+          node tests/media_v39.mjs
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '2.39.2'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: '2.5.6'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser and PostgreSQL client
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Start disposable Supabase, never link a hosted project
+        run: |
+          mkdir -p "$RUNNER_TEMP/fanpage-qa-db"
+          cd "$RUNNER_TEMP/fanpage-qa-db"
+          supabase init
+          supabase start -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/qa-supabase-start.log" 2>&1 || { tail -50 "$RUNNER_TEMP/qa-supabase-start.log"; exit 1; }
+      - name: Real Auth / browser / Storage / Edge / PostgreSQL E2E
+        env:
+          QA_SUPABASE_DIR: ${{ runner.temp }}/fanpage-qa-db
+          QA_SOURCE_ROOT: ${{ github.workspace }}/qa-source
+        run: python tests/e2e/local_stack.py
+      - name: Tear down local stack
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/fanpage-qa-db/supabase" ]; then cd "$RUNNER_TEMP/fanpage-qa-db" && supabase stop --no-backup; fi
