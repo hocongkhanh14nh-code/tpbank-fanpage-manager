@@ -34,4 +34,4 @@ jobs:
           node --experimental-strip-types --check customer-service-v1/backend/meta-test/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/knowledge/index.ts
-          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs
+          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs
