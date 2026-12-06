@@ -1,7 +1,7 @@
 import {CONFIG} from '../config.js';
 import {getSession,requireSession,clearSession,login} from './preview-auth.mjs';
 import {extractKbText} from './office-extract.mjs';
-import {requiresStructuredReview} from './pdf-layout.mjs';
+import {requiresStructuredReview,cellEvidence} from './pdf-layout.mjs';
 import {PRODUCTS,POLICIES,safeText,officialUrl,validDay} from './operations-policy.mjs';
 const $=id=>document.getElementById(id),node=(tag,text='',cls)=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
 const cat={product:'Sản phẩm',faq:'FAQ',service:'Dịch vụ',loan_rate:'Lãi suất cho vay',loan_duration:'Thời hạn vay',deposit_rate:'Lãi suất tiền gửi',promo_rate:'Ưu đãi lãi suất',installment:'Trả góp',fee:'Phí'};
@@ -130,8 +130,25 @@ function addLayoutReview(a,doc){
     sc.append(canvas);output.append(title,sc);
     const details=node('details'),summary=node('summary','Xem vị trí từng dòng và ô (đơn vị pt)'),pre=node('pre');
     pre.textContent=p.rows.map(r=>'Y='+r.y+' | '+r.cells.map(c=>'X='+c.x+': '+c.text).join('  |  ')).join('\n');details.append(summary,pre);output.append(details);
+    if(owner&&doc.status==='pending')addCellReview(output,doc,p);
    }
    notice('Đã đọc tọa độ nguồn thật, không gửi AI. Chưa duyệt bảng.');
   }catch(e){output.replaceChildren(node('p',e instanceof Error?e.message:'Không đọc được cấu trúc PDF.','import-result'));}finally{b.disabled=false;}
  }));a.append(b,output);
+}
+
+function addCellReview(output,doc,page){
+ const panel=node('details'),summary=node('summary','Ghi nhận một ô lãi suất · Trang '+page.page);panel.append(summary,node('p','Chọn đúng mảnh số, tiêu đề dòng, tiêu đề cột và điều kiện trên cùng trang; có thể chọn nhiều mảnh nhãn. Chỉ ghi nhận bằng chứng, không phê duyệt.','hint'));
+ const field=(label,multi,filter)=>{const wrap=node('label',label),pick=node('select');pick.multiple=multi;pick.size=multi?4:1;pick.setAttribute('aria-label',label);if(!multi){const blank=node('option','Chọn giá trị');blank.value='';pick.append(blank);}page.fragments.forEach((f,i)=>{if(!filter(f))return;const o=node('option',f.text+' · X '+f.x+' / Y '+f.y);o.value=String(i);pick.append(o);});wrap.append(pick);panel.append(wrap);return pick;};
+ const value=field('Ô số liệu (%/năm)',false,f=>/^\d{1,2}(?:[.,]\d{1,4})?\s*%?$/.test(f.text.trim())),row=field('Tiêu đề dòng',true,()=>true),column=field('Tiêu đề cột / sản phẩm',true,()=>true),conditions=field('Điều kiện / chú thích và phạm vi',true,()=>true);
+ const result=node('p','','import-result');result.setAttribute('role','status');
+ const read=()=>({value:value.value===''?-1:Number(value.value),row:[...row.selectedOptions].map(o=>Number(o.value)),column:[...column.selectedOptions].map(o=>Number(o.value)),conditions:[...conditions.selectedOptions].map(o=>Number(o.value))});
+ const save=btn('Lưu bằng chứng ô chờ xác minh',()=>run(async()=>{
+  const selection=read(),e=cellEvidence(page,selection);if(!e){result.textContent='Chọn một ô số, tiêu đề dòng/cột và điều kiện không trùng nhau.';return;}
+  if(!confirm('Xác nhận đã đối chiếu đúng mảnh văn bản trên PDF gốc? Chỉ lưu bằng chứng chờ xác minh hiệu lực.'))return;
+  save.disabled=true;result.textContent='Đang kiểm tra lại mã băm và lưu...';
+  try{const r=await api('doc_cell_save',{id:doc.id,original_sha:doc.original_sha,page:page.page,selection,confirm:true});if(r.review_state!=='pending_source'||!r.id)throw Error('Chưa xác nhận được bản ghi.');result.textContent=(r.reused?'Bằng chứng đã tồn tại':'Đã lưu bằng chứng')+' · Chờ xác minh nguồn, chưa dùng để tư vấn.';}catch(err){result.textContent=err instanceof Error?err.message:'Không lưu được.';}finally{save.disabled=false;}
+ }));
+ const list=node('div');const load=btn('Xem bằng chứng đã lưu',()=>run(async()=>{list.replaceChildren(node('p','Đang tải...'));try{const r=await api('doc_cell_list',{id:doc.id});list.replaceChildren();const rows=(r.rows||[]).filter(x=>x.page_no===page.page);if(!rows.length)list.append(node('p','Chưa có bằng chứng trên trang này.'));for(const x of rows){const e=x.evidence,a=record(e.value.text,'Chờ xác minh hiệu lực nguồn · Trang '+x.page_no);a.append(node('p','Dòng: '+e.row.map(f=>f.text).join(' / ')),node('p','Cột: '+e.column.map(f=>f.text).join(' / ')),node('p','Điều kiện: '+e.conditions.map(f=>f.text).join(' / ')));list.append(a);}}catch(err){list.replaceChildren(node('p',err instanceof Error?err.message:'Không đọc được bằng chứng.'));}}));
+ panel.append(save,result,load,list);output.append(panel);
 }
