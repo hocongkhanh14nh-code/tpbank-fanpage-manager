@@ -1,4 +1,5 @@
-import {MAX_FILE,MAX_BATCH,UUID,validAsset,formatOf,destinationFor,retryable,normalizedAssets} from "./media-v39-policy.js";
+import {MAX_FILE,MAX_BATCH,UUID,formatOf,destinationFor,retryable,normalizedAssets} from "./media-v39-policy.js";
+import {validAsset} from "./preview-media-policy.js";
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function retryMedia(task,attempts=3){
  let last;
