@@ -1,5 +1,5 @@
 // Read-only reconciliation. Never interpret planned_at or an empty Metricool calendar as Meta confirmation.
-export function schedulePanel({el,item,call,preflightCall}){
+export function schedulePanel({el,item,call,preflightCall,live=false}){
  const box=el("section",{class:"workspace-card",id:"publishing-v43"},el("h3",{text:"Trạng thái xuất bản Facebook"}));
  const result=el("p",{class:"hint",role:"status",text:"Chưa đối soát Meta. Thời gian dự kiến chỉ nằm trong PWA."});
  const button=el("button",{class:"btn btn-primary",type:"button",text:"Đối soát lịch Facebook",onclick:async()=>{
@@ -12,7 +12,7 @@ export function schedulePanel({el,item,call,preflightCall}){
   }catch(e){result.textContent="Chưa đối soát được: "+e.message;}
   finally{button.disabled=false;}
  }});
- box.append(el("p",{class:"hint",text:"Đã duyệt ≠ đã hẹn giờ. Chưa có chức năng gửi lịch tự động được nghiệm thu."}),button,result,el("a",{href:"https://business.facebook.com/latest/planner",target:"_blank",rel:"noopener noreferrer",text:"Mở lịch Meta Business Suite"}));
+ box.append(el("p",{class:"hint",text:live?"Đã duyệt ≠ đã hẹn giờ. Xem giao dịch V4.5 để biết Meta đã xác nhận hay chưa.":"Đã duyệt ≠ đã hẹn giờ. Preview không gửi bài thật."}),button,result,el("a",{href:"https://business.facebook.com/latest/planner",target:"_blank",rel:"noopener noreferrer",text:"Mở lịch Meta Business Suite"}));
  if(preflightCall&&item.status==="approved"){
   const out=el("div",{id:"publish-preflight-status",class:"note note-NONE",role:"status",text:"Chưa kiểm tra nội dung, ảnh gốc và quyền đặt lịch."});
   const messages={NOT_APPROVED:"Bài chưa đủ phê duyệt",ALREADY_LINKED:"Bài đã có liên kết xuất bản",STALE:"Bài đã thay đổi — tải lại",SCHEDULE_WINDOW:"Ngày giờ ngoài phạm vi đặt lịch",META_PERMISSION:"Thiếu quyền Meta",INVALID_MESSAGE:"Nội dung không hợp lệ",INVALID_IMAGES:"Ảnh thiếu hoặc liên kết sai",STORAGE_UNVERIFIED:"Kho ảnh chưa xác minh",IMAGE_MISSING_OR_TOO_LARGE:"Ảnh không tồn tại hoặc vượt 8 MiB",IMAGE_UNVERIFIED:"Không đọc được ảnh gốc",IMAGE_HASH_MISMATCH:"Ảnh gốc không khớp mã kiểm tra",META_UNVERIFIED:"Chưa đọc đầy đủ lịch Meta",META_COLLISION:"Meta đã có bài cùng nội dung hoặc cùng giờ"};
