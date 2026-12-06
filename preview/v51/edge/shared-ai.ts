@@ -35,12 +35,12 @@ export async function handleSharedAi(db:any,uid:string,b:any){
   }else{
    if(typeof b.query!=="string"||!b.query.trim()||b.query.length>300)throw Error("INVALID");
    const day=vnToday();
-   const docs=await tx`SELECT id,name,version,source,classification,content AS text,approved,active,archived,valid_from::text,valid_until::text FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date`;
+   const docs=await tx`SELECT id,name,version,source,sha256,classification,content AS text,approved,active,archived,valid_from::text,valid_until::text FROM fanpage_v51_preview.documents WHERE owner_id=${uid}::uuid AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date`;
    const hits=retrieve(docs.map((d:any)=>({...d,validFrom:d.valid_from,validUntil:d.valid_until})),b.query,day);
    if(hits.status!=="review_evidence"||!hits.hits.length)return {kind:"no_evidence",reason:hits.status};
    const h=hits.hits[0],excerpt=hits.hits.filter((x:any)=>x.id===h.id).map((x:any)=>x.excerpt).join("\n").slice(0,3000);
    input={query:b.query,excerpt};request=answerRequest(b.query,excerpt);if(!request)return {kind:"unsafe"};
-   source={id:h.id,name:h.name,version:h.version,url:h.source};purpose="kb_answer";
+   source={id:h.id,name:h.name,version:h.version,url:h.source,sha256:docs.find((d:any)=>d.id===h.id)?.sha256};purpose="kb_answer";
   }
   const jobKey=await hash(JSON.stringify([purpose,itemId,version,source,input,vnToday()]));
   const [existing]=await tx`SELECT request_id,state,result,ceiling_vnd FROM fanpage_v51_preview.shared_ai_jobs WHERE owner_id=${uid}::uuid AND job_key=${jobKey}`;
@@ -68,10 +68,22 @@ export async function handleSharedAi(db:any,uid:string,b:any){
   await db.begin(async(tx:any)=>{await tx`SELECT fanpage_care_v1.settle_cost(${prepared.requestId}::uuid,NULL,false)`;await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='uncertain',finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;});
   return {status:"UNCERTAIN",called:true,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
  }
- await db.begin(async(tx:any)=>{
+ const stillCurrent=await db.begin(async(tx:any)=>{
   // Hold full reserve until independently reconciled provider billing, even after success.
   await tx`SELECT fanpage_care_v1.settle_cost(${prepared.requestId}::uuid,NULL,false)`;
+  const [member]=await tx`SELECT is_active,role FROM fanpage.members WHERE user_id=${uid}::uuid`;
+  let current=!!member?.is_active&&["owner","admin"].includes(member.role);
+  if(prepared.purpose==="marketing_review"){
+   const [item]=await tx`SELECT updated_at FROM fanpage_v51_preview.items WHERE id=(SELECT item_id FROM fanpage_v51_preview.shared_ai_jobs WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid) AND owner_id=${uid}::uuid FOR SHARE`;
+   current=current&&!!item&&new Date(item.updated_at).toISOString()===prepared.version;
+  }else{
+   const day=vnToday(),[doc]=await tx`SELECT id FROM fanpage_v51_preview.documents WHERE id=${prepared.source.id}::uuid AND owner_id=${uid}::uuid AND version=${prepared.source.version} AND sha256=${prepared.source.sha256} AND classification='public' AND approved AND active AND NOT archived AND valid_from<=${day}::date AND valid_until>=${day}::date FOR SHARE`;
+   current=current&&!!doc;
+  }
+  if(!current){await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='uncertain',finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;return false;}
   await tx`UPDATE fanpage_v51_preview.shared_ai_jobs SET state='complete',result=${JSON.stringify(result)}::jsonb,finished_at=clock_timestamp() WHERE request_id=${prepared.requestId}::uuid AND owner_id=${uid}::uuid AND state='reserved'`;
+  return true;
  });
+ if(!stillCurrent)return {status:"STALE",called:true,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
  return {status:"UNVERIFIED",called:true,result,request_id:prepared.requestId,reserved_vnd:prepared.ceiling,review_required:true};
 }
