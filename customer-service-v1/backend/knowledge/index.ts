@@ -28,9 +28,9 @@ Deno.serve(async(req)=>{
  const authorization=req.headers.get("authorization")||"";
  if(!/^Bearer\s+\S+$/i.test(authorization)||!url||!key||!dbUrl)return reply(401,{error:"Cần đăng nhập."});
  try{
-  const raw=await req.text();if(raw.length>500)return reply(413,{error:"Yêu cầu quá lớn."});
+  const raw=await req.text();if(raw.length>3000)return reply(413,{error:"Yêu cầu quá lớn."});
   let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
-  if(!body||!["list","propose"].includes(body.action)||Object.keys(body).some(k=>!["action","source"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
+  if(!body||!["list","propose","approve","reject","revoke","retrieve"].includes(body.action)||Object.keys(body).some(k=>!["action","source","id","hash","validUntil","confirm","query"].includes(k)))return reply(400,{error:"Hành động không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
@@ -40,6 +40,50 @@ Deno.serve(async(req)=>{
   if(body.action==="list"){
    const rows=await db`SELECT id,version,category,question,answer,source_url,source_hash,status,valid_from,valid_until,created_at FROM fanpage_care_v1.knowledge WHERE visibility='public' ORDER BY created_at DESC LIMIT 50`;
    return reply(200,{sources:sources.map(s=>({id:s.id,url:s.url,question:s.question})),rows});
+  }
+
+  if(body.action==="retrieve"){
+   if(typeof body.query!=="string"||body.query.length>200||!body.query.trim())return reply(400,{error:"Câu hỏi không hợp lệ."});
+   // Only public, reviewed, current knowledge; no model call or persistence of query.
+   const rows=await db`SELECT id,version,category,question,answer,source_url,valid_until,ts_rank(to_tsvector('simple',question||' '||answer),plainto_tsquery('simple',${body.query})) AS score FROM fanpage_care_v1.knowledge WHERE visibility='public' AND status='approved' AND valid_from<=now() AND valid_until>now() AND scope->>'conditions_verified'='true' AND scope->>'general'='true' AND category IN ('faq','product','service') AND to_tsvector('simple',question||' '||answer) @@ plainto_tsquery('simple',${body.query}) ORDER BY score DESC LIMIT 5`;
+   return reply(200,{rows,mode:"lexical_only",sent:false});
+  }
+  if(["approve","reject","revoke"].includes(body.action)){
+   if(!uuid.test(body.id||"")||!(/^[a-f0-9]{64}$/).test(body.hash||"")||body.confirm!==true)return reply(400,{error:"Cần xác nhận đúng phiên bản."});
+   const [candidate]=await db`SELECT id,source_url,source_hash,status,category FROM fanpage_care_v1.knowledge WHERE id=${body.id}::uuid AND visibility='public'`;
+   if(!candidate||candidate.source_hash!==body.hash)return reply(409,{error:"Phiên bản đã thay đổi."});
+   let until="";
+   if(body.action==="approve"){
+    if(!["faq","product","service"].includes(candidate.category))return reply(409,{error:"Chính sách nhạy cảm cần quy trình kiểm duyệt chuyên biệt."});
+    if(typeof body.validUntil!=="string"||!Number.isFinite(Date.parse(body.validUntil))||Date.parse(body.validUntil)<=Date.now()||Date.parse(body.validUntil)>Date.now()+30*86400000)return reply(400,{error:"Chọn thời hạn hiệu lực trong 30 ngày tới."});
+    until=new Date(body.validUntil).toISOString();
+    if(await snapshot(candidate.source_url)!==body.hash)return reply(409,{error:"Nguồn đã thay đổi. Tạo đề xuất mới."});
+   }
+   const out=await db.begin(async(tx)=>{
+    const [actor]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid FOR SHARE`;
+    if(!actor?.is_active||!["owner","admin"].includes(actor.role))return "forbidden";
+    await tx`SELECT id FROM fanpage_care_v1.controls WHERE id FOR UPDATE`;
+    const [k]=await tx`SELECT * FROM fanpage_care_v1.knowledge WHERE id=${body.id}::uuid FOR UPDATE`;
+    if(!k||k.source_hash!==body.hash||k.visibility!=="public")return "stale";
+    if(body.action==="revoke"){
+      if(k.status!=="approved")return "stale";
+      await tx`UPDATE fanpage_care_v1.knowledge SET status='revoked' WHERE id=${k.id}::uuid`;
+    }else{
+      if(k.status!=="pending")return "stale";
+      if(body.action==="approve"){
+       const [newer]=await tx`SELECT id FROM fanpage_care_v1.knowledge WHERE family_id=${k.family_id}::uuid AND version>${k.version} LIMIT 1`;
+       if(newer||!["faq","product","service"].includes(k.category))return "stale";
+       await tx`UPDATE fanpage_care_v1.knowledge SET status='revoked' WHERE family_id=${k.family_id}::uuid AND status='approved'`;
+       await tx`UPDATE fanpage_care_v1.knowledge SET status='approved',approved_by=${user.id}::uuid,approved_at=now(),valid_from=now(),valid_until=${until}::timestamptz,scope=scope||'{"conditions_verified":true,"general":true,"provisional_dates":false,"review_required":false}'::jsonb WHERE id=${k.id}::uuid`;
+      }else await tx`UPDATE fanpage_care_v1.knowledge SET status='rejected' WHERE id=${k.id}::uuid`;
+      await tx`UPDATE fanpage_care_v1.learning_proposals SET status=${body.action==="approve"?"approved":"rejected"},reviewed_by=${user.id}::uuid,reviewed_at=now() WHERE source_id=${k.id}::uuid AND status='pending'`;
+    }
+    await tx`INSERT INTO fanpage_care_v1.audit(action,actor,entity,reason_code) VALUES (${"knowledge_"+body.action},${user.id}::uuid,${k.id}::uuid,'human_review')`;
+    return "ok";
+   });
+   if(out==="forbidden")return reply(403,{error:"Quyền đã thay đổi."});
+   if(out!=="ok")return reply(409,{error:"Trạng thái hoặc phiên bản đã thay đổi."});
+   return reply(200,{success:true,sent:false});
   }
   const source=sources.find(s=>s.id===body.source);
   if(!source)return reply(400,{error:"Nguồn chưa nằm trong danh mục."});
