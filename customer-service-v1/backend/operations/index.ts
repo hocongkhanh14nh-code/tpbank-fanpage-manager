@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {pageGeometry,requiresStructuredReview,sourceHashMatches} from "./pdf-layout.mjs";
+import {pageGeometry,requiresStructuredReview,sourceHashMatches,cellEvidence} from "./pdf-layout.mjs";
 import {PRODUCTS,POLICIES,safeText,validDay,officialUrl,recommendRbo,salesSuggestions,evidence} from "./operations-policy.mjs";
 const ORIGIN="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app",url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
@@ -66,18 +66,24 @@ Deno.serve(async(req)=>{
   if(!member?.is_active||!["owner","admin"].includes(member.role))throw Error("FORBIDDEN");
   const b=await bodyOf(req);
   if(!b||typeof b.action!=="string")throw Error("INVALID");
-  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],lead_create:["source_id","product","priority","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
+  const allowed:Record<string,string[]>={overview:[],doc_get:["id"],doc_layout:["id"],doc_cell_save:["id","original_sha","page","selection","confirm"],doc_cell_list:["id"],evidence:["query"],lead_sources:[],doc_official:["valid_until","confirm"],doc_upload:["name","format","source_url","category","valid_from","valid_until","content","original_sha","pdf_base64","confirm"],doc_review:["id","op","text_sha","confirm"],policy_create:["document_id","exact_text","scope","valid_from","valid_until","confirm"],policy_review:["id","content_hash","op","confirm"],roster_save:["staff_code","specialty","capacity","available","confirm"],lead_create:["source_id","product","priority","confirm"],lead_assign:["id","rbo_id","follow_up_at","confirm"],lead_close:["id","confirm"],report_refresh:["confirm"],proposal_reject:["id","confirm"]};
   if(!Object.hasOwn(allowed,b.action)||Object.keys(b).some(k=>k!=="action"&&!allowed[b.action].includes(k)))throw Error("INVALID");
-  const read=["overview","doc_get","doc_layout","evidence","lead_sources"].includes(b.action);
+  const read=["overview","doc_get","doc_layout","doc_cell_list","evidence","lead_sources"].includes(b.action);
   if(!read&&(member.role!=="owner"||b.confirm!==true))throw Error("FORBIDDEN");
   let layoutResult:any=null;
-  if(b.action==="doc_layout"){
+  if(["doc_layout","doc_cell_save"].includes(b.action)){
    const [doc]=await db`select id,format,source_url,original_sha,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;
    const [guard]=await db`select live_enabled from fanpage_care_v1.controls where id`;
    if(!doc||doc.format!=="pdf"||doc.source_url!==OFFICIAL_PDF||!["pending","approved"].includes(doc.status)||guard?.live_enabled!==false)throw Error("LOCKED");
    const source=await officialPdf(true);
    if(!sourceHashMatches(doc.original_sha,source.original))throw Error("SOURCE_CHANGED");
    layoutResult={id:doc.id,original_sha:source.original,pages:source.pages,source_date_conflict:true,review_only:true,external_ai_calls:0};
+   if(b.action==="doc_cell_save"){
+    if(!sourceHashMatches(b.original_sha,source.original)||!Number.isInteger(b.page))throw Error("SOURCE_CHANGED");
+    const page=source.pages.find(p=>p.page===b.page),selected=cellEvidence(page,b.selection);
+    if(!selected)throw Error("INVALID");
+    layoutResult={id:doc.id,original_sha:source.original,page_no:b.page,evidence:selected,evidence_hash:await hash(enc.encode(JSON.stringify(selected)))};
+   }
   }
   if(b.action==="doc_official"){
    const limit=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
@@ -123,6 +129,22 @@ Deno.serve(async(req)=>{
     const [doc]=await tx`select id,original_sha,source_url,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for share`;
     if(!doc||doc.source_url!==OFFICIAL_PDF||!["pending","approved"].includes(doc.status)||!sourceHashMatches(doc.original_sha,layoutResult?.original_sha))throw Error("SOURCE_CHANGED");
     return layoutResult;
+   }
+   if(b.action==="doc_cell_save"){
+    const [doc]=await tx`select id,category,original_sha,source_url,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid for share`;
+    if(!doc||doc.category!=="deposit_rate"||doc.source_url!==OFFICIAL_PDF||doc.status!=="pending"||!sourceHashMatches(doc.original_sha,layoutResult?.original_sha))throw Error("LOCKED");
+    const [existing]=await tx`select id from fanpage_care_v1.pdf_cell_reviews where document_id=${doc.id}::uuid and evidence_hash=${layoutResult.evidence_hash}`;
+    if(existing)return {id:existing.id,reused:true,review_state:"pending_source"};
+    const [count]=await tx`select count(*)::int n from fanpage_care_v1.pdf_cell_reviews where document_id=${doc.id}::uuid`;
+    if(count.n>=300)throw Error("LIMIT");
+    const [row]=await tx`insert into fanpage_care_v1.pdf_cell_reviews(document_id,original_sha,evidence_hash,page_no,evidence,reviewed_by) values(${doc.id}::uuid,${doc.original_sha},${layoutResult.evidence_hash},${layoutResult.page_no},${tx.json(layoutResult.evidence)},${uid}::uuid) returning id`;
+    await audit("pdf_cell_evidence_saved",row.id,"source_effective_date_unresolved");return {id:row.id,review_state:"pending_source"};
+   }
+   if(b.action==="doc_cell_list"){
+    const [doc]=await tx`select id,original_sha,status from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;
+    if(!doc||!["pending","approved"].includes(doc.status))throw Error("MISSING");
+    const rows=await tx`select id,page_no,evidence,review_state,created_at from fanpage_care_v1.pdf_cell_reviews where document_id=${doc.id}::uuid and original_sha=${doc.original_sha} order by created_at desc limit 300`;
+    return {rows,review_only:true};
    }
    if(b.action==="doc_get"){const [doc]=await tx`select id,name,content,text_sha,status,category,source_url,valid_from::text,valid_until::text from fanpage_care_v1.documents where id=${requireId(b.id)}::uuid`;if(!doc)throw Error("MISSING");return {doc};}
    if(b.action==="evidence"){
