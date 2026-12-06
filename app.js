@@ -10,6 +10,7 @@ import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 import {automationPanel} from "./auto-control.js";
 import {schedulePanel} from "./publishing-v43.js";
 import {publishingLab} from "./publish-qa-v44.js";
+import {livePublishing} from "./publish-live-v45.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets,validAsset} from "./media-v39-policy.js";
 
@@ -17,6 +18,8 @@ const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
+const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
+const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
 const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v44`;
 const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
@@ -497,7 +500,7 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
-  if(state.view==="care"){const target=document.getElementById("view-care");if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}const controls=automationPanel({el,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});if(role()!=="owner"){target.replaceChildren(controls);return;}await renderCare({el,target,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});if(state.view==="care"&&role()==="owner"&&["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin))target.prepend(publishingLab({el,call:(action,payload={})=>api(action,payload,PUBLISH_QA_URL)}));return;}
+  if(state.view==="care"){const target=document.getElementById("view-care");if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}const controls=automationPanel({el,call:(action,payload={})=>api(action,payload,CONTROL_FN_URL)});if(role()!=="owner"){target.replaceChildren(controls);return;}await renderCare({el,target,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});if(state.view==="care"&&role()==="owner"&&LIVE_ORIGIN)target.prepend(livePublishing({el,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL)}));if(state.view==="care"&&role()==="owner"&&["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin))target.prepend(publishingLab({el,call:(action,payload={})=>api(action,payload,PUBLISH_QA_URL)}));return;}
   if(state.view==="settings")return renderWorkspaceSettings();
 }
 async function openInReview(id) {
@@ -824,6 +827,7 @@ function renderDetail() {
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
+    role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onRefresh:()=>{void refresh();}}):null,
     role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
@@ -889,6 +893,8 @@ function renderActions(item, level, warningText = "") {
     const ownerOverride=canOwnerOverride();
     const ackBox=(level==="WARNING"||(ownerOverride&&level!=="PASS"))?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
     const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,ownerOverride?" Tôi đã xem tình trạng "+level+" và xác nhận quyết định duyệt. Ghi chú không bắt buộc.":` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
+    const autoBox=LIVE_ORIGIN&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&item.scheduled_at?el("input",{type:"checkbox",id:"auto-queue-v45"}):null;
+    const autoRow=autoBox?el("label",{class:"ack",for:"auto-queue-v45"},autoBox," Duyệt và tự đặt lịch Facebook thật theo giờ dự kiến. Cần bật xuất bản tự động ở Chăm sóc KH AI."):null;
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
@@ -904,14 +910,15 @@ function renderActions(item, level, warningText = "") {
     if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
     const ask = (decision) => {
       error.hidden = true;
-      const label = decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
+      const queue=decision==="approve"&&autoBox?.checked===true;
+      const label = queue?"Xác nhận duyệt và đưa bài này vào hàng đợi đặt lịch Facebook thật? Không gửi lại nếu Meta chưa xác nhận.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
       const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
       const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
-          toast(decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
+          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
+          toast(queue?"Đã duyệt và đưa vào hàng đợi. Chưa xác nhận lịch Meta.":decision === "approve" ? "Đã duyệt bài." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
         } catch (err) {
@@ -927,7 +934,7 @@ function renderActions(item, level, warningText = "") {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    box.append(ackRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    box.append(ackRow, autoRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
