@@ -2,7 +2,8 @@ export const MAX_FILE=8*1024*1024;
 export const MAX_BATCH=12;
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const HASH=/^[a-f0-9]{64}$/;
-export const ORIGINALS="fanpage-originals-v39";
+const V51_MEDIA=typeof location!=="undefined"&&location.origin==="https://deploy-preview-4--tpbank-ai-fanpage-manager.netlify.app";
+export const ORIGINALS=V51_MEDIA?"fanpage-v51-preview-media":"fanpage-originals-v39";
 export function normalizedAssets(value){
  for(let i=0;i<2&&typeof value==="string";i++){try{value=JSON.parse(value)}catch{return []}}
  return Array.isArray(value)?value:[];
@@ -27,7 +28,7 @@ export function formatOf(bytes){
 }
 export function validAsset(itemId,asset){
  if(!asset||asset.type!=="image"||typeof asset.path!=="string")return false;
- if(asset.bucket===ORIGINALS)return HASH.test(asset.sha256||"")&&new RegExp("^"+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path);
+ if(asset.bucket===ORIGINALS)return HASH.test(asset.sha256||"")&&(!V51_MEDIA||UUID.test(itemId))&&new RegExp("^"+(V51_MEDIA?itemId+"/":"")+asset.sha256+"\\.(png|jpg|webp)$").test(asset.path);
  return asset.bucket==="fanpage-draft-media"&&UUID.test(itemId)&&asset.path.startsWith(itemId+"/")&&/^[a-f0-9]{64}\.webp$/.test(asset.path.slice(itemId.length+1));
 }
 export function attachAsset(assets,asset){
