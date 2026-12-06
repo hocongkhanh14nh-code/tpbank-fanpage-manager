@@ -183,7 +183,10 @@ class TestWorkspace(unittest.TestCase):
         expect(self.page.locator("#view-dashboard h2").first).to_have_text("Tổng quan")
         expect(self.page.locator(".workspace-metric")).to_have_count(4)
     def tab(self,t):
-        self.page.locator("#tab-"+t).click()
+        if t in ("review","posts"):
+            self.page.locator("#tab-content").click()
+            self.page.locator("#filters [data-filter="+("pending_approval" if t=="review" else "published")+"]").click()
+        else:self.page.locator("#tab-"+t).click()
     def select(self,id):
         self.page.locator('#list [data-id="'+id+'"]').click()
     def tearDown(self):
@@ -202,6 +205,16 @@ class TestWorkspace(unittest.TestCase):
             for v in ["dashboard","content","review","calendar","media","posts","facebook","ai","settings","relaunch"]:
                 self.tab(v)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),w+1,v)
+    def test_unified_editorial_no_structural_null(self):
+        self.live_test=True;self.login()
+        expect(self.page.locator("#tab-review, #tab-posts, .release-strip, .topbar .env")).to_have_count(0)
+        self.tab("content");expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
+        self.page.locator("#filters [data-filter=pending_approval]").click()
+        expect(self.page.locator("#tab-content")).to_have_attribute("aria-selected","true")
+        expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
+        self.select("1")
+        self.assertEqual(self.page.locator("#view-review").evaluate("""root=>{const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;const bad=[];while(n=w.nextNode())if(/^(null|undefined)$/i.test(n.textContent.trim())&&n.parentElement.getClientRects().length)bad.push(n.textContent);return bad;}"""),[])
+        self.tab("posts");expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
     def test_owner_override_without_note(self):
         self.login();self.tab("review");expect(self.page.locator("#list .item")).to_have_count(3)
         for ix,id in enumerate(["1","2","5"]):
@@ -494,6 +507,7 @@ class TestWorkspace(unittest.TestCase):
         hero.get_by_role("button",name="Mở Content Studio",exact=True).click()
         self.select("3")
         detail=self.page.locator("#detail")
+        detail.locator(".editorial-info > summary").click()
         expect(detail.locator(".facts")).not_to_contain_text("null")
         expect(detail.locator(".facts")).not_to_contain_text("undefined")
         expect(detail.locator(".facts")).not_to_contain_text("Mục tiêu")

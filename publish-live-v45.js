@@ -23,5 +23,5 @@ export function livePublishing({el,call,item=null,onRefresh=()=>{},onOpen=null})
  }):[el("p",{class:"hint",text:gaps.length?"Chưa có giao dịch Meta cho các bài cảnh báo.":"Chưa có giao dịch xuất bản thật."})]));
  out.textContent="Chỉ ghi nhận đã hẹn giờ/đã đăng sau xác minh Meta. Hàng đợi không cần mở PWA. Dừng gửi không hủy lịch đã có.";
  }
- box.append(el("h3",{text:"V4.5 · Xuất bản tự động Facebook"}),out,action("Tải lại trạng thái",async()=>{await load();onRefresh();}),list);void run(load);return box;
+ box.append(el("h3",{text:"Xuất bản tự động Facebook"}),out,action("Tải lại trạng thái",async()=>{await load();onRefresh();}),list);void run(load);return box;
 }
