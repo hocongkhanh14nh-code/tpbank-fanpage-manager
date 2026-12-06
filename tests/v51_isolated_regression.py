@@ -30,6 +30,12 @@ class V51(unittest.TestCase):
   if a=="owner_permissions":return ok({"owner_override":False,"manage_reviewers":False})
   if a=="dashboard":return ok({"counts":{"pending_approval":0,"drafts":len(self.items),"approved":0,"published":0}})
   if a=="list_content":return ok({"items":[x for x in self.items if not b.get("status") or x["status"]==b["status"]]})
+  if a=="save_content":
+   item=next(x for x in self.items if x["id"]==b["id"])
+   self.assertEqual(b["expected_updated_at"],item["updated_at"])
+   item.update({"title":b["title"],"body":b["body"],"status":"draft","updated_at":iso(0)})
+   return ok({"item":item})
+
   if a=="skill_read":return ok({"version":"1.2","files":[]})
   if a=="ai_free_activate":
    self.assertEqual({k for k,v in b.items() if v is True},{"confirm_free","confirm_retention","confirm_key","confirm_no_upgrade"});return ok({"status":"ACTIVATED","called":False,"expires_at":iso(0)})
@@ -282,5 +288,44 @@ class V51(unittest.TestCase):
   }""",data)
   self.assertTrue(result["rejected"]);self.assertIn("[Trang 1]",result["text"]);self.assertIn("QR",result["text"]);self.assertIn("áp dụng",result["text"].lower())
   self.assertFalse(any(b["action"] in ("kb_upload","ai_marketing_review","ai_kb_answer") for b in self.calls))
+
+
+ def test_review_after_save_consent_is_revision_bound(self):
+  self.login();self.tab("content");self.page.locator('[data-id="'+IDS[1]+'"]').click()
+  self.page.locator('[data-action="edit-draft"]').click()
+  self.page.fill("#draft-title","QA version one")
+  self.page.locator("#detail summary",has_text="AI tự rà soát sau khi lưu").click()
+  flag=self.page.locator("#v51-review-after-save")
+  flag.check();self.page.fill("#draft-title","QA version two")
+  expect(flag).not_to_be_checked()
+  flag.check();self.page.locator('[data-action="save-draft"]').click()
+  slot=self.page.locator("#v51-auto-review-result")
+  expect(slot).to_contain_text("Không gọi AI")
+  calls=[b for b in self.calls if b["action"]=="ai_marketing_review"]
+  self.assertEqual(len(calls),1);self.assertEqual(calls[0]["expected_updated_at"],self.items[1]["updated_at"]);self.assertTrue(calls[0]["confirm_public"])
+  self.page.locator('[data-action="edit-draft"]').click();self.page.fill("#draft-title","QA version three")
+  self.page.locator('[data-action="save-draft"]').click()
+  expect(self.page.locator("#detail h2")).to_have_text("QA version three")
+  self.assertEqual(sum(b["action"]=="ai_marketing_review" for b in self.calls),1)
+  expect(self.page.locator("#v51-auto-review-result")).to_be_hidden()
+ def test_video_sample_ocr_real(self):
+  import base64,subprocess,tempfile,pathlib
+  self.login()
+  png=base64.b64decode(self.page.evaluate("""()=>{
+   const c=document.createElement('canvas');c.width=960;c.height=320;
+   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';x.font='bold 52px Arial';x.fillText('CAM KẾT DUYỆT 100%',30,130);
+   return c.toDataURL('image/png').split(',')[1];
+  }"""))
+  with tempfile.TemporaryDirectory() as t:
+   root=pathlib.Path(t);(root/"qa.png").write_bytes(png)
+   subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-loop","1","-i",str(root/"qa.png"),"-t","1.6","-r","10","-c:v","libvpx","-pix_fmt","yuv420p","-an",str(root/"qa.webm")],check=True,timeout=20)
+   data=base64.b64encode((root/"qa.webm").read_bytes()).decode()
+  rows=self.page.evaluate("""async data=>{
+   const {scanVideo}=await import('/v51-media-review.js');
+   return await scanVideo(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'qa.webm',{type:'video/webm'}));
+  }""",data)
+  self.assertEqual(len(rows),3)
+  self.assertTrue(all("100%" in x["text"] for x in rows),rows)
+  self.assertFalse(any(b["action"] in ("ai_marketing_review","ai_kb_answer","kb_upload") for b in self.calls))
 
 if __name__=="__main__":unittest.main(verbosity=2)
