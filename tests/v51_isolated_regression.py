@@ -94,4 +94,42 @@ class V51(unittest.TestCase):
   picker.set_input_files({"name":"invalid.json","mimeType":"application/json","buffer":b'{"version":1}'})
   expect(self.page.locator("#media-batch-hint")).to_contain_text("version=39")
   self.assertFalse(any(b["action"]=="upload_original" for b in self.calls))
+
+ def test_office_local_extraction_and_rejects(self):
+  import io,zipfile
+  self.login();self.tab("ai");root=self.page.locator("#v51-kb-server")
+  def makezip(parts):
+   out=io.BytesIO()
+   with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+    for name,body in parts.items():z.writestr(name,body)
+   return out.getvalue()
+  W='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  S='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  R='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  P='http://schemas.openxmlformats.org/package/2006/relationships'
+  word=makezip({"word/document.xml":f'<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>Thanh toán QR Việt Nam</w:t></w:r></w:p></w:body></w:document>'})
+  excel=makezip({"xl/workbook.xml":f'<workbook xmlns="{S}" xmlns:r="{R}"><sheets><sheet name="Bảng phí" r:id="rId1"/></sheets></workbook>',"xl/_rels/workbook.xml.rels":f'<Relationships xmlns="{P}"><Relationship Id="rId1" Type="{R}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',"xl/worksheets/sheet1.xml":f'<worksheet xmlns="{S}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Phí thử nghiệm</t></is></c><c r="B1"><f>2+3</f><v>5</v></c></row></sheetData></worksheet>'})
+  def extract(data,name):
+   return self.page.evaluate("""async ({data,name})=>{const {extractKbText}=await import('/v51-kb-extract.js');return await extractKbText(new File([new Uint8Array(data)],name));}""",{"data":list(data),"name":name})
+  self.assertEqual(extract(word,"qa.docx"),"Thanh toán QR Việt Nam")
+  result=extract(excel,"qa.xlsx")
+  self.assertIn("[Sheet: Bảng phí]",result);self.assertIn("A1: Phí thử nghiệm",result);self.assertIn("[Giá trị lưu sẵn của công thức] 5",result)
+  with self.assertRaises(Exception):extract(makezip({"word/document.xml":'<x/>',"../malicious":"abc"}),"bad.docx")
+  with self.assertRaises(Exception):extract(makezip({"word/document.xml":'<x/>',"word/vbaProject.bin":"abc"}),"bad.docx")
+  with self.assertRaises(Exception):extract(makezip({"word/document.xml":'<!DOCTYPE x [<!ENTITY test "hello">]><x>&test;</x>'}),"bad.docx")
+  with self.assertRaises(Exception):extract(b"not OOXML","bad.xlsx")
+  with self.assertRaises(Exception):extract(b"scan","bad.pdf")
+  root.get_by_label("Nguồn tài liệu",exact=True).fill("https://tpb.vn/")
+  root.get_by_label("Nhóm sản phẩm",exact=True).fill("QR")
+  root.get_by_label("Có hiệu lực từ",exact=True).fill((datetime.now(timezone.utc)-timedelta(days=2)).date().isoformat())
+  root.get_by_label("Hết hiệu lực",exact=True).fill((datetime.now(timezone.utc)+timedelta(days=10)).date().isoformat())
+  root.get_by_label("Phân loại tài liệu").select_option("public")
+  root.locator("#kb-v51-consent").check()
+  root.get_by_label("Chọn tệp TXT hoặc CSV, Word DOCX hoặc Excel XLSX").set_input_files({"name":"qa.docx","mimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","buffer":word})
+  root.get_by_role("button",name="Tải tài liệu vào kho Preview").click()
+  expect(root).to_contain_text("qa.docx · V1")
+  upload=next(b for b in self.calls if b["action"]=="kb_upload")
+  self.assertEqual(upload["content"],"Thanh toán QR Việt Nam");self.assertNotIn("base64",upload)
+
 if __name__=="__main__":unittest.main(verbosity=2)
