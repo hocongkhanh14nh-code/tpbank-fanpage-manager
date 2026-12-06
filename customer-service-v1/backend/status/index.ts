@@ -1,0 +1,39 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import postgres from "npm:postgres@3.4.7";
+const originAllowed="https://deploy-preview-5--tpbank-ai-fanpage-manager.netlify.app";
+const url=Deno.env.get("SUPABASE_URL")||"";
+const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
+const dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
+let db:ReturnType<typeof postgres>|undefined;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+Deno.serve(async(req)=>{
+ const origin=req.headers.get("origin")||"";
+ const cors={"Access-Control-Allow-Origin":origin===originAllowed?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
+ const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
+ if(origin!==originAllowed)return reply(403,{error:"Chỉ hỗ trợ Preview 5."});
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
+ if(req.method!=="POST")return reply(405,{error:"POST only"});
+ const authorization=req.headers.get("authorization")||"";
+ if(!/^Bearer\s+\S+$/i.test(authorization)||!url||!key||!dbUrl)return reply(401,{error:"Cần đăng nhập hoặc hệ thống chưa sẵn sàng."});
+ try{
+  const raw=await req.text();if(raw.length>500)return reply(413,{error:"Yêu cầu quá lớn."});
+  let body;try{body=JSON.parse(raw);}catch{return reply(400,{error:"Dữ liệu không hợp lệ."});}
+  if(!body||body.action!=="status"||Object.keys(body).length!==1)return reply(400,{error:"Chỉ cho phép đọc trạng thái."});
+  const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
+  if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
+  const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
+  db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
+  const result=await db.begin(async(tx)=>{
+   const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${user.id}::uuid`;
+   if(!m?.is_active||!["owner","admin"].includes(m.role))return null;
+   const [c]=await tx`SELECT live_enabled,external_data_authorized,messenger,comment,cross_sell,verify_online,learning,allow_fallback,cap_vnd,revision FROM fanpage_care_v1.controls WHERE id`;
+   if(!c)throw Error("missing controls");
+   const [b]=await tx`SELECT spent_vnd,reserved_vnd FROM fanpage_care_v1.monthly_budget WHERE month_start=date_trunc('month',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date`;
+   const [k]=await tx`SELECT count(*)::int total,count(*) FILTER(WHERE status='approved' AND visibility='public' AND valid_from<=now() AND valid_until>now())::int effective,count(*) FILTER(WHERE status='pending')::int pending FROM fanpage_care_v1.knowledge`;
+   const [p]=await tx`SELECT count(*)::int total,count(*) FILTER(WHERE enabled AND data_authorized AND price_valid_until>now())::int ready FROM fanpage_care_v1.providers`;
+   const [l]=await tx`SELECT count(*) FILTER(WHERE status='pending')::int pending FROM fanpage_care_v1.learning_proposals`;
+   return {mode:"isolated_read_only",controls:c,budget:{spent_vnd:b?.spent_vnd??"0",reserved_vnd:b?.reserved_vnd??"0"},knowledge:k,providers:p,learning:l,live_dispatch_integrated:false};
+  });
+  return result?reply(200,result):reply(403,{error:"Chỉ Owner hoặc Admin được xem."});
+ }catch{return reply(503,{error:"Chưa đọc được trạng thái backend."});}
+});
