@@ -1,0 +1,16 @@
+import {handoffEligibility,createHandoff} from "../metricool-handoff.js";
+import assert from "node:assert/strict";
+const item={id:"test",status:"approved",platform:"facebook",content_type:"post",approved_at:"2026-12-07T01:00:00Z",updated_at:"2026-12-07T01:00:00Z",scheduled_at:"2030-12-07T07:00:00Z",body:"Approved caption",title:"QR"};
+const assets=[{type:"image",bucket:"private",path:"a.png",sha256:"a".repeat(64),label:"a.png"}];
+assert.equal(handoffEligibility(item,{items:[]},assets,0),"");
+assert.notEqual(handoffEligibility({...item,status:"draft"},{items:[]},assets,0),"");
+assert.notEqual(handoffEligibility(item,{items:[{content_id:"test",state:"scheduled"}]},assets,0),"");
+assert.notEqual(handoffEligibility(item,{items:[{content_id:"test",state:"uncertain"}]},assets,0),"");
+assert.notEqual(handoffEligibility(item,null,assets,0),"");
+assert.notEqual(handoffEligibility(item,{items:[]},[],0),"");
+assert.notEqual(handoffEligibility(item,{items:[]},assets,Date.parse("2031-01-01")),"");
+assert.equal(handoffEligibility(item,{items:[{content_id:"test",state:"cancelled"}]},assets,0),"");
+const pkg=createHandoff(item,assets,["https://example.com/image"]);
+assert.equal(pkg.text,item.body);assert.equal(pkg.scheduled_at,item.scheduled_at);assert.equal(pkg.media[0].sha256,assets[0].sha256);
+assert.throws(()=>createHandoff(item,assets,[]));
+console.log("Metricool assisted handoff policy passed");
