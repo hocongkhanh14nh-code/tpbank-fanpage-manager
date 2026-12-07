@@ -62,6 +62,15 @@ Deno.serve(async(req:Request)=>{
    if(typeof b.id!=="string"||!uuid.test(b.id)||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
    const [item]=await tx`SELECT status,metadata,updated_at,updated_at=date_trunc('milliseconds',updated_at) AS exact_ms, date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
    if(!item)throw Error("NOT_FOUND");if(item.status!=="pending_approval")throw Error("NOT_PENDING");if(!item.version_ok)throw Error("STALE");
+   // Existing callers omit decision and continue to approve; only an authenticated active Owner reaches this branch.
+   const requested=b.decision??"approve";
+   if(!["approve","reject"].includes(requested))throw Error("INVALID");
+   if(requested==="reject"){
+    if(b.note.trim().length<10)throw Error("INVALID");
+    const [updated]=await tx`UPDATE fanpage.content_items SET status='rejected',approved_by=NULL,approved_at=NULL,updated_by=${user.id}::uuid,updated_at=now() WHERE id=${b.id}::uuid RETURNING *`;
+    await tx`INSERT INTO fanpage.approval_events(content_id,action,reviewer_id,note) VALUES(${b.id}::uuid,'rejected',${user.id}::uuid,${"[OWNER_REJECT] "+b.note.trim()})`;
+    return {item:updated,override:false,decision:"reject"};
+   }
    const level=effectiveCompliance(item.metadata);
    const decision=ownerApprovalPolicy(level,b.acknowledge_override);
    if(!decision.allowed)throw Error("ACK_REQUIRED");
