@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import {approvalRevokeGuard,remoteMatch} from "../supabase/functions/fanpage-care-v37/owner-revoke-policy.js";
+const item={status:"approved",body:"QR approved",approved_at:"2026-12-07T05:37:00Z",scheduled_at:"2026-12-07T07:00:00Z"};
+assert.equal(approvalRevokeGuard(item,[],true),"");
+assert.equal(approvalRevokeGuard(item,[],false),"METRICOOL_CHECK_REQUIRED");
+for(const state of ["queued","reserved","sending","scheduled","uncertain","cancel_requested","canceling","published","blocked"])assert.equal(approvalRevokeGuard(item,[{state}],true),"ACTIVE_JOB");
+assert.equal(approvalRevokeGuard(item,[{state:"cancelled"}],true),"");
+assert.equal(approvalRevokeGuard({...item,status:"published"},[],true),"LOCKED");
+assert.equal(approvalRevokeGuard({...item,published_at:"2026-12-07T07:00:00Z"},[],true),"LOCKED");
+const other={id:"2",message:"Another post",scheduled_publish_time:"2026-12-08T03:30:00Z"};
+assert.equal(remoteMatch(item,other,[],"scheduled_posts"),"clear");
+assert.equal(remoteMatch(item,{...other,message:"QR approved"},[],"scheduled_posts"),"match");
+assert.equal(remoteMatch(item,{...other,scheduled_publish_time:item.scheduled_at},[],"scheduled_posts"),"match");
+assert.equal(remoteMatch(item,other,[{remote_id:"2"}],"scheduled_posts"),"match");
+assert.equal(remoteMatch(item,{id:"3",created_time:item.scheduled_at},[],"published_posts"),"unknown");
+assert.equal(remoteMatch(item,{message:"Other"},[],"scheduled_posts"),"unknown");
+console.log("Owner revocation policy passed");
