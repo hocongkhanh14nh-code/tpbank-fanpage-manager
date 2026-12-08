@@ -12,8 +12,21 @@ export function privacyGate(e){
  // Positive schema allowlist: no raw strings, messages, customer IDs, filenames or URLs.
  if(!isRecord(e)||e.mode!=="synthetic"||!types.includes(e.type))return null;
  if(e.type==="marketing"){
-  if(!exact(e,["mode","type","product","reach","interactions","posts"])||!product.includes(e.product)||![e.reach,e.interactions,e.posts].every(n=>integer(n))||e.posts>30||e.interactions>e.reach)return null;
-  return {mode:e.mode,type:e.type,product:e.product,reach:e.reach,interactions:e.interactions,posts:e.posts};
+  const core=["mode","type","product","reach","interactions","posts"];
+  const withTiming=Object.hasOwn(e,"timingScores");
+  if(!exact(e,withTiming?[...core,"timingScores"]:core)||!product.includes(e.product)||![e.reach,e.interactions,e.posts].every(n=>integer(n))||e.posts>30)return null;
+  let timingScores;
+  if(withTiming){
+   // Scores are relative ranking signals, not follower counts or actual reach.
+   if(!Array.isArray(e.timingScores)||e.timingScores.length>168)return null;
+   const seen=new Set();timingScores=[];
+   for(const v of e.timingScores){
+    if(!exact(v,["day","hour","score"])||!integer(v.day,7)||v.day<1||!integer(v.hour,23)||!integer(v.score))return null;
+    const k=v.day*24+v.hour;if(seen.has(k))return null;seen.add(k);
+    timingScores.push({day:v.day,hour:v.hour,score:v.score});
+   }
+  }
+  return {mode:e.mode,type:e.type,product:e.product,reach:e.reach,interactions:e.interactions,posts:e.posts,...(withTiming?{timingScores}:{})};
  }
  if(e.type==="care"){
   if(!exact(e,["mode","type","channel","intent","product","consent","contextVerified","knowledgeVerified","humanTakeover","confidence"])||!channels.includes(e.channel)||!intents.includes(e.intent)||!product.includes(e.product)||![e.consent,e.contextVerified,e.knowledgeVerified,e.humanTakeover].every(x=>typeof x==="boolean")||!integer(e.confidence,100))return null;
@@ -36,11 +49,25 @@ export function createRun(event,{stop=true}={}){
  return {event:e,stop:stop!==false,status:stop!==false?"paused":"queued",tasks:roles.map((agent,i)=>({id:i+1,agent,status:"queued"})),audit:[],externalCalls:0,liveWrites:0};
 }
 const safeOut=(code,extra={})=>({code,...extra});
+// No fixed "golden hour": rank only validated scores, spread test slots across different days.
+// Never claim optimization from sparse timing evidence; a separate observed-post experiment is needed.
+export function planningProposal(scores=[]){
+ if(!Array.isArray(scores)||scores.length<7)return {slots:[],timingStatus:"insufficient_evidence"};
+ const best=new Map();
+ for(const s of scores){
+  if(!exact(s,["day","hour","score"])||!integer(s.day,7)||s.day<1||!integer(s.hour,23)||!integer(s.score))return {slots:[],timingStatus:"invalid_evidence"};
+  if(s.score===0)continue;
+  const prev=best.get(s.day);if(!prev||s.score>prev.score||s.score===prev.score&&s.hour<prev.hour)best.set(s.day,s);
+ }
+ if(best.size<4)return {slots:[],timingStatus:"insufficient_evidence"};
+ const slots=[...best.values()].sort((a,b)=>b.score-a.score||a.day-b.day||a.hour-b.hour).slice(0,4).map(({day,hour})=>({day,hour}));
+ return {slots,timingStatus:"experiment_only"};
+}
 function marketingTask(agent,e){
  switch(agent){
   case "director":return safeOut("marketing_workflow");
   case "analyst":return safeOut("aggregate_analysis",{engagementBps:e.reach===0?null:Math.round(e.interactions/e.reach*10000),sampleSufficient:e.posts>=4&&e.reach>=100});
-  case "planner":return safeOut("calendar_proposal",{weeks:4,postsPerWeek:4,slot:"test_19_30",product:e.product});
+  case "planner":return safeOut("calendar_proposal",{weeks:4,postsPerWeek:4,product:e.product,...planningProposal(e.timingScores),reviewRequired:true});
   case "marketing":return safeOut("draft_candidate",{title:"Anh/chị đang quan tâm "+title[e.product]+"?",body:"TPBank Phú Quốc sẵn sàng hỗ trợ anh/chị tìm hiểu "+title[e.product]+". Điều kiện và chính sách áp dụng cần được chuyên viên xác minh trước khi tư vấn.",reviewRequired:true});
   case "compliance":return safeOut("human_review_required",{policyVerified:false});
   case "publisher":return safeOut("hold_unapproved",{send:false,approvalRequired:true});
@@ -52,7 +79,7 @@ function careTask(agent,e){
  if(agent==="director")return safeOut("care_workflow",{channel:e.channel});
  if(agent==="care")return safeOut(e.intent==="decline"?"stop_sales":blocked?"human_review":e.intent==="product_information"&&e.knowledgeVerified?"approved_knowledge_candidate":e.intent==="consultation"||e.intent==="application"?"consent_review":"review_required",{send:false});
  if(agent==="compliance")return safeOut("no_live_dispatch",{contextVerified:e.contextVerified,knowledgeVerified:e.knowledgeVerified});
- if(agent==="sales")return safeOut(e.intent==="decline"?"stop_sales":blocked?"service_review":e.consent&&["consultation","application"].includes(e.intent)?"rbo_handoff_candidate":"no_handoff",{handoff:false,consent:e.consent});
+ if(agent==="sales")return safeOut(e.intent==="decline"?"stop_sales":blocked?"service_review":e.channel==="messenger"&&e.consent&&["consultation","application"].includes(e.intent)?"rbo_handoff_candidate":"no_handoff",{handoff:false,consent:e.consent});
  return safeOut("unsupported");
 }
 function incidentTask(agent,e){

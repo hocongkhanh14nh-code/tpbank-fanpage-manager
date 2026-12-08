@@ -35,6 +35,8 @@ try:
         button.click()
         expect(page.get_by_text("Tương tác/tầm tiếp cận mẫu: 5.00%")).to_be_visible()
         expect(page.get_by_text("Chặn đăng khi chưa duyệt")).to_be_visible()
+        expect(page.get_by_text("Khung thử nghiệm từ điểm mẫu:",exact=False)).to_be_visible()
+        expect(page.get_by_role("link",name="Mở kho tri thức Preview đã được cấp quyền")).to_be_visible()
         expect(page.get_by_text("Gọi API ngoài: 0 · Ghi Production: 0 · Phát hành: bị chặn.")).to_be_visible()
         for value, expected in [("care","Đề xuất chuyển RBO"),("decline","Dừng bán hàng"),("incident","Cần QA độc lập"),("privacy","Đề xuất cô lập")]:
             selector.select_option(value)

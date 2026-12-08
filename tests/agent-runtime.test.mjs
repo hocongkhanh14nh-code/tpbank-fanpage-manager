@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {privacyGate,createRun,advance,runAll,newLedger,reserve,settle,releaseGate} from "../agent-runtime.mjs";
+import {privacyGate,createRun,advance,runAll,newLedger,reserve,settle,releaseGate,planningProposal} from "../agent-runtime.mjs";
 const marketing={mode:"synthetic",type:"marketing",product:"qr",reach:400,interactions:20,posts:4};
 const care={mode:"synthetic",type:"care",channel:"messenger",intent:"consultation",product:"auto_loan",consent:true,contextVerified:true,knowledgeVerified:true,humanTakeover:false,confidence:95};
 const incident={mode:"synthetic",type:"incident",kind:"code_regression",verification:"unknown",attempt:0};
@@ -26,3 +26,16 @@ test("budget reserve, uncertain, reconciliation, duplicate and hard cap",()=>{
  l=settle(l,"r-a",0,"uncertain").ledger;assert.equal(reserve(l,"r-b",50001).ok,false);assert.equal(settle(l,"r-a",100001,"charged").ok,false);l=settle(l,"r-a",90000,"charged").ledger;assert.equal(l.spent,90000);assert.ok(reserve(l,"r-b",60000).ok);assert.equal(settle(l,"r-a",90000,"charged").ok,false);
 });
 test("never auto-release, even claimed approval",()=>assert.equal(releaseGate({approved:true,production:true}).allowed,false));
+
+test("Planner ranks synthetic timing evidence, does not assume a fixed hour",()=>{
+ const scores=[{day:1,hour:10,score:80},{day:1,hour:19,score:40},{day:2,hour:11,score:70},{day:3,hour:12,score:90},{day:4,hour:10,score:65},{day:5,hour:19,score:30},{day:6,hour:11,score:20}];
+ const r=runAll({...marketing,timingScores:scores},{stop:false});
+ assert.deepEqual(r.tasks[2].result.slots,[{day:3,hour:12},{day:1,hour:10},{day:2,hour:11},{day:4,hour:10}]);
+ assert.equal(r.tasks[2].result.timingStatus,"experiment_only");
+ assert.equal(runAll(marketing,{stop:false}).tasks[2].result.timingStatus,"insufficient_evidence");
+ assert.equal(planningProposal(scores.slice(0,3)).slots.length,0);
+ assert.equal(privacyGate({...marketing,timingScores:[...scores,scores[0]]}),null);
+ assert.equal(privacyGate({...marketing,timingScores:[{day:1,hour:10,score:100,customer_id:"fixture"}]}),null);
+ assert.equal(runAll({...marketing,interactions:500},{stop:false}).tasks[1].result.engagementBps,12500);
+ assert.equal(runAll({...care,channel:"comment"},{stop:false}).tasks.at(-1).result.code,"no_handoff");
+});

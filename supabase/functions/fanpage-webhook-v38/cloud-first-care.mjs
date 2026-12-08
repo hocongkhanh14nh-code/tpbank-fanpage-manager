@@ -13,6 +13,10 @@ export function cloudFirstCareReview(input,rows=[],now=Date.now()){
  if(risks.includes("urgent"))return hold("urgent_support","urgent_review");
  if(risks.some(x=>["sensitive","injection","restricted","personalized","unknown"].includes(x))||texts.some(x=>/\d|@|https?:|www\.|\b(?:lai|phi|han muc)\b/i.test(normalize(x))))return hold("sensitive_or_policy_review");
  const local=classifyV2(input.text,input.channel==='comment'?input.postText:'');
+ // Mixed language and question negation are not proof of consent or refusal. Hold for human review.
+ const t=normalize(input.text);
+ if(local.intent==="praise"&&/\b(?:tu van|lien he|dang ky|can vay|muon vay|gap chuyen vien|khong can|dung nhan)\b/.test(t))return hold("mixed_intent_review");
+ if(local.intent==="decline"&&/\b(?:khong can|khong muon)\b.*\b(?:hay khong|duoc khong|co khong|sao|phai khong)\b/.test(t))return hold("ambiguous_refusal_review");
  if(local.intent==="decline")return hold("customer_declined","stop_sales");
  if(local.intent==="complaint")return hold("complaint","human_review");
  // Synthetic scores do not authorize dispatch; classification remains review-only.

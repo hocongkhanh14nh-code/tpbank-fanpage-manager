@@ -32,3 +32,10 @@ test("customer routes always local review only, no customer text returned",()=>{
  assert.equal(cloudFirstCareReview({...care,text:"Không cần tư vấn nữa"},[],now).action,"stop_sales");
  assert.equal(cloudFirstCareReview({...care,text:"OTP 123456"},[],now).reason,"sensitive_or_policy_review");
 });
+
+test("mixed courtesy and questions with apparent refusal stay review-only",()=>{
+ const a=cloudFirstCareReview({...care,text:"Cảm ơn, nhờ tư vấn vay mua ô tô"},[],now);
+ assert.equal(a.reason,"mixed_intent_review");assert.equal(a.send,false);assert.equal(a.handoff,false);
+ const b=cloudFirstCareReview({...care,text:"Không cần đăng ký QR có được không"},[],now);
+ assert.equal(b.reason,"ambiguous_refusal_review");assert.equal(b.send,false);assert.equal(b.externalCalls,0);
+});
