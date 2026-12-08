@@ -10,6 +10,7 @@ import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 import {automationPanel} from "./auto-control.js";
 import {publishingLab} from "./publish-qa-v44.js";
 import {livePublishing} from "./publish-live-v45.js";
+import {schedulePanel} from "./publishing-v43.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
@@ -357,6 +358,7 @@ function canSubmit() { return EDITOR_ROLES.includes(role()); }
 function canSelfApprove() { return canApprove() && canSubmit() && (state.me?.permissions?.self_approve === true || canOwnerOverride()); }
 function canOwnerOverride(){return role()==="owner"&&state.me?.owner_v36?.owner_override===true;}
 function canManageReviewers(){return role()==="owner"&&state.me?.owner_v36?.manage_reviewers===true;}
+async function requireInternalScheduler(content_id){const r=await api("status",{content_id},LIVE_PUBLISH_URL);if(r.scheduler_mode!=="internal_v1")throw Error("Máy chủ chưa hỗ trợ lịch đăng nội bộ. Chưa thay đổi bài.");return r;}
 
 const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
@@ -364,7 +366,7 @@ const calendar = createCalendar({
   openInReview: (id) => openInReview(id),
   canScheduleApproved:()=>LIVE_ORIGIN&&role()==="owner",
   publishStatus:()=>LIVE_ORIGIN&&role()==="owner"?api("status",{},LIVE_PUBLISH_URL):null,
-  rescheduleApproved:async(item,scheduled_at)=>{const r=await api("reschedule_queue",{id:item.id,scheduled_at,expected_updated_at:item.updated_at,confirm:true},LIVE_PUBLISH_URL);if(r.job?.state!=="queued"||r.job.content_id!==item.id)throw Error("Chưa xác nhận được hàng đợi. Tải lại trước khi thao tác tiếp.");return r;},
+  rescheduleApproved:async(item,scheduled_at)=>{await requireInternalScheduler(item.id);const r=await api("reschedule_queue",{id:item.id,scheduled_at,expected_updated_at:item.updated_at,confirm:true},LIVE_PUBLISH_URL);if(r.job?.state!=="queued"||r.job.content_id!==item.id)throw Error("Chưa xác nhận được hàng đợi. Tải lại trước khi thao tác tiếp.");return r;},
   renderCalendarImages: (item) => renderImagePreview(item,parseMeta(item.metadata)),renderCalendarThumb:editorialThumb,
   calendarImageCount: (item) => mediaAssets(item).filter(a=>validAsset(item.id,a)).length,
   calendarMediaEditor: (item,onItem,onFinish) => batchMediaPanel({el,items:[item],selectedId:item.id,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:updated=>{mergeItem(updated);onItem(updated);},onFinish}),
@@ -889,6 +891,7 @@ function renderDetail() {
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
     role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onRefresh:()=>{invalidateReads();void refresh();}}):null,
+    role()==="owner"&&location.origin==="http://127.0.0.1:4173"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:false,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall:(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL)}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
@@ -977,6 +980,7 @@ function renderActions(item, level, warningText = "") {
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
+          if(queue)await requireInternalScheduler(item.id);
           const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,decision,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận được giao dịch hàng đợi. Tải lại trạng thái, không gửi lại.");
           toast(queue?"Đã duyệt và đưa vào hàng đợi đăng tự động.":decision === "approve" ? "Đã duyệt nội dung. Chưa vào hàng đợi đăng tự động." : "Đã từ chối bài.");
