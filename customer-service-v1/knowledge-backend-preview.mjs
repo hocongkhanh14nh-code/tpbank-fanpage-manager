@@ -25,6 +25,6 @@ el('backend-reload').addEventListener('click',()=>load(true));
 el('backend-auto').addEventListener('change',()=>{if(timer!==null)clearInterval(timer);timer=null;if(el('backend-auto').checked&&active())timer=setInterval(()=>{if(!active()){clear();status('Phiên hết hạn.');return;}if(document.visibilityState==='visible')void load(false);},60000);});
 el('backend-realtime').addEventListener('change',()=>{if(el('backend-realtime').checked)startRealtime();else{stopRealtime();rtStatus('Đã tắt Realtime.');}});
 window.addEventListener('offline',()=>{stopRealtime();rtStatus('Ngoại tuyến.');});window.addEventListener('online',()=>startRealtime());window.addEventListener('pagehide',()=>stopRealtime());
-window.addEventListener('pageshow',()=>{if(!allowed()||(session&&!active())){clear();status('Môi trường hoặc phiên không hợp lệ.');return;}startRealtime();});
+window.addEventListener('pageshow',()=>{if(!allowed()){clear();status('Trang chỉ được phép chạy trên Preview #24.');return;}if(session&&!active()){clear();status('Phiên hết hạn. Đăng nhập lại.');return;}startRealtime();});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'){stopRealtime();return;}if(session&&!active()){clear();status('Phiên hết hạn.');return;}startRealtime();});
 clear();status(allowed()?'Đăng nhập để kiểm tra backend Preview.':'Trang chỉ được phép chạy trên Preview #24.');
