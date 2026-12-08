@@ -3,10 +3,12 @@ on:
   push:
     branches: ["feat/customer-service-sales-v1-preview","release/ocr-production-safe","qa/master-v3-production-readiness"]
   pull_request:
-    branches: [main]
+    branches: [main, feat/ai-command-center-runtime-preview]
     paths:
       - 'customer-service-v1/**'
       - 'sw.js'
+      - 'agent-command-*'
+      - 'workspace.css'
       - 'app.js'
       - 'relaunch.js'
       - 'styles.css'
@@ -55,7 +57,13 @@ jobs:
 
   production-ui-regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --ipc=host
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -73,7 +81,7 @@ jobs:
       - name: Install isolated browser
         run: |
           python -m pip install playwright==1.57.0
-          python -m playwright install --with-deps chromium webkit
+          python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); print(p.webkit.executable_path); p.stop()'
       - name: Build pinned OCR assets
         run: bash scripts/build-ocr-assets.sh
       - name: Existing production UI regression (intercepted APIs only)
