@@ -1,0 +1,26 @@
+name: Internal publishing preview checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/functions/fanpage-publish-live-v45/**'
+      - 'tests/internal-publishing/**'
+      - 'internal-publish-policy.mjs'
+      - 'app.js'
+      - 'calendar.js'
+      - 'publish-live-v45.js'
+      - 'sw.js'
+      - '.github/workflows/internal-publishing-preview.yml'
+permissions:
+  contents: read
+jobs:
+  scheduler-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check app.js && node --check calendar.js && node --check publish-live-v45.js && node --check sw.js
+      - run: node --test tests/internal-publishing/scheduler.test.mjs
