@@ -1,5 +1,6 @@
 import {AGENTS,incidentPlan,mayExecute,budgetAvailable} from "./agent-command-policy.mjs";
 import {runAll} from "./agent-runtime.mjs";
+import {routeHybrid} from "./hybrid-ai-policy.mjs";
 export function commandCenter(el){
  const scenario=el("select",{"aria-label":"Kịch bản lỗi giả lập"},...[
  ["publish_overdue","Bài đăng quá hạn"],["transient_connection","Mất kết nối tạm thời"],["duplicate_risk","Nguy cơ đăng trùng"],["permission_error","Lỗi phân quyền"],["privacy_risk","Nguy cơ lộ dữ liệu"],["data_integrity","Lỗi toàn vẹn dữ liệu"],["code_regression","Lỗi hồi quy"]].map(([value,label])=>el("option",{value,text:label})));
@@ -14,7 +15,7 @@ export function commandCenter(el){
   result.textContent=plan.level+" · "+actions[plan.action]+" · "+plan.agents.map(id=>AGENTS.find(a=>a[0]===id)?.[1]).join(" → ")+". "+(allowed?"Điều kiện mô phỏng đạt; không thực thi thật.":"Không tự thực thi; cần đối soát hoặc phê duyệt.");
  }});
  const group=(title,rows)=>el("div",{class:"workspace-card"},el("h3",{text:title}),...rows.map(a=>el("p",{text:a[1]+" — "+a[2]+" · "+(a[0]==="monitor"?"Giám sát shell qua CI; xem nhật ký": "Chưa kích hoạt")})));
- return el("section",{class:"workspace-card","aria-label":"AI Command Center"},el("h2",{text:"AI COMMAND CENTER V1.0"}),el("p",{class:"hint",text:"Nền tảng thử nghiệm · 14 Agent · Không gọi API AI, không ghi dữ liệu, không tác động Production."}),group("Điều hành & vận hành (8)",AGENTS.slice(0,8)),group("Kiểm toán & tự khắc phục (6)",AGENTS.slice(8)),runtimePanel(el),el("p",{class:"hint",text:"Giám sát định kỳ mỗi 4 giờ khi workflow chạy trên main. Chỉ kiểm tra shell công khai, không truy cập Meta, hội thoại hay cơ sở dữ liệu. Trạng thái thực tế xem tại GitHub Actions."}),el("a",{class:"btn btn-ghost",href:"https://github.com/hocongkhanh14nh-code/tpbank-fanpage-manager/actions/workflows/agent-command-monitor.yml",target:"_blank",rel:"noopener noreferrer",text:"Nhật ký giám sát kỹ thuật"}),el("div",{class:"workspace-card"},el("h3",{text:"Phòng kỹ thuật AI — mô phỏng sự cố"}),el("label",{text:"Sự cố giả lập"}),scenario,el("label",{text:"Bằng chứng giả lập"}),verification,el("label",{for:"agent-lab-stop"},stop," Dừng tự động (mô phỏng)"),run,result),el("p",{class:"hint",text:"Hạn mức thiết kế: 150.000đ/tháng. Chưa đo chi phí thật; chưa kết nối bộ đặt chỗ ngân sách phía máy chủ. "+(budgetAvailable(0,0,150000)?"Kiểm tra giới hạn mẫu đạt.":"Kiểm tra giới hạn mẫu lỗi.")}));
+ return el("section",{class:"workspace-card","aria-label":"AI Command Center"},el("h2",{text:"AI COMMAND CENTER V1.0"}),el("p",{class:"hint",text:"Nền tảng thử nghiệm · 14 Agent · Không gọi API AI, không ghi dữ liệu, không tác động Production."}),group("Điều hành & vận hành (8)",AGENTS.slice(0,8)),group("Kiểm toán & tự khắc phục (6)",AGENTS.slice(8)),runtimePanel(el),hybridPanel(el),el("p",{class:"hint",text:"Giám sát định kỳ mỗi 4 giờ khi workflow chạy trên main. Chỉ kiểm tra shell công khai, không truy cập Meta, hội thoại hay cơ sở dữ liệu. Trạng thái thực tế xem tại GitHub Actions."}),el("a",{class:"btn btn-ghost",href:"https://github.com/hocongkhanh14nh-code/tpbank-fanpage-manager/actions/workflows/agent-command-monitor.yml",target:"_blank",rel:"noopener noreferrer",text:"Nhật ký giám sát kỹ thuật"}),el("div",{class:"workspace-card"},el("h3",{text:"Phòng kỹ thuật AI — mô phỏng sự cố"}),el("label",{text:"Sự cố giả lập"}),scenario,el("label",{text:"Bằng chứng giả lập"}),verification,el("label",{for:"agent-lab-stop"},stop," Dừng tự động (mô phỏng)"),run,result),el("p",{class:"hint",text:"Hạn mức thiết kế: 150.000đ/tháng. Chưa đo chi phí thật; chưa kết nối bộ đặt chỗ ngân sách phía máy chủ. "+(budgetAvailable(0,0,150000)?"Kiểm tra giới hạn mẫu đạt.":"Kiểm tra giới hạn mẫu lỗi.")}));
 }
 
 // Closed synthetic workflow lab: no input text, API calls, persistence or production write.
@@ -37,4 +38,16 @@ function runtimePanel(el){
    el("p",{text:"Gọi API ngoài: "+r.externalCalls+" · Ghi Production: "+r.liveWrites+" · Phát hành: bị chặn."}));
  }});
  return el("section",{class:"workspace-card"},el("h3",{text:"AI CORE ENGINE — điều phối thử nghiệm"}),el("p",{class:"hint",text:"Luồng quy tắc chạy tuần tự, dữ liệu giả lập đóng; không phải mô hình suy luận AI đã kết nối."}),select,el("label",{for:"runtime-stop"},stop," Dừng quy trình mẫu"),run,out);
+}
+
+function hybridPanel(el){
+ const agent=el("select",{"aria-label":"Hybrid Agent"},...AGENTS.map(a=>el("option",{value:a[0],text:a[1]})));
+ const data=el("select",{"aria-label":"Loại dữ liệu Hybrid"},...Object.entries({customer_context:"Hội thoại khách hàng (loại dữ liệu mẫu)",internal_technical:"Kỹ thuật nội bộ (loại dữ liệu mẫu)",public_catalog:"Danh mục công khai"}).map(([value,text])=>el("option",{value,text})));
+ const deep=el("input",{type:"checkbox",checked:false,id:"hybrid-deep"});
+ const out=el("div",{role:"status","aria-live":"polite",class:"hint",text:"Chưa phân tuyến."});
+ const run=el("button",{class:"btn btn-primary",type:"button",text:"Kiểm tra phân tuyến Hybrid",onclick:()=>{
+  const r=routeHybrid({mode:"synthetic",agent:agent.value,dataClass:data.value,complexity:deep.checked?"deep":"routine"});
+  out.textContent=(r.status==="LOCAL_CANDIDATE"?"Chỉ nội bộ · "+r.model+" · kiểm tra chéo "+r.crossCheck:r.status==="CLOUD_CANDIDATE"?"Ứng viên Cloud công khai · "+r.model:r.status==="DETERMINISTIC"?"Quy tắc xác định, không cần AI":"Tạm chặn")+" · Không gọi API thật · Chưa kích hoạt.";
+ }});
+ return el("section",{class:"workspace-card"},el("h3",{text:"TPBANK HYBRID AI ENGINE V1.0"}),el("p",{class:"hint",text:"Qwen3.5-9B và Gemma 4 E4B: chưa chạy benchmark thật. Groq GPT-OSS 20B/120B và OpenAI: chưa xác minh tài khoản, đơn giá và ngân sách. Không có fallback Cloud cho dữ liệu khách hàng hoặc nội bộ."}),agent,data,el("label",{for:"hybrid-deep"},deep," Tác vụ chuyên sâu"),run,out);
 }
