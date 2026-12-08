@@ -40,7 +40,7 @@ export function createCalendar(deps) {
   const cal = { items: [], loading: false, error: "", startKey: null, weeks: 3, mode:"range", monthKey:null, showArchived: false, editingId: null, loaded: false };
   const publishJobs=new Map(),unqueued=new Set();
   const movableItem=i=>canEdit()&&MOVABLE.includes(i.status)&&(i.status!=="approved"||canScheduleApproved());
-  function label(i){if(schedulerMode()!=="internal")return i.status==="approved"&&i.scheduled_at?"Đã duyệt · chưa xác nhận Meta":statusLabels[i.status]||i.status;const j=publishJobs.get(i.id);if(i.status==="approved"&&i.scheduled_at&&!j&&!unqueued.has(i.id))return "Đã duyệt · chưa rõ hàng đợi";return calendarLabel(i.status,i.scheduled_at,j)||statusLabels[i.status]||i.status;}
+  function label(i){if(schedulerMode()!=="internal")return i.status==="approved"&&i.scheduled_at?"Đã duyệt · chưa xác minh hàng đợi":statusLabels[i.status]||i.status;const j=publishJobs.get(i.id);if(i.status==="approved"&&i.scheduled_at&&!j&&!unqueued.has(i.id))return "Đã duyệt · chưa rõ hàng đợi";return calendarLabel(i.status,i.scheduled_at,j)||statusLabels[i.status]||i.status;}
   function mergeJob(r){if(r?.job){publishJobs.set(r.job.content_id,r.job);unqueued.delete(r.job.content_id);}}
   async function saveDate(item,scheduled_at){if(item.status!=="approved")return api("reschedule_content",{id:item.id,scheduled_at});if(schedulerMode()==="legacy"&&rescheduleLegacyApproved)return rescheduleLegacyApproved(item,scheduled_at);if(!canScheduleApproved()||!scheduled_at||!rescheduleApproved)throw Error("Owner cần đặt lịch trong hàng đợi đăng tự động.");const r=await rescheduleApproved(item,scheduled_at);mergeJob(r);return r;}
   let dragId = null;

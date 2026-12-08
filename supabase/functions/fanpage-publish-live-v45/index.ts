@@ -74,6 +74,8 @@ async function transition(j:any,state:string,reason:string,remote:any=null){
  });
 }
 async function send(j:any){
+ // Never create a new remote schedule from an old queued job. Preserve IDs and audit; unknown results are reconciled, never replayed.
+ if(j.reason!==INTERNAL_REASON){const state=j.remote_id||Number(j.attempts)>0||j.photo_ids?.length?"uncertain":"blocked";await transition(j,state,"LEGACY_QUEUE_REVIEW_ONLY");return state;}
  let context:any,sa:any,provider:any;
  try{context=await prepare(j);sa=await secretAccount();if(iso(sa.a.updated_at)!==iso(context.account.updated_at))throw Error("STALE_ACCOUNT");provider=createProvider({page:PAGE,token:sa.token,version:VERSION,environment:"production",writeEnabled:true});const check=await provider.preflight(context);if(check.state!=="clear")throw Error("META_COLLISION_OR_UNVERIFIED");}
  catch(e){await transition(j,"blocked",e instanceof Error&&/^[A-Z_]+$/.test(e.message)?e.message:"PRECHECK_FAILED");return "blocked";}

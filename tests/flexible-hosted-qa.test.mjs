@@ -42,3 +42,15 @@ test("server editor preserves fallback and rejects stale or private source",()=>
  assert.equal(reviewStyledRewrite("Quý khách cần đọc nguồn.",{...k,visibility:"private"},now),null);
  assert.equal(reviewStyledRewrite("Quý khách cần đọc nguồn.",k,Date.parse("2027-01-02")),null);
 });
+
+test("real-device samples: home loan and QR courtesy edits preserve conditions",()=>{
+ const house="TPBank hỗ trợ vay mua nhà và xây sửa nhà. Việc cấp tín dụng phụ thuộc vào điều kiện sản phẩm, hồ sơ và quy định hiện hành.";
+ const qr="QR Vạn năng TPBank là một giải pháp cho phép bạn nhận thanh toán từ nhiều nền tảng và hỗ trợ thanh toán đa quốc gia chỉ bằng một mã QR. Bạn cần kiểm tra điều kiện và phạm vi sử dụng theo chính sách hiện hành.";
+ const a=editGroqReply(draftResult(house)),b=editGroqReply(draftResult(qr));
+ assert.equal(a.edited,"Dạ, TPBank có hỗ trợ anh/chị vay mua nhà và xây sửa nhà. Việc cấp tín dụng phụ thuộc vào điều kiện sản phẩm, hồ sơ và quy định hiện hành.");
+ assert.equal(b.edited,"QR Vạn năng TPBank giúp anh/chị nhận thanh toán từ nhiều nền tảng và hỗ trợ thanh toán đa quốc gia chỉ bằng một mã QR. Anh/chị cần kiểm tra điều kiện và phạm vi sử dụng theo chính sách hiện hành.");
+ assert.equal(a.changes,1);assert.equal(b.changes,2);assert.equal(b.send,false);assert.equal(a.original,house);assert.equal(b.original,qr);
+ assert.equal(editGroqReply(draftResult(house,"approved_source_fallback")).edited,house);
+ assert.equal(editGroqReply(draftResult("Nội dung về Bạn cần tra cứu trong tài liệu.")).changes,0);
+ assert.equal(editGroqReply(draftResult("Bạn cần kiểm tra điều kiện. Không áp dụng khi chưa đủ hồ sơ.")).edited,"Anh/chị cần kiểm tra điều kiện. Không áp dụng khi chưa đủ hồ sơ.");
+});

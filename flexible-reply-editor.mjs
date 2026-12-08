@@ -1,6 +1,13 @@
 // Skill Sửa AI V1.0 — conservative Vietnamese post-editor for Owner Preview.
 // No network, storage, inference, or semantic-equivalence claim. Only fixed courtesy edits.
 const rules=Object.freeze([
+ ["TPBank hỗ trợ vay mua nhà và xây sửa nhà.","Dạ, TPBank có hỗ trợ anh/chị vay mua nhà và xây sửa nhà."],
+ ["TPBank có hỗ trợ vay mua nhà và xây sửa nhà.","Dạ, TPBank có hỗ trợ anh/chị vay mua nhà và xây sửa nhà."],
+ ["TPBank có sản phẩm vay mua ô tô.","Dạ, TPBank có sản phẩm vay mua ô tô dành cho anh/chị."],
+ ["Bạn cần ","Anh/chị cần "],
+ ["Bạn có thể ","Anh/chị có thể "],
+ ["Bạn vui lòng ","Anh/chị vui lòng "],
+ ["QR Vạn năng TPBank là một giải pháp cho phép bạn nhận thanh toán ","QR Vạn năng TPBank giúp anh/chị nhận thanh toán "],
  ["Em xin cung cấp thông tin để anh/chị tham khảo.","Em gửi anh/chị thông tin tham khảo nhé."],
  ["Kính gửi Quý khách hàng,","Chào anh/chị,"],
  ["Kính gửi Quý khách,","Chào anh/chị,"],

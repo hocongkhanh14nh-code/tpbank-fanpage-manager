@@ -90,3 +90,5 @@ test("PWA caches both new imported shell modules and bumps cache version",()=>{
  assert.ok(!sw.includes('const CACHE = "fm-shell-agent-ops-preview-r2";'));
  for(const path of ["agent-marketing-workflow.mjs","agent-handoff-review.mjs"]){assert.ok(sw.includes('"./'+path+'"'));assert.ok(readFileSync(new URL("../"+path,import.meta.url),"utf8").length>0);}
 });
+
+test("internal scheduling readiness does not require a legacy Meta booking",()=>{const r=operationalReport({...row,legacy_remote_scheduled:0},stamp,{total:0,verified_future:0,overdue:0});const p=fivePriorities(r)[0];assert.equal(p.state,"REVIEW");assert.match(p.reason,/hàng đợi nội bộ/);assert.equal(r.releaseAllowed,false);assert.equal(fivePriorities(operationalReport({...row,legacy_remote_scheduled:0,overdue_queued:1},stamp,{total:0,verified_future:0,overdue:0}))[0].state,"HOLD");});
