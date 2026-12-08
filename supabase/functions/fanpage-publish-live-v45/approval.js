@@ -11,3 +11,10 @@ export function effectiveCompliance(metadata) {
   const level=String(m.compliance?.overall||"").toUpperCase();
   return ["PASS","WARNING","FAIL"].includes(level)?level:"NONE";
 }
+
+// A WARNING recovery marker is audit metadata, not the owner's explanation.
+export function validWarningApprovalNote(note) {
+ const prefix="[OWNER_OVERRIDE WARNING] ";
+ if(typeof note!=="string"||!note.startsWith(prefix))return false;
+ return note.slice(prefix.length).replace(/^\[OWNER_RECONFIRMED_QUEUE\]\s*/, "").trim().length>=10;
+}
