@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-agent-runtime-preview-r1";
+const CACHE = "fm-shell-agent-runtime-preview-r2";
 const SHELL = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const SHELL = [
   "./app.js",
   "./agent-command-ui.js",
   "./agent-command-policy.mjs",
+  "./agent-runtime.mjs",
   "./calendar.js",
   "./internal-publish-policy.mjs",
   "./facebook.js",

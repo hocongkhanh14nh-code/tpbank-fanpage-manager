@@ -14,3 +14,11 @@ Run `node tests/agent-command-policy.test.mjs`. Lab uses synthetic cases only.
 
 ## Production-safe engineering monitor
 The release can enable a GitHub Actions schedule every four hours (public repository only, read-only permissions, no external AI billing). It validates the shell manifest and checks fixed public static routes using HEAD, without credentials, query strings, customer routes or response bodies. Transient probes retry at most once. It records only aggregate status and classifies incidents. Access protection is reported as unverified, never success. It does not monitor Meta, customer conversations, database, or automatically change production. Check actual scheduled execution in GitHub Actions; CI tests use mocked responses. All other agents remain inactive until their individual release gates are met.
+
+## Integrated runtime Preview — release hold
+- Owner confirmation is required for every exact release. Do not merge, publish Production, deploy Edge Functions, modify hosted schemas, or change schedules without a new explicit confirmation. The code always denies autonomous production release.
+- This candidate incorporates PR #17 and #18 source; existing production-origin allowlist remains unchanged. Use the standalone lab with synthetic scenarios and isolated CI. Do not widen origin authorization to real endpoints.
+- Deterministic orchestration covers all fourteen role IDs across marketing, care, and incident pipelines; outputs are review candidates, not real model predictions. Customer data never enters this gateway. Only closed synthetic structures are accepted.
+- File ledger in disposable test workspace serializes reservations, retains uncertain charges, and deduplicates run IDs. This is not the shared hosted monthly VND ledger. No paid inference.
+- Narrow self-repair candidate and separate verifier cover missing approved service-worker shell assets, not general code repair; no write to repository or automatic merge.
+- Remaining gates: bank-approved local inference and customer processing environment, reviewed output filtering, independently verified Meta account/scopes/dispatch, hosted atomic budget ledger and price verification, isolated DB transaction/concurrency tests, durable KB and incident review with roles, actual patch runner and independent release QA, authenticated PWA E2E. Production remains unchanged.

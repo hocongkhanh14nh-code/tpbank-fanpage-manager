@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'agent-command-*'
+      - 'agent-runtime.mjs'
+      - 'scripts/agent-preview-*'
+      - 'tests/agent-runtime.test.mjs'
+      - 'tests/agent-preview-store-repair.test.mjs'
       - 'scripts/agent-command-monitor.mjs'
       - 'tests/agent-command-monitor.test.mjs'
       - '.github/workflows/agent-command-monitor.yml'
@@ -23,6 +27,7 @@ jobs:
           persist-credentials: false
       - run: node tests/agent-command-policy.test.mjs
       - run: node tests/agent-command-monitor.test.mjs
+      - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs
       - run: |
           node --input-type=module --check < agent-command-ui.js
           node --input-type=module --check < agent-command-lab.js
