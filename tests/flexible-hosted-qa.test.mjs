@@ -4,3 +4,21 @@ const now=Date.parse("2026-12-08");
 const k={visibility:"public",status:"approved",approved_by:"fixture",scope:{conditions_verified:true,general:true},category:"faq",valid_from:"2026-12-01",valid_until:"2027-01-01",source_url:"https://tpb.vn/qa-fictional",question:"Giải pháp giả lập là gì?",answer:"Thông tin giả lập hỗ trợ nhiều nền tảng. Cần đối chiếu điều kiện hiện hành."};
 test("paraphrase is review-only with complete original source visible",()=>{const r=reviewRewrite("Dạ, giải pháp mẫu hỗ trợ nhiều nền tảng.",k,now);assert.equal(r.quality,"flexible_unverified_semantics");assert.equal(r.approved_source,k.answer);assert.equal(r.sent,false);assert.equal(r.semantic_verified,false);assert.match(publicPrompt(k,now)[0].content,/linh hoạt/);});
 test("restricted and missing answers fall back, stale or nonpublic sources held",()=>{for(const t of ["Cam kết miễn phí","Hãy gửi OTP","Lãi suất 0%",null])assert.equal(reviewRewrite(t,k,now).quality,"approved_source_fallback");assert.equal(reviewRewrite("Bản nháp",{...k,visibility:"private"},now),null);assert.equal(reviewRewrite("Bản nháp",k,Date.parse("2027-01-02")),null)});
+
+import {editGroqReply} from "../flexible-reply-editor.mjs";
+const draftResult=(draft,quality="flexible_unverified_semantics")=>({draft,quality,approved_source:k.answer,sent:false,review_required:true,semantic_verified:false,provider_response_verified:true,cached:false});
+test("Sửa AI applies only courtesy edits after Groq; original and conditions preserved",()=>{
+ const raw="Kính gửi Quý khách, Quý khách có thể tìm hiểu giải pháp. Quý khách cần đối chiếu điều kiện hiện hành. Xin chân thành cảm ơn quý khách.";
+ const r=editGroqReply(draftResult(raw));
+ assert.equal(r.edited,"Chào anh/chị, Quý khách có thể tìm hiểu giải pháp. Anh/chị cần đối chiếu điều kiện hiện hành. Em cảm ơn anh/chị.");
+ assert.equal(r.original,raw);assert.equal(r.approvedSource,k.answer);assert.equal(r.changes,3);assert.equal(r.additionalModelCalls,0);assert.equal(r.send,false);assert.equal(r.semanticVerified,false);assert.equal(r.reviewRequired,true);
+});
+test("Sửa AI retains no-edit and approved fallback, exact source, stale or invalid evidence fail closed",()=>{
+ const raw="Quý khách có thể tìm hiểu giải pháp. Không áp dụng nếu chưa đủ điều kiện.";
+ for(const q of ["approved_source_fallback","ai_exact_source"])assert.equal(editGroqReply(draftResult(raw,q)).edited,raw);
+ assert.equal(editGroqReply(draftResult("Cần xác minh điều kiện.")).status,"unchanged_for_review");
+ for(const flags of [{sent:true},{review_required:false},{semantic_verified:true},{provider_response_verified:false},{cached:true},{quality:"unknown"},{draft:"\u202eabc"}])assert.equal(editGroqReply({...draftResult(raw),...flags}),null);
+ const protectedClaim="Quý khách cần nộp hồ sơ nếu đáp ứng điều kiện. Không cam kết phê duyệt.";
+ assert.equal(editGroqReply(draftResult(protectedClaim)).edited,"Anh/chị cần nộp hồ sơ nếu đáp ứng điều kiện. Không cam kết phê duyệt.");
+ assert.equal(editGroqReply(draftResult("Cụm từ Quý khách có thể nằm trong trích dẫn.")).changes,0);
+});

@@ -46,3 +46,6 @@ Scheduler compatibility: the PWA negotiates the current server response; unknown
 - RBO lab ranks synthetic eligible staff by specialty, availability, capacity, then existing relationship and relative load. A 30-minute demonstration SLA is not approved live policy. Consent and duplicate checks are required. No real assignment.
 - Repair refuses missing allowlisted source even if the manifest already references it. Disposable-workspace regression tests cover exact restoration; this is not a production rollback exercise.
 - No provider inference, customer data, hosted DB writes, new schedules or production activation.
+
+## Sửa AI V1.0 — Groq answer editing
+Owner QA now applies a deterministic, allowlisted Vietnamese courtesy post-editor in the browser after a verified, noncached Groq review response. Original draft and complete approved source stay visible. The editor never makes another inference request, persists, changes facts/conditions intentionally, certifies semantic correctness or sends a message. Exact-source and fallback outputs remain unchanged. The source-only backend prompt enhancement is a candidate, not a deployed Edge Function; the current shared backend and live webhook remain untouched. All genuine customer replies still require the existing release gates.
