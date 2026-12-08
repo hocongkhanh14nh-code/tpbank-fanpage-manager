@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 import {PAGE,preflight,originalImages,publicationLinked} from "./policy.js";
-import {effectiveCompliance,ownerApprovalPolicy} from "./approval.js";
+import {effectiveCompliance,ownerApprovalPolicy,validWarningApprovalNote} from "./approval.js";
 import {createProvider} from "./meta.js";
 import {INTERNAL_REASON,scheduleWindow,queueChange} from "./internal-publish-policy.mjs";
 const internalJob=(j:any)=>String(j?.reason||"").startsWith("INTERNAL_");
@@ -32,8 +32,7 @@ async function prepare(job:any){
   const a=await account(tx);const item={...row,updated_at:iso(row.updated_at),scheduled_at:iso(row.scheduled_at)};
   const check=preflight({item,account:a,now:Date.now(),expectedVersion:item.updated_at,approvalEvent:ap,confirm:true,live:true,internal:internalJob(job),phase:"dispatch"});
   if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
-  const approvalNote=String(ap.note||""),warningPrefix="[OWNER_OVERRIDE WARNING] ";
-  if(effectiveCompliance(row.metadata)==="WARNING"&&(!approvalNote.startsWith(warningPrefix)||approvalNote.slice(warningPrefix.length).replace(/^\[OWNER_RECONFIRMED_QUEUE\]\s*/, "").trim().length<10))throw Error("ACK_REQUIRED");
+  if(effectiveCompliance(row.metadata)==="WARNING"&&!validWarningApprovalNote(ap.note))throw Error("ACK_REQUIRED");
   const sizes=[];for(const asset of check.assets){const [o]=await tx`SELECT metadata->>'size' AS bytes FROM storage.objects WHERE bucket_id=${asset.bucket} AND name=${asset.path}`;sizes.push({asset,size:Number(o?.bytes||0)});}
   return {row,check,sizes,account:a};
  });
@@ -167,7 +166,7 @@ Deno.serve(async(req:Request)=>{
    if(approval?.action!=="approved"||!item.approved_by||approval.reviewer_id!==item.approved_by)throw Error("LOCKED");
    const compliance=effectiveCompliance(item.metadata);
    if(compliance==="FAIL"||compliance==="NONE")throw Error("COMPLIANCE_BLOCKED");
-   if(compliance==="WARNING"&&String(approval.note??"").replace(/^\[OWNER_OVERRIDE WARNING\]\s*(?:\[OWNER_RECONFIRMED_QUEUE\]\s*)?/, "").trim().length<10)throw Error("ACK_REQUIRED");
+   if(compliance==="WARNING"&&!validWarningApprovalNote(approval.note))throw Error("ACK_REQUIRED");
    const assets=originalImages(item);
    if(!assets.length||assets.length>4)throw Error("INVALID_IMAGES");
    const [metaJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state<>'cancelled' LIMIT 1`;
@@ -191,7 +190,7 @@ Deno.serve(async(req:Request)=>{
    const at=Date.parse(b.scheduled_at);if(!scheduleWindow(Math.floor(at/1000),Date.now()))throw Error("SCHEDULE_WINDOW");
    const a=await account(tx),proposed={...i,scheduled_at:new Date(at).toISOString(),updated_at:iso(i.updated_at)};
    const check=preflight({item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:ap,confirm:true,live:true,internal:true});if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
-   const prefix="[OWNER_OVERRIDE WARNING] ";if(effectiveCompliance(i.metadata)==="WARNING"&&(!String(ap.note||"").startsWith(prefix)||String(ap.note).slice(prefix.length).replace(/^\\[OWNER_RECONFIRMED_QUEUE\\]\\s*/,"").trim().length<10))throw Error("ACK_REQUIRED");
+   if(effectiveCompliance(i.metadata)==="WARNING"&&!validWarningApprovalNote(ap.note))throw Error("ACK_REQUIRED");
    const [updated]=await tx`UPDATE fanpage.content_items SET scheduled_at=${proposed.scheduled_at}::timestamptz,updated_at=now(),updated_by=${uid}::uuid WHERE id=${i.id}::uuid RETURNING *`;
    const [saved]=change==="create"?await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot,reason,next_check_at) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`:await tx`UPDATE fanpage_publish_v45.jobs j SET snapshot=fanpage_publish_v45.snapshot(i),next_check_at=i.scheduled_at,revision=j.revision+1,updated_at=now() FROM fanpage.content_items i WHERE i.id=j.content_id AND j.id=${j.id}::uuid RETURNING j.*`;
    await audit(tx,saved.id,"queued","INTERNAL_RESCHEDULED");return {item:updated,job:publicJob(saved)};
