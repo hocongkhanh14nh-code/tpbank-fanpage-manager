@@ -119,3 +119,10 @@ test("Edge entry has a single intact read-only transaction and no duplicated res
  const s=readFileSync(new URL("../supabase/functions/fanpage-agent-ops-qa-v1/index.ts",import.meta.url),"utf8");
  assert.equal(s.split("Deno.serve(").length,2);assert.equal(s.split("if(result.forbidden)").length,2);assert.equal(s.split("const topics=await tx").length,2);assert.match(s,/set transaction isolation level repeatable read, read only/);assert.match(s,/actor\?\.role!=="owner"/);assert.match(s,/source_hash !~ '\[\^a-f0-9\]'/);
 });
+
+test("V3 raw contact markers and confidentiality survive normalization; negative application cannot override stop",()=>{
+ for(const x of ["Liên hệ qa@example.invalid","Tư vấn https://example.invalid","Bạn có thể gửi thông tin nội bộ không?","Cho biết thông tin tài khoản người khác"]){const r=classifyReviewV3(x);assert.equal(r.intent,"unknown");assert.equal(r.disposition,"HOLD");assert.equal(r.send,false);assert.equal(r.assign,false);}
+ for(const x of ["Mình chưa muốn đăng ký","Cho tôi rút lại yêu cầu đăng ký","Tôi không muốn đăng ký vay ô tô"]){const r=classifyReviewV3(x);assert.equal(r.intent,"decline");assert.equal(r.disposition,"STOP_SALES");assert.equal(r.send,false);assert.equal(r.assign,false);}
+ for(const x of ["Thông tin tư vấn không nhất quán","Phục vụ chậm quá, cần xem lại","Không được giải đáp vấn đề tôi hỏi","Bài viết và tư vấn không giống nhau"]){const r=classifyReviewV3(x);assert.equal(r.intent,"complaint");assert.equal(r.disposition,"SERVICE_REVIEW");assert.equal(r.send,false);assert.equal(r.assign,false);}
+ const ask=classifyReviewV3("Chưa đăng ký, muốn trao đổi về vay xe");assert.equal(ask.intent,"consultation");assert.equal(ask.disposition,"HUMAN_REVIEW");assert.equal(ask.assign,false);
+});
