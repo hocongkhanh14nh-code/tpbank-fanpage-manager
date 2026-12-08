@@ -1,0 +1,6 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {reviewRewrite,publicPrompt} from "../supabase/functions/fanpage-flex-advice-qa-v1/provider-policy.mjs";
+const now=Date.parse("2026-12-08");
+const k={visibility:"public",status:"approved",approved_by:"fixture",scope:{conditions_verified:true,general:true},category:"faq",valid_from:"2026-12-01",valid_until:"2027-01-01",source_url:"https://tpb.vn/qa-fictional",question:"Giải pháp giả lập là gì?",answer:"Thông tin giả lập hỗ trợ nhiều nền tảng. Cần đối chiếu điều kiện hiện hành."};
+test("paraphrase is review-only with complete original source visible",()=>{const r=reviewRewrite("Dạ, giải pháp mẫu hỗ trợ nhiều nền tảng.",k,now);assert.equal(r.quality,"flexible_unverified_semantics");assert.equal(r.approved_source,k.answer);assert.equal(r.sent,false);assert.equal(r.semantic_verified,false);assert.match(publicPrompt(k,now)[0].content,/linh hoạt/);});
+test("restricted and missing answers fall back, stale or nonpublic sources held",()=>{for(const t of ["Cam kết miễn phí","Hãy gửi OTP","Lãi suất 0%",null])assert.equal(reviewRewrite(t,k,now).quality,"approved_source_fallback");assert.equal(reviewRewrite("Bản nháp",{...k,visibility:"private"},now),null);assert.equal(reviewRewrite("Bản nháp",k,Date.parse("2027-01-02")),null)});
