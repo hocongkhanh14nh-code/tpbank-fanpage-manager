@@ -1,0 +1,30 @@
+name: AI Command Center isolated QA
+on:
+  pull_request:
+    paths:
+      - 'agent-command-*'
+      - 'scripts/agent-command-monitor.mjs'
+      - 'tests/agent-command-monitor.test.mjs'
+      - '.github/workflows/agent-command-monitor.yml'
+      - 'tests/agent-command-policy.test.mjs'
+      - 'app.js'
+      - 'sw.js'
+      - '.github/workflows/agent-command-center-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node tests/agent-command-policy.test.mjs
+      - run: node tests/agent-command-monitor.test.mjs
+      - run: |
+          node --input-type=module --check < agent-command-ui.js
+          node --input-type=module --check < agent-command-lab.js
+          node --input-type=module --check < app.js
+          node --check sw.js

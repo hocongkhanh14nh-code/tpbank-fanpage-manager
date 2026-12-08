@@ -15,6 +15,7 @@ import {metricoolHandoff} from "./metricool-handoff.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
+import {commandCenter} from "./agent-command-ui.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
@@ -621,6 +622,7 @@ function renderAiWorkspace(){
   }});
   transfer.addEventListener("click",async()=>{if(!canSubmit()||!validated)return;const draft=validated;transfer.disabled=true;await showView("content");openNewDraft(draft);});
   replaceNodes(target,viewHeading(requiresSkill?"TPBANK MARKETING STUDIO V1.3":"AI Agent Hybrid","ChatGPT Plus · Không gọi OpenAI API từ PWA"),el("div",{class:"workspace-card"},el("h3",{text:"1. Tạo yêu cầu cho ChatGPT"}),el("label",{for:"hybrid-brief",text:"Yêu cầu nội dung"}),brief,el("label",{for:"hybrid-prompt",text:requiresSkill?"Toàn bộ Skill V1.3 + yêu cầu":"Prompt"}),prompt,...(requiresSkill?[skillStatus,retrySkill]:[]),el("div",{class:"row"},copy,el("a",{class:"btn btn-ghost",href:"https://chatgpt.com/",target:"_blank",rel:"noopener noreferrer",text:"Mở ChatGPT"})),status),canSubmit()?el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"2. Nhập kết quả ChatGPT"}),el("p",{class:"hint",text:"Chỉ nhập nội dung công khai. Lưu nháp trước khi gửi duyệt."}),el("label",{for:"hybrid-json",text:"JSON bản nháp"}),input,el("div",{class:"row"},validate,transfer),preview):el("p",{class:"hint",text:"Tài khoản chỉ đọc/duyệt không có quyền nhập bản nháp."}),el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"3. Phân tích và lập kế hoạch"}),el("p",{text:"Tác vụ Fanpage AI trong ChatGPT hỗ trợ báo cáo tuần. Xem thống kê qua Facebook hoặc Metricool đã kết nối trong ChatGPT; dữ liệu thiếu sẽ không được tự suy đoán."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Facebook / Thống kê",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Kế hoạch 30 ngày",onclick:()=>showView("relaunch")}))));
+  if(["owner","admin"].includes(role()))target.prepend(commandCenter(el));
   if(requiresSkill&&mayReadSkill)void loadSkill();
 }
 function renderWorkspaceSettings(){

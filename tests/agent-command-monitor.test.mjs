@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {auditShell,probe,classifyAudit} from "../scripts/agent-command-monitor.mjs";
+assert.equal(await auditShell(),true);
+const ok=(url,options)=>{assert.equal(options.method,"HEAD");assert.equal(options.credentials,"omit");assert.equal(options.redirect,"manual");assert.equal(new URL(url).origin,"https://tpbank-ai-fanpage-manager.netlify.app");return new Response(null,{status:200,headers:{"content-type":url.endsWith(".js")||url.endsWith(".mjs")?"application/javascript":"text/html"}});};
+const all=await probe(ok);
+assert.equal(all.length,6);
+assert.equal(classifyAudit(true,all).level,"OK");
+assert.equal(classifyAudit(false,all).action,"preview_patch");
+let n=0;const restricted=await probe(async()=>{n++;return new Response(null,{status:403});});
+assert.equal(n,6);assert.equal(classifyAudit(true,restricted).action,"access_review");
+n=0;const bad=await probe(async()=>{n++;return new Response(null,{status:503});});
+assert.equal(n,12);assert.equal(classifyAudit(true,bad).level,"L3");
+const invalid=await probe(async()=>new Response(null,{status:200,headers:{"content-type":"text/html"}}));
+assert.equal(classifyAudit(true,invalid).level,"L3");
+assert.equal(classifyAudit(true,[]).action,"block");
+console.log("Static monitor assertions passed");

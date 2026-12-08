@@ -1,0 +1,22 @@
+name: AI Engineering public shell monitor
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-command-static-monitor
+  cancel-in-progress: false
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node tests/agent-command-policy.test.mjs
+      - run: node tests/agent-command-monitor.test.mjs
+      - run: node scripts/agent-command-monitor.mjs
