@@ -9,7 +9,7 @@ export function proposeShellRepair(source,available){
  const body=match[1];const paths=[...body.matchAll(/"\.\/([^"]*)"/g)].map(m=>m[1]);
  if(new Set(paths).size!==paths.length)return {status:"hold",reason:"duplicate_manifest"};
  const missing=REQUIRED.filter(p=>!paths.includes(p));
- if(missing.some(p=>!available.includes(p)))return {status:"hold",reason:"missing_source_file"};
+ if(REQUIRED.some(p=>!available.includes(p)))return {status:"hold",reason:"missing_source_file"};
  if(!missing.length)return {status:"no_change"};
  const insertion=missing.map(p=>'  "./'+p+'",\n').join("");
  const candidate=source.slice(0,match.index)+match[0].replace("];",insertion+"];")+source.slice(match.index+match[0].length);

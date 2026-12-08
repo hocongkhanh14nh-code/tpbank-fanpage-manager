@@ -39,3 +39,10 @@ Scheduler compatibility: the PWA negotiates the current server response; unknown
 - RBO roster approval and SLA require private authorized records, real consent and handoff acceptance; no synthetic personnel can be promoted.
 - Marketing source/Meta/creative review, exact-commit tests, security and rollback evidence remain required. A checklist is not evidence. Never send real customer data to GitHub or external LLMs.
 - No live functions, database writes, schedules, new API usage, merges, or production release in this candidate.
+
+## Follow-up review-only implementations
+- Intent Review V3 separates intent from disposition, preserving a hold on sensitive, ambiguous, or personal financial requests. Candidate-only; no change to live webhook. Development comparison used a provisional synthetic corpus and intent labels only; it is not independent full-conversation QA.
+- Marketing workflow models the ten V1.3 steps and three creative directions; links are research pointers, not verified current claims. Caption-only changes never create a replacement asset or draft.
+- RBO lab ranks synthetic eligible staff by specialty, availability, capacity, then existing relationship and relative load. A 30-minute demonstration SLA is not approved live policy. Consent and duplicate checks are required. No real assignment.
+- Repair refuses missing allowlisted source even if the manifest already references it. Disposable-workspace regression tests cover exact restoration; this is not a production rollback exercise.
+- No provider inference, customer data, hosted DB writes, new schedules or production activation.

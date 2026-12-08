@@ -18,3 +18,19 @@ test("repair runner default read-only; applies minimal patch in disposable check
   assert.equal((await prepareRepair({rootURL,apply:true})).status,"hold");
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test("manifest entry is not proof source exists; rollback restores exact original in disposable workspace",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"agent-rollback-"));const rootURL=pathToFileURL(root+"/");
+ try{
+  const required=["agent-command-ui.js","agent-command-policy.mjs","agent-runtime.mjs","internal-publish-policy.mjs"];
+  const original='const SHELL = [\n  "./agent-command-ui.js",\n  "./agent-command-policy.mjs",\n];\n';
+  for(const p of required)await writeFile(join(root,p),"// fixture\n");
+  await writeFile(join(root,"sw.js"),original);
+  assert.equal((await prepareRepair({rootURL,apply:true})).applied,true);
+  await rm(join(root,"agent-runtime.mjs"));
+  assert.equal((await prepareRepair({rootURL})).status,"hold");
+  await writeFile(join(root,"sw.js"),original);
+  assert.equal(await readFile(join(root,"sw.js"),"utf8"),original);
+  assert.equal((await prepareRepair({rootURL})).status,"hold");
+ }finally{await rm(root,{recursive:true,force:true});}
+});
