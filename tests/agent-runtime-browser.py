@@ -62,6 +62,18 @@ try:
         agent.select_option("publisher")
         route_button.click()
         expect(page.get_by_text("Quy tắc xác định, không cần AI",exact=False)).to_be_visible()
+        expect(page.get_by_role("heading",name="FLEXIBLE ADVICE — tư vấn linh hoạt có căn cứ")).to_be_visible()
+        btn=page.get_by_role("button",name="Kiểm tra tư vấn linh hoạt")
+        sel=page.get_by_label("Kịch bản tư vấn linh hoạt")
+        btn.click()
+        expect(page.get_by_text("Bản nháp linh hoạt · Chờ duyệt đúng nghĩa nghiệp vụ · Không tự gửi",exact=True)).to_be_visible()
+        for value,reason in [("missing","missing_required_conditions"),("invent","unsupported_or_risky_claim"),("expired","source_changed_or_expired")]:
+            sel.select_option(value)
+            btn.click()
+            expect(page.get_by_text("Đã chặn · "+reason,exact=True)).to_be_visible()
+        sel.select_option("contradiction")
+        btn.click()
+        expect(page.get_by_text("Bản nháp linh hoạt · Chờ duyệt đúng nghĩa nghiệp vụ · Không tự gửi",exact=True)).to_be_visible()
         assert not errors, errors
         assert not blocked, "unexpected external request"
         browser.close()
