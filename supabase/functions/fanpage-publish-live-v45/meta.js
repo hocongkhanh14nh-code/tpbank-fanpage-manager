@@ -1,6 +1,7 @@
 // Source-only candidate. Requires a separately authorized test Page to enable writes in QA.
 // Never pass a production Page token to a Preview instance.
 import {compareScheduled} from "./policy.js";
+import {directFeedBody,scheduleWindow} from "./internal-publish-policy.mjs";
 const PRODUCTION_PAGE="103251161490806";
 const validId=(id,page)=>typeof id==="string"&&new RegExp("^"+page+"_\\d+$").test(id);
 const epoch=v=>typeof v==="number"||/^\d+$/.test(String(v))?Number(v):Math.floor(Date.parse(v)/1000);
@@ -59,9 +60,10 @@ export function createProvider({page,token,version="v26.0",environment="preview"
   return {state:"unverified"};
  }
  async function schedule(context,onStage){
+  const direct=context.internal===true;
   if(!canWrite||typeof onStage!=="function")throw Error("LIVE_DISABLED");
   const {message,at,photos}=context;
-  if(typeof message!=="string"||!message.trim()||!Number.isSafeInteger(at)||at-Math.floor(clock()/1000)<720||at-Math.floor(clock()/1000)>75*86400||!Array.isArray(photos)||photos.length<1||photos.length>4)throw Error("INVALID_SCHEDULE");
+  if(typeof message!=="string"||!message.trim()||!Number.isSafeInteger(at)||(direct?!scheduleWindow(at,clock(),"dispatch"):(at-Math.floor(clock()/1000)<720||at-Math.floor(clock()/1000)>75*86400))||!Array.isArray(photos)||photos.length<1||photos.length>4)throw Error("INVALID_SCHEDULE");
   for(const photo of photos)if(!(photo?.blob instanceof Blob)||photo.blob.size<16||photo.blob.size>8*1024*1024||!["image/png","image/jpeg","image/webp"].includes(photo.blob.type))throw Error("INVALID_IMAGE");
   const ids=[];let id=null;
   try{
@@ -71,14 +73,14 @@ export function createProvider({page,token,version="v26.0",environment="preview"
     if(typeof r.id!=="string"||!/^\d+$/.test(r.id))throw Error("META_WRITE_UNVERIFIED");
     ids.push(r.id);await onStage({state:"sending",photo_ids:[...ids]});
    }
-   if(at-Math.floor(clock()/1000)<600)throw Error("SCHEDULE_WINDOW");
-   const form=new URLSearchParams({message,published:"false",scheduled_publish_time:String(at),unpublished_content_type:"SCHEDULED",attached_media:JSON.stringify(ids.map(media_fbid=>({media_fbid})))});
+   if(direct?!scheduleWindow(at,clock(),"dispatch"):at-Math.floor(clock()/1000)<600)throw Error("SCHEDULE_WINDOW");
+   const form=direct?directFeedBody(message,ids):new URLSearchParams({message,published:"false",scheduled_publish_time:String(at),unpublished_content_type:"SCHEDULED",attached_media:JSON.stringify(ids.map(media_fbid=>({media_fbid})))});
    const r=await graph(page+"/feed","POST",{},form);
    if(!validId(r.id,page))throw Error("META_WRITE_UNVERIFIED");
    id=r.id;await onStage({state:"sending",remote_id:id,photo_ids:[...ids]});
    const check=await lookup({remote_id:id,message,at,photo_ids:ids});
-   if(check.state!=="scheduled")throw Error("META_UNCERTAIN");
-   return {state:"scheduled",id};
+   if(check.state!==(direct?"published":"scheduled"))throw Error("META_UNCERTAIN");
+   return check;
   }catch{await onStage({state:"uncertain",remote_id:id,photo_ids:[...ids]});return {state:"uncertain",id}}
  }
  async function cancel(job){
@@ -89,6 +91,6 @@ export function createProvider({page,token,version="v26.0",environment="preview"
   const r=await listScheduled();if(!r.complete||r.rows.some(x=>x.id===job.remote_id))return {state:"uncertain",id:job.remote_id};
   return {state:"cancelled",id:job.remote_id};
  }
- async function recover(job){if(!job.photo_ids?.length)return {state:"unverified"};const r=await listScheduled();if(!r.complete)return {state:"unverified"};const matches=r.rows.filter(x=>x.message===job.message&&epoch(x.scheduled_publish_time)===job.at&&validId(x.id,page));if(matches.length!==1)return {state:"unverified"};return lookup({...job,remote_id:matches[0].id});}
+ async function recover(job){if(!job.photo_ids?.length)return {state:"unverified"};const r=job.internal?await listScheduled("published_posts",job.at-60):await listScheduled();if(!r.complete)return {state:"unverified"};const matches=r.rows.filter(x=>x.message===job.message&&(job.internal||epoch(x.scheduled_publish_time)===job.at)&&validId(x.id,page));if(matches.length!==1)return {state:"unverified"};return lookup({...job,remote_id:matches[0].id});}
  return {preflight,lookup,schedule,cancel,recover};
 }
