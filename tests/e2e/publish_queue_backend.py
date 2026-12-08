@@ -127,6 +127,7 @@ class Queue(unittest.TestCase):
         later=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=4)).isoformat()
         second=api('owner','reschedule_queue',**{**d,'expected_updated_at':new_version,'scheduled_at':later})
         self.assertEqual(first['job']['id'],second['job']['id'])
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs j join fanpage.content_items i on i.id=j.content_id where i.id='{d['id']}' and j.snapshot={S}.snapshot(i);"),'1')
         self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
         self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}' and attempts=0 and next_check_at=(select scheduled_at from fanpage.content_items where id='{d['id']}');"),'1')
     def test_09_simultaneous_approvals_only_one_job(self):
