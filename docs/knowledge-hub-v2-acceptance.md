@@ -18,3 +18,11 @@ Preview entry: customer-service-v1/knowledge-v2-preview.html. Only project deplo
 | M12 PWA/security | safe-area layout, network status, stale-session guard, strict lab isolation | real iOS, Android, browser cache and role tests |
 Regression: tests/knowledge-hub-v2.mock.test.mjs reads actual files and runs with a mock DOM/transport; does not contact Supabase. Tested in isolated JS runtime; not a browser or full system CI.
 Release: NO-GO until browser/real device and backend tests, SSO and origin review, billing check, and Owner approval. No production changes.
+
+## Phase 2 — approved design retained
+- M01: opt-in 60-second read-only foreground snapshot refresh, not Supabase Realtime push; skips hidden page, offline, busy, focused inputs and open review/selected items, and rechecks editing before applying results. Off by default. No background jobs.
+- M07: queue from existing source/knowledge list, classifies pending, gap, due and covered. Synthetic lab can simulate a changed source once, keeping previously eligible version and new version pending. No live autonomous scheduler or external AI calls.
+- M11: dedicated session-only confirmation journal in existing Tools tab; no actor identity, customer data or storage; clears at logout. Durable server audit remains outstanding.
+- Corrected old browser tests to open approved disclosures and select review tab before asserting original behavior. Added browser test for synthetic research and journal with zero intercepted API calls.
+- Isolated JS checks on source: 141 mock assertions per entry, 16 new operational checks. Browser CI status must be checked on final SHA.
+- No migrations, real backend writes, merge or Production. Existing origin restrictions remain; live backend permission/transaction test and device QA are still required.
