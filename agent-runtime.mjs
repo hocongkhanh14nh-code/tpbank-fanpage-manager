@@ -81,12 +81,25 @@ export function runAll(event,options={}){let run=createRun(event,options);for(le
 export const newLedger=()=>({cap:150000,spent:0,reservations:{}});
 const token=id=>typeof id==="string"&&/^r-[a-z0-9]{1,32}$/.test(id);
 function totalReserved(l){return Object.values(l.reservations).filter(r=>r.state==="reserved"||r.state==="uncertain").reduce((n,r)=>n+r.amount,0);}
+export function ledgerValid(l){
+ if(!exact(l,["cap","spent","reservations"])||l.cap!==150000||!integer(l.spent,150000)||!isRecord(l.reservations))return false;
+ let charged=0,reserved=0;
+ for(const [id,r] of Object.entries(l.reservations)){
+  if(!token(id)||!isRecord(r)||!integer(r.amount,150000)||r.amount===0)return false;
+  if(r.state==="reserved"||r.state==="uncertain"){if(!exact(r,["amount","state"]))return false;reserved+=r.amount;}
+  else if(r.state==="charged"||r.state==="cancelled"){if(!exact(r,["amount","state","actual"])||!integer(r.actual,150000)||r.actual>r.amount||r.state==="cancelled"&&r.actual!==0)return false;charged+=r.actual;}
+  else return false;
+  if(charged+reserved>l.cap)return false;
+ }
+ return l.spent===charged;
+}
 export function reserve(l,id,amount){
- if(!l||l.cap!==150000||!token(id)||!integer(amount,150000)||amount===0||Object.hasOwn(l.reservations,id)||!budgetAvailable(l.spent,totalReserved(l),amount,l.cap))return {ok:false,ledger:l};
+ if(!ledgerValid(l)||!token(id)||!integer(amount,150000)||amount===0||Object.hasOwn(l.reservations,id)||!budgetAvailable(l.spent,totalReserved(l),amount,l.cap))return {ok:false,ledger:l};
  return {ok:true,ledger:{...l,reservations:{...l.reservations,[id]:{amount,state:"reserved"}}}};
 }
 export function settle(l,id,actual,outcome){
- const r=l?.reservations?.[id];
+ if(!ledgerValid(l))return {ok:false,ledger:l};
+ const r=l.reservations[id];
  if(!token(id)||!r||!["reserved","uncertain"].includes(r.state)||!["charged","cancelled","uncertain"].includes(outcome))return {ok:false,ledger:l};
  if(outcome==="uncertain")return {ok:true,ledger:{...l,reservations:{...l.reservations,[id]:{...r,state:"uncertain"}}}};
  if(!integer(actual,150000)||actual>r.amount||(outcome==="cancelled"&&actual!==0))return {ok:false,ledger:l};

@@ -2,7 +2,7 @@
 import {mkdir,readFile,writeFile,rename,rm} from "node:fs/promises";
 import {resolve,join} from "node:path";
 import {randomUUID} from "node:crypto";
-import {newLedger,reserve,settle,runAll,privacyGate} from "../agent-runtime.mjs";
+import {newLedger,reserve,settle,runAll,privacyGate,ledgerValid} from "../agent-runtime.mjs";
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 export async function transaction(directory,operation){
  const root=resolve(directory);await mkdir(root,{recursive:true,mode:0o700});
@@ -11,7 +11,7 @@ export async function transaction(directory,operation){
  if(!locked)throw Error("lock_busy_manual_recovery_required");
  try{
   let state;try{state=JSON.parse(await readFile(file,"utf8"));}catch(e){if(e.code!=="ENOENT")throw Error("ledger_invalid");state={version:1,ledger:newLedger(),runs:[]};}
-  if(state.version!==1||state.ledger?.cap!==150000||!Array.isArray(state.runs))throw Error("ledger_invalid");
+  if(state.version!==1||!ledgerValid(state.ledger)||!Array.isArray(state.runs))throw Error("ledger_invalid");
   const out=operation(state);
   if(!out||typeof out!=="object")throw Error("transaction_invalid");
   if(out.changed){

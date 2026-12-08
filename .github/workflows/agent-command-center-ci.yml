@@ -6,6 +6,8 @@ on:
       - 'agent-runtime.mjs'
       - 'scripts/agent-preview-*'
       - 'scripts/agent-repair-runner.mjs'
+      - 'scripts/agent-readiness.*'
+      - 'tests/agent-readiness.test.mjs'
       - 'tests/agent-repair-runner.test.mjs'
       - '.github/workflows/agent-safe-repair.yml'
       - 'tests/agent-runtime.test.mjs'
@@ -31,7 +33,7 @@ jobs:
           persist-credentials: false
       - run: node tests/agent-command-policy.test.mjs
       - run: node tests/agent-command-monitor.test.mjs
-      - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs tests/agent-repair-runner.test.mjs
+      - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs tests/agent-repair-runner.test.mjs tests/agent-readiness.test.mjs
       - run: |
           node --input-type=module --check < agent-command-ui.js
           node --input-type=module --check < agent-command-lab.js
