@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {AGENTS,safeSignal,incidentPlan,mayExecute,budgetAvailable,releaseAllowed,qaPassed} from "../agent-command-policy.mjs";
+assert.equal(AGENTS.length,14);assert.equal(new Set(AGENTS.map(a=>a[0])).size,14);
+assert.equal(safeSignal({kind:"unknown",verification:"unknown",attempt:0,text:"synthetic"}),null);
+assert.equal(safeSignal({kind:"free text",verification:"unknown",attempt:0}),null);
+assert.equal(incidentPlan(null).action,"block");
+const signal=(kind,verification="unknown",attempt=0)=>({kind,verification,attempt});
+assert.equal(incidentPlan(signal("publish_overdue","absent")).action,"retry_proposal");
+assert.notEqual(incidentPlan(signal("publish_overdue")).action,"retry_proposal");
+assert.equal(incidentPlan(signal("publish_overdue","present")).action,"reconcile");
+assert.notEqual(incidentPlan(signal("transient_connection","absent",3)).action,"retry_proposal");
+assert.equal(incidentPlan(signal("privacy_risk")).action,"isolate_proposal");
+const plan=incidentPlan(signal("publish_overdue","absent"));const checks={killSwitch:false,verifiedAbsent:true,atomicLock:true,withinPolicy:true};
+assert.equal(mayExecute(plan,"simulation",checks),true);assert.equal(mayExecute(plan,"production",checks),false);assert.equal(mayExecute(plan,"simulation",{...checks,killSwitch:true}),false);assert.equal(mayExecute(plan,"simulation",{...checks,atomicLock:false}),false);
+assert.equal(budgetAvailable(149000,500,501),false);assert.equal(budgetAvailable(149000,500,500),true);assert.equal(budgetAvailable(-1,0,1),false);assert.equal(budgetAvailable(0,0,150001,200000),false);
+assert.equal(qaPassed({author:"engineer",reviewer:"qa",unit:true,regression:true,security:true,preview:true}),true);assert.equal(qaPassed({author:"engineer",reviewer:"engineer",unit:true,regression:true,security:true,preview:true}),false);
+assert.equal(releaseAllowed({approved:true}),false);
+console.log("Command Center policy assertions passed");
