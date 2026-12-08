@@ -39,5 +39,6 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           docker cp backend-candidates/knowledge-hub-v2/realtime-preview.review.sql "$PG_CONTAINER:/tmp/realtime-preview.review.sql"
+          docker cp backend-candidates/knowledge-hub-v2/realtime-production.review.sql "$PG_CONTAINER:/tmp/realtime-production.review.sql"
           docker cp tests/knowledge-hub-v2-realtime.local.sql "$PG_CONTAINER:/tmp/test.sql"
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d hub_fixture -f /tmp/test.sql
