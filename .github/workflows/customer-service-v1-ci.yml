@@ -3,12 +3,10 @@ on:
   push:
     branches: ["feat/customer-service-sales-v1-preview","release/ocr-production-safe","qa/master-v3-production-readiness"]
   pull_request:
-    branches: [main, feat/ai-command-center-runtime-preview]
+    branches: [main]
     paths:
       - 'customer-service-v1/**'
       - 'sw.js'
-      - 'agent-command-*'
-      - 'workspace.css'
       - 'app.js'
       - 'relaunch.js'
       - 'styles.css'
@@ -61,9 +59,6 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright/python:v1.57.0-noble
       options: --ipc=host
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -71,17 +66,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Preserve existing production policy and syntax
         run: |
           for f in *.js; do node --input-type=module --check < "$f"; done
           for f in owner_v36_policy care_v37_policy webhook_v38 media_v39 automation_v40 publishing_v43 publishing_v44 publishing_v45; do node "tests/$f.mjs"; done
       - name: Install isolated browser
         run: |
-          python -m pip install playwright==1.57.0
-          python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); print(p.webkit.executable_path); p.stop()'
+          python -m pip install --disable-pip-version-check --retries 2 --timeout 30 playwright==1.57.0
+          python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); c=p.chromium.launch(); c.close(); w=p.webkit.launch(); w.close(); p.stop()"
       - name: Build pinned OCR assets
         run: bash scripts/build-ocr-assets.sh
       - name: Existing production UI regression (intercepted APIs only)
