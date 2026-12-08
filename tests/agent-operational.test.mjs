@@ -106,3 +106,16 @@ test("numeric-only readiness comparison validates nine topics and fails closed",
  assert.equal(reviewReadiness(rows,{...c,live_rbo_prelim:-1}),null);
  assert.equal(readFileSync(new URL("../agent-readiness-evidence.mjs",import.meta.url),"utf8"),readFileSync(new URL("../supabase/functions/fanpage-agent-ops-qa-v1/agent-readiness-evidence.mjs",import.meta.url),"utf8"));
 });
+
+import {readinessWorklist} from "../agent-readiness-evidence.mjs";
+test("readiness worklist uses actual aggregate shape without promoting to live tasks",()=>{
+ const rows=TOPICS.map((source_id,i)=>({source_id,live_count:i<2?1:0,preview_count:i===0?1:0,matching_preview:i===0?1:0}));
+ const c={live_rbo_prelim:0,preview_rbo_prelim:1,internal_queued:0,verified_published_all:4,old_scheduled:3,uncertain:0};
+ const w=readinessWorklist(rows,c);
+ assert.equal(w.knowledge[0].action,"VERIFY_MATCH");assert.equal(w.knowledge[1].action,"REVIEW_PUBLIC_SOURCE_VERSION");assert.equal(w.knowledge[2].action,"RESEARCH_OFFICIAL_SOURCE");
+ assert.equal(w.tasks.length,14);assert.ok(w.tasks.every(t=>!t.execute));assert.equal(w.tasks.find(t=>t.agent==="sales").action,"CONFIGURE_ROSTER");assert.equal(w.tasks.find(t=>t.agent==="publisher").action,"RECONCILE_ONLY");assert.equal(w.releaseAllowed,false);assert.equal(w.assign,false);assert.equal(w.send,false);assert.equal(w.liveWrites,0);assert.equal(readinessWorklist(rows.slice(1),c),null);
+});
+test("Edge entry has a single intact read-only transaction and no duplicated response tail",()=>{
+ const s=readFileSync(new URL("../supabase/functions/fanpage-agent-ops-qa-v1/index.ts",import.meta.url),"utf8");
+ assert.equal(s.split("Deno.serve(").length,2);assert.equal(s.split("if(result.forbidden)").length,2);assert.equal(s.split("const topics=await tx").length,2);assert.match(s,/set transaction isolation level repeatable read, read only/);assert.match(s,/actor\?\.role!=="owner"/);assert.match(s,/source_hash !~ '\[\^a-f0-9\]'/);
+});
