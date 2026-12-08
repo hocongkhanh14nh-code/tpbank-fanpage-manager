@@ -61,6 +61,7 @@ class CareBrowser(unittest.TestCase):
         expect(self.page.locator("#research-queue")).to_be_empty()
     def test_knowledge_local_draft_and_provider_fallback(self):
         self.page.goto(ORIGIN+"/customer-service-v1/knowledge.html")
+        self.page.locator("#rows .hub-actions summary").filter(has_text="Bản nháp tư vấn và đánh giá").click()
         local=self.page.get_by_role("button",name="Bản nháp nguyên văn · không gọi AI")
         expect(local).to_be_visible(timeout=10000)
         local.click()
@@ -71,6 +72,7 @@ class CareBrowser(unittest.TestCase):
         self.assertNotIn("draft",self.calls)
     def test_feedback_structured_only(self):
         self.page.goto(ORIGIN+"/customer-service-v1/knowledge.html")
+        self.page.locator("#rows .hub-actions summary").filter(has_text="Bản nháp tư vấn và đánh giá").click()
         self.page.get_by_label("Đánh giá kiến thức").select_option("missing_condition")
         self.page.get_by_role("button",name="Gửi đánh giá nghiệp vụ").click()
         expect(self.page.locator("#rows")).to_contain_text("Đã ghi nhận đánh giá")
