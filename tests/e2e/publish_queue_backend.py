@@ -30,7 +30,7 @@ def item(status='pending_approval',level='PASS',date="now()+interval '2 hours'")
     qa.sql(f"insert into fanpage.content_items(id,title,body,status,scheduled_at,media_assets,metadata,approved_by,approved_at) values('{id}','QA article','Synthetic text only','{status}',{date},'{media}'::jsonb,'{meta}'::jsonb,{approved});")
     if status=='approved':qa.sql(f"insert into fanpage.approval_events(content_id,action,reviewer_id,note) values('{id}','approved','{owner}','QA initial approval');")
     version=qa.sql(f"select to_char(updated_at at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') from fanpage.content_items where id='{id}';")
-    return dict(id=id,expected_updated_at=version,note='QA confirmation',acknowledge_override=True,confirm=True)
+    return dict(id=id,expected_updated_at=version,note='QA confirmation',acknowledge_override=True,confirm=True,expected_scheduler_mode='internal_v1')
 class Queue(unittest.TestCase):
     def test_01_future_approval_atomic_and_single_job(self):
         d=item();id=d['id'];r=api('owner','approve_queue',**d)
@@ -57,7 +57,8 @@ class Queue(unittest.TestCase):
         api('owner','approve_queue',409,**d)
         self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{id}';"),'pending_approval')
         api('owner','set_enabled',enabled=True,confirm=True)
-        old=item('approved',date="now()+interval '5 minutes'");api('owner','queue_approved',409,**old)
+        old=item('approved',date="now()-interval '5 minutes'");api('owner','queue_approved',409,**old)
+        soon=item('approved',date="now()+interval '5 minutes'");self.assertEqual(api('owner','queue_approved',**soon)['job']['state'],'queued')
         warn=item('approved','WARNING');api('owner','queue_approved',400,**{**warn,'acknowledge_override':False})
         self.assertEqual(qa.sql(f"select coalesce(sum(attempts),0) from {S}.jobs;"),'0')
     def test_04_two_distinct_posts_queue_independently(self):
@@ -107,6 +108,35 @@ class Queue(unittest.TestCase):
             (select count(*) from {S}.jobs where content_id='{content_id}')+
             (select count(*) from {S}.metricool_handoffs where content_id='{content_id}' and released_at is null);
         """),'1')
+    def test_07_mode_required_no_partial_write(self):
+        d=item()
+        self.assertEqual(api('owner','status')['scheduler_mode'],'internal_v1')
+        missing={k:v for k,v in d.items() if k!='expected_scheduler_mode'}
+        api('owner','approve_queue',400,**missing)
+        api('owner','approve_queue',400,**{**d,'expected_scheduler_mode':'legacy'})
+        self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{d['id']}';"),'pending_approval')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'0')
+    def test_08_reschedule_transaction_preserves_job_identity(self):
+        d=item('approved')
+        at=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=3)).isoformat()
+        first=api('owner','reschedule_queue',**{**d,'scheduled_at':at})
+        self.assertEqual(first['job']['state'],'queued')
+        self.assertEqual(first['job']['reason'],'INTERNAL_QUEUE')
+        api('owner','reschedule_queue',409,**{**d,'scheduled_at':at})
+        new_version=qa.sql(f"""select to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') from fanpage.content_items where id='{d['id']}';""")
+        later=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=4)).isoformat()
+        second=api('owner','reschedule_queue',**{**d,'expected_updated_at':new_version,'scheduled_at':later})
+        self.assertEqual(first['job']['id'],second['job']['id'])
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}' and attempts=0 and next_check_at=(select scheduled_at from fanpage.content_items where id='{d['id']}');"),'1')
+    def test_09_simultaneous_approvals_only_one_job(self):
+        d=item()
+        def request():
+            return qa.request(EDGE,{'action':'approve_queue',**d},{'Origin':ORIGIN,'Authorization':'Bearer '+TOKENS['owner'],'apikey':qa.ENV['ANON_KEY']})[0]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(request);b=pool.submit(request)
+            self.assertEqual(sorted([a.result(),b.result()]),[200,409])
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
 if __name__=='__main__':
     qa.ENV=qa.status_env(os.environ['QA_SUPABASE_DIR']);seed()
     with tempfile.TemporaryDirectory(prefix='publish-queue-local-') as tmp:
