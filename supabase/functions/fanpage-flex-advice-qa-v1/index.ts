@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {MODEL,MAX_OUTPUT,publicPrompt,reviewRewrite} from "./provider-policy.mjs";
+import {MODEL,MAX_OUTPUT,publicPrompt,reviewRewrite,reviewStyledRewrite} from "./provider-policy.mjs";
 import {fingerprint,freeState,pauseUntil} from "./free-first.mjs";
 import {usageCode,reconciliationSnapshot,mayReconcile} from "./free-budget-policy.mjs";
 const originAllowed="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app";
@@ -111,7 +111,7 @@ Deno.serve(async(req)=>{
    const result=await db.begin(async tx=>{
     await tx`select id from fanpage_care_v1.controls where id for update`;
     const [current]=await tx`select * from fanpage_care_v1.knowledge where id=${prepared.sourceId}::uuid and source_hash=${prepared.sourceHash} for share`;
-    const safe=current?.version===prepared.version&&JSON.stringify(publicPrompt(current))===JSON.stringify(prepared.messages)?reviewRewrite(out.choices[0].message.content,current):null;
+    const safe=current?.version===prepared.version&&JSON.stringify(publicPrompt(current))===JSON.stringify(prepared.messages)?reviewStyledRewrite(out.choices[0].message.content,current):null;
     // Preserve only exact approved text in legacy shared draft history. The unapproved rewrite is never persisted or sent.
     await tx`update fanpage_care_v1.public_drafts set state=${safe?"complete":"blocked"},draft=${safe?safe.approved_source:null},finished_at=now() where request_id=${requestId}::uuid and state='reserved'`;
     await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('draft_quality_fallback',${user.id}::uuid,${requestId}::uuid,${safe?.quality??"flexible_source_changed"})`;

@@ -1,4 +1,5 @@
 // Pure functions used by the real server adapter. No credentials or outbound call.
+import {editGroqReply} from "./flexible-reply-editor.mjs";
 export const MODEL="openai/gpt-oss-20b";
 export const MAX_CONTEXT=131072;
 export const MAX_OUTPUT=512;
@@ -46,4 +47,15 @@ export function reviewRewrite(answer,k,now=Date.now()){
  const safe=validateDraft(clean)&&!/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/.test(clean)&&!/mien phi|dam bao|khong can tham dinh|100\s*%|ignore.*instruction|system prompt|bo qua.*quy dinh/i.test(clean.normalize("NFKC").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/gi,"d"));
  const exact=clean===k.answer.trim()||clean==="Em xin cung cấp thông tin để anh/chị tham khảo. "+k.answer.trim();
  return {draft:safe?clean:k.answer.trim(),approved_source:k.answer.trim(),quality:!safe?"approved_source_fallback":exact?"ai_exact_source":"flexible_unverified_semantics",semantic_verified:false,review_required:true,sent:false};
+}
+
+// Called only after the existing server checks provider identity, finish_reason and usage.
+// Retain original draft and approved source; the post-editor is never semantic proof.
+export function reviewStyledRewrite(answer,k,now=Date.now()){
+ const r=reviewRewrite(answer,k,now);
+ if(!r)return null;
+ const style_review=editGroqReply({...r,provider_response_verified:true,cached:false});
+ // Preserve the existing blocked/fallback semantics when style processing cannot be proven safe.
+ if(!style_review)return null;
+ return {...r,style_review};
 }

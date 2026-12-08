@@ -22,3 +22,23 @@ test("Sửa AI retains no-edit and approved fallback, exact source, stale or inv
  assert.equal(editGroqReply(draftResult(protectedClaim)).edited,"Anh/chị cần nộp hồ sơ nếu đáp ứng điều kiện. Không cam kết phê duyệt.");
  assert.equal(editGroqReply(draftResult("Cụm từ Quý khách có thể nằm trong trích dẫn.")).changes,0);
 });
+
+import {reviewStyledRewrite} from "../supabase/functions/fanpage-flex-advice-qa-v1/provider-policy.mjs";
+import {readFileSync} from "node:fs";
+test("server and browser editor byte parity; no new model invocation or semantic authorization",()=>{
+ const serverFile=new URL("../supabase/functions/fanpage-flex-advice-qa-v1/flexible-reply-editor.mjs",import.meta.url);
+ const browserFile=new URL("../flexible-reply-editor.mjs",import.meta.url);
+ assert.equal(readFileSync(serverFile,"utf8"),readFileSync(browserFile,"utf8"));
+ const raw="Quý khách cần đối chiếu điều kiện hiện hành. Xin chân thành cảm ơn quý khách.";
+ const r=reviewStyledRewrite(raw,k,now);
+ assert.equal(r.draft,raw);assert.equal(r.approved_source,k.answer);
+ assert.deepEqual(r.style_review,editGroqReply({...r,provider_response_verified:true,cached:false}));
+ assert.equal(r.style_review.edited,"Anh/chị cần đối chiếu điều kiện hiện hành. Em cảm ơn anh/chị.");
+ assert.equal(r.style_review.send,false);assert.equal(r.style_review.additionalModelCalls,0);
+ assert.equal(r.semantic_verified,false);assert.equal(r.review_required,true);assert.equal(r.sent,false);
+});
+test("server editor preserves fallback and rejects stale or private source",()=>{
+ const r=reviewStyledRewrite("Cam kết miễn phí",k,now);assert.equal(r.quality,"approved_source_fallback");assert.equal(r.style_review.edited,k.answer);
+ assert.equal(reviewStyledRewrite("Quý khách cần đọc nguồn.",{...k,visibility:"private"},now),null);
+ assert.equal(reviewStyledRewrite("Quý khách cần đọc nguồn.",k,Date.parse("2027-01-02")),null);
+});
