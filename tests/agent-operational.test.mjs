@@ -92,3 +92,17 @@ test("PWA caches both new imported shell modules and bumps cache version",()=>{
 });
 
 test("internal scheduling readiness does not require a legacy Meta booking",()=>{const r=operationalReport({...row,legacy_remote_scheduled:0},stamp,{total:0,verified_future:0,overdue:0});const p=fivePriorities(r)[0];assert.equal(p.state,"REVIEW");assert.match(p.reason,/hàng đợi nội bộ/);assert.equal(r.releaseAllowed,false);assert.equal(fivePriorities(operationalReport({...row,legacy_remote_scheduled:0,overdue_queued:1},stamp,{total:0,verified_future:0,overdue:0}))[0].state,"HOLD");});
+
+import {reviewReadiness,TOPICS} from "../agent-readiness-evidence.mjs";
+test("numeric-only readiness comparison validates nine topics and fails closed",()=>{
+ const rows=TOPICS.map((source_id,i)=>({source_id,live_count:i===0?1:0,preview_count:i===0?1:0,matching_preview:0}));
+ const c={live_rbo_prelim:0,preview_rbo_prelim:1,internal_queued:0,verified_published_all:2,old_scheduled:1,uncertain:0};
+ assert.deepEqual(reviewReadiness(rows,c),{topics:rows,counts:c});
+ assert.equal(reviewReadiness(rows.slice(1),c),null);
+ assert.equal(reviewReadiness([rows[0],...rows.slice(0,-1)],c),null);
+ assert.equal(reviewReadiness([{...rows[0],matching_preview:2},...rows.slice(1)],c),null);
+ assert.equal(reviewReadiness([{...rows[0],source_url:"fixture"},...rows.slice(1)],c),null);
+ assert.equal(reviewReadiness(rows,{...c,customerId:"fixture"}),null);
+ assert.equal(reviewReadiness(rows,{...c,live_rbo_prelim:-1}),null);
+ assert.equal(readFileSync(new URL("../agent-readiness-evidence.mjs",import.meta.url),"utf8"),readFileSync(new URL("../supabase/functions/fanpage-agent-ops-qa-v1/agent-readiness-evidence.mjs",import.meta.url),"utf8"));
+});

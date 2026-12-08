@@ -4,6 +4,7 @@ on:
     paths:
       - 'agent-command-*'
       - 'agent-runtime.mjs'
+      - 'agent-readiness-evidence.mjs'
       - 'agent-marketing-brief.mjs'
       - 'agent-marketing-workflow.mjs'
       - 'agent-handoff-review.mjs'
