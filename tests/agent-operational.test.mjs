@@ -29,3 +29,26 @@ test("five priorities distinguish evidence from release approval",()=>{
  assert.equal(p.length,5);assert.equal(p[0].state,"HOLD");assert.equal(p[4].state,"REVIEW");assert.equal(fivePriorities({...r,releaseAllowed:true}),null);assert.equal(fivePriorities({...r,providerInferenceCalls:1}),null);
  assert.equal(fivePriorities({...r,snapshot:{...r.snapshot,stuck_jobs:1}})[4].state,"HOLD");
 });
+
+import {classifyQA,evaluateIndependentQA} from "../scripts/agent-semantic-qa.mjs";
+test("legacy future schedule evidence is not a publication receipt and never grants release",()=>{
+ const e={total:"3",verified_future:"3",overdue:"0"},r=operationalReport(row,stamp,e);
+ assert.equal(r.tasks.find(t=>t.agent==="publisher").state,"inspected");assert.equal(r.issues.includes("legacy_reconciliation"),false);assert.equal(fivePriorities(r)[0].state,"REVIEW");assert.equal(r.releaseAllowed,false);
+ assert.equal(operationalReport(row,stamp,{total:3,verified_future:3,overdue:1}),null);
+ assert.equal(operationalReport(row,stamp,{total:2,verified_future:2,overdue:0}),null);
+ const late=operationalReport(row,stamp,{total:3,verified_future:2,overdue:1});
+ assert.equal(late.tasks.find(t=>t.agent==="publisher").state,"hold");assert.equal(fivePriorities(late)[0].state,"HOLD");
+ assert.equal(fivePriorities(operationalReport(row,stamp))[0].state,"HOLD");
+});
+test("QA candidate distinguishes application request without overriding refusal or sensitive unknown",()=>{
+ assert.deepEqual(classifyQA("Em muốn đăng ký vay mua ô tô"),{intent:"application",product:"auto"});
+ assert.deepEqual(classifyQA("Tôi muốn làm hồ sơ vay kinh doanh"),{intent:"application",product:"business"});
+ assert.equal(classifyQA("Tôi không muốn đăng ký vay mua ô tô").intent,"decline");
+ assert.equal(classifyQA("Em muốn đăng ký vay mua ô tô, tư vấn giúp em cách làm").intent,"consultation");
+ assert.equal(classifyQA("Em muốn đăng ký vay mua ô tô, OTP 123456").intent,"unknown");
+ assert.equal(evaluateIndependentQA([],{}).status,"HOLD");
+ const m={frozenBeforeEvaluation:true,humanLabelsVerified:true,reviewerIndependent:true,datasetVersion:"qa-test"};
+ const small=[{caseId:"case-application",channel:"messenger",expectedIntent:"application",expectedProduct:"auto",text:"Em muốn đăng ký vay mua ô tô",postText:""}];
+ const r=evaluateIndependentQA(small,m);assert.equal(r.status,"HOLD");assert.equal(r.scores[0].correct,1);assert.equal(r.releaseAllowed,false);
+ assert.equal(evaluateIndependentQA([{...small[0],actualIntent:"application"}],m).reason,"invalid_rows");
+});

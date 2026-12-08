@@ -23,7 +23,7 @@ Deno.serve(async(req)=>{
   const user=await response.json();if(typeof user?.id!=="string"||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(user.id))return reply(401,{error:"Phiên không hợp lệ."});
   db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
   const result=await db.begin(async tx=>{
-   await tx`set transaction read only`;
+   await tx`set transaction isolation level repeatable read, read only`;
    await tx`set local statement_timeout='5s'`;
    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid`;
    if(actor?.role!=="owner"||actor.is_active!==true)return {forbidden:true};
@@ -44,7 +44,12 @@ SELECT
  (SELECT reserved_vnd FROM fanpage_care_v1.monthly_budget,m WHERE month_start=m.d) AS reserved_vnd,
  (SELECT count(*) FROM fanpage_care_v1.providers WHERE enabled AND data_authorized AND price_valid_until>now() AND approved_by IS NOT NULL AND approved_at IS NOT NULL) AS eligible_providers,
  (SELECT count(*) FROM fanpage_care_v1.reservations,m WHERE month_start=m.d AND settled_at IS NULL) AS unsettled_reservations`;
-   return {report:operationalReport(row,new Date().toISOString())};
+   // Same consistent read-only snapshot. Never return post IDs, content or provider credentials.
+   const [legacy]=await tx`select count(*) as total,
+    count(*) filter(where (snapshot->>'scheduled_at')::timestamptz>=now() and reason='META_VERIFIED' and remote_id is not null) as verified_future,
+    count(*) filter(where (snapshot->>'scheduled_at')::timestamptz<now()) as overdue
+    from fanpage_publish_v45.jobs where state='scheduled'`;
+   return {report:operationalReport(row,new Date().toISOString(),legacy)};
   });
   if(result.forbidden)return reply(403,{error:"Chỉ Owner."});
   return result.report?reply(200,result.report):reply(409,{error:"Thiếu dữ liệu xác minh. Không suy ra trạng thái an toàn."});
