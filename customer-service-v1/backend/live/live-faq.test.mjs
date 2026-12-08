@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {eligibleFaq,switches,firstInbound,unansweredComment,metaReady,sourceProof,verifyContext} from './live-faq.mjs';import {sources} from './source-catalog.mjs';import {sendOnce} from './automation.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {eligibleFaq,switches,firstInbound,unansweredComment,metaReady,sourceProof,sourceProofDetails,sourceTextV1,latestUnansweredInbound,verifyContext} from './live-faq.mjs';import {sources} from './source-catalog.mjs';import {sendOnce} from './automation.js';
 const now=Date.parse('2026-12-06T06:00:00Z'),page='123',appId='456',sender='789';
 const rec={...sources[0],id:'fixture',version:1,source_url:sources[0].url,source_hash:'a'.repeat(64),status:'approved',visibility:'public',approved_by:'fixture',scope:{conditions_verified:true,general:true},valid_from:'2026-12-01',valid_until:'2026-12-31'};
 const ev={channel:'messenger',key:'m:mid.fixture',text:rec.question,sender,target:sender,timestamp:now-1000};
@@ -22,3 +22,27 @@ test('no source hash mismatch override',async()=>{const html='QR Vạn năng';as
 test('source byte match',async()=>{const html='QR Vạn năng';const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(html))),x=>x.toString(16).padStart(2,'0')).join('');assert.equal(await sourceProof({...rec,source_hash:hash},async()=>new Response(html,{headers:{'content-type':'text/html'}})),true);});
 test('graph identity and conversation fixture',async()=>{const fetcher=async u=>new Response(JSON.stringify(u.includes('/me?')?{id:page}:u.includes('/subscribed_apps?')?{data:[{id:appId,subscribed_fields:['messages']}]}:conv));assert.equal(await verifyContext({version:'v26.0',page,appId,e:ev,token:'fake',fetcher}),true);});
 test('send once on ambiguous error',async()=>{let n=0;const r=await sendOnce({version:'v26.0',page,event:ev,answer:rec.answer,token:'fake',fetcher:async()=>{n++;throw Error('timeout')}});assert.equal(n,1);assert.equal(r.state,'uncertain');});
+
+const htmlResponse=body=>new Response(body,{headers:{'content-type':'text/html'}});
+const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
+test('explicit approved text baseline ignores script and markup changes but not product text',async()=>{
+ const a='<main><h1>QR Vạn năng</h1><p>Thanh toán</p><script>one()</script></main>';
+ const k={...rec,scope:{...rec.scope,source_proof_mode:'text_v1'},source_hash:await digest(sourceTextV1(a))};
+ assert.equal(await sourceProofDetails(k,async()=>htmlResponse('<main class="new"><h1>QR Vạn năng</h1><p>Thanh toán</p><script>two()</script></main>')),'verified');
+ assert.equal(await sourceProofDetails(k,async()=>htmlResponse('<h1>QR Vạn năng</h1><p>Ngừng cung cấp</p>')),'source_hash_mismatch');
+ assert.equal(await sourceProofDetails({...k,approved_by:null},async()=>htmlResponse(a)),'source_text_baseline_unapproved');
+ assert.equal(await sourceProofDetails({...k,scope:rec.scope},async()=>htmlResponse(a)),'source_hash_mismatch');
+});
+test('source failure diagnostics do not approve missing evidence or failed network',async()=>{
+ assert.equal(await sourceProofDetails(rec,async()=>new Response('unavailable',{status:503})),'source_http_unavailable');
+ assert.equal(await sourceProofDetails(rec,async()=>htmlResponse('<script>QR Vạn năng</script>')),'source_product_evidence_missing');
+ assert.equal(await sourceProofDetails(rec,async()=>{throw Error('network')}),'source_fetch_or_read_failed');
+});
+test('older customer-only history can pass, Page response and ambiguous timing cannot',()=>{
+ const a={id:'mid.fixture',from:{id:sender},created_time:new Date(ev.timestamp).toISOString()}, b={id:'older',from:{id:sender},created_time:new Date(ev.timestamp-10000).toISOString()};
+ const d=(prior)=>({data:[{messages:{data:[a,prior],paging:{next:'older-history'}}}]});
+ assert.equal(latestUnansweredInbound(d(b),ev,page),true);
+ assert.equal(latestUnansweredInbound(d({...b,from:{id:page}}),ev,page),false);
+ assert.equal(latestUnansweredInbound(d({...b,created_time:a.created_time}),ev,page),false);
+});
+test('canonical vehicle source is distinct, no automatic knowledge approval',()=>assert.ok(sources.some(s=>s.id==='auto-product-canonical'&&s.url==='https://tpb.vn/vay-mua-o-to')));

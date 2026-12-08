@@ -1,7 +1,7 @@
 name: Unified Production release — isolated E2E
 on:
   push:
-    branches: ['release/ocr-production-safe']
+    branches: ['release/ocr-production-safe', 'qa/master-v3-production-readiness']
     paths:
       - 'tests/e2e/**'
       - 'customer-service-v1/backend/production/operations.ts'
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   local-e2e:
-    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/release/ocr-production-safe'
+    if: github.event.repository.visibility == 'public' && (github.ref == 'refs/heads/release/ocr-production-safe' || github.ref == 'refs/heads/qa/master-v3-production-readiness')
     strategy:
       fail-fast: false
       matrix:

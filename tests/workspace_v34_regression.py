@@ -254,16 +254,24 @@ class TestWorkspace(unittest.TestCase):
         self.select("1")
         self.assertEqual(self.page.locator("#view-review").evaluate("""root=>{const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;const bad=[];while(n=w.nextNode())if(/^(null|undefined)$/i.test(n.textContent.trim())&&n.parentElement.getClientRects().length)bad.push(n.textContent);return bad;}"""),[])
         self.tab("posts");expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
-    def test_owner_override_without_note(self):
+    def test_owner_warning_requires_note_and_fail_or_none_stay_blocked(self):
         self.login();self.tab("review");expect(self.page.locator("#list .item")).to_have_count(3)
-        for ix,id in enumerate(["1","2","5"]):
-            self.select(id);approve=self.page.locator('[data-action="approve"]');expect(approve).to_be_disabled()
-            self.page.check("#warning-ack");expect(approve).to_be_enabled()
-            approve.click();self.page.locator('[data-confirm="approve"]').click()
-            expect(self.page.locator("#list .item")).to_have_count(2-ix)
+        for item_id in ("2", "5"):
+            self.select(item_id)
+            expect(self.page.locator('[data-action="approve"]')).to_be_disabled()
+            expect(self.page.locator("#warning-ack")).to_have_count(0)
+        self.select("1")
+        approve=self.page.locator('[data-action="approve"]')
+        self.page.check("#warning-ack");expect(approve).to_be_disabled()
+        self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
+        expect(approve).to_be_enabled()
+        approve.click();self.page.locator('[data-confirm="approve"]').click()
+        expect(self.page.locator("#list .item")).to_have_count(2)
         approvals=[b for _,a,b in self.calls if a=="owner_review"]
-        self.assertEqual(len(approvals),3)
-        self.assertTrue(all(b["note"]=="" and b["acknowledge_override"] is True for b in approvals))
+        self.assertEqual(len(approvals),1)
+        self.assertEqual(approvals[0]["id"],"1")
+        self.assertTrue(approvals[0]["acknowledge_override"])
+        self.assertEqual(approvals[0]["note"],"Đã xác minh cảnh báo trong ca QA")
     def test_approver_restrictions(self):
         self.role="approver";self.login();self.tab("review")
         expect(self.page.locator("#list .item")).to_have_count(3)
@@ -276,6 +284,7 @@ class TestWorkspace(unittest.TestCase):
         self.assertFalse(any(a=="owner_permissions" or a=="owner_review" for _,a,_ in self.calls))
     def test_manage_reviewers(self):
         self.login();self.tab("settings")
+        expect(self.page.locator("#owner-override-status")).to_have_text("Owner: duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL hoặc chưa kiểm tra cần xử lý trước khi duyệt.")
         expect(self.page.locator("#reviewer-list")).to_contain_text("Chưa có kiểm duyệt viên")
         self.page.fill("#reviewer-email","reviewer@example.invalid")
         self.page.fill("#reviewer-name","Kiểm duyệt QA")
@@ -504,7 +513,9 @@ class TestWorkspace(unittest.TestCase):
         self.page.get_by_role("button",name="Bật tự động đặt lịch",exact=True).click()
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Tự động xuất bản: BẬT")
         self.tab("review");self.select("1");self.page.check("#warning-ack")
-        expect(self.page.locator("#auto-queue-v45")).to_be_checked()
+        expect(self.page.locator("#auto-queue-v45")).not_to_be_checked()
+        self.page.check("#auto-queue-v45")
+        self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
         self.page.locator('[data-action="approve"]').click()
         self.page.locator('[data-confirm="approve"]').click()
         expect(self.page.locator("#list .item")).to_have_count(2)
@@ -520,27 +531,28 @@ class TestWorkspace(unittest.TestCase):
         self.items[0].update({"platform":"facebook","content_type":"post","status":"approved"})
         self.login();self.tab("care")
         panel=self.page.locator("#live-publish-v45")
-        expect(panel).to_contain_text("Đã duyệt nhưng chưa đưa vào hàng đợi Facebook")
+        expect(panel).to_contain_text("Đã duyệt — chưa có giao dịch qua Meta App cũ")
         self.assertFalse(any(a=="queue_approved" for _,a,_ in self.calls))
         panel.get_by_role("button",name="Mở bài để kiểm tra và đặt lịch",exact=True).click()
         detail=self.page.locator("#live-publish-item")
-        expect(detail).to_contain_text("Đã duyệt nhưng chưa đưa vào hàng đợi Facebook")
-        detail.get_by_role("button",name="Xác nhận đưa vào hàng đợi",exact=True).click()
+        expect(detail).to_contain_text("Đã duyệt — chưa có giao dịch qua Meta App cũ")
+        detail.get_by_role("button",name="Gửi qua Meta App cũ (không dùng cùng Metricool)",exact=True).click()
         expect(detail).to_contain_text("Chờ gửi Meta")
-        expect(detail.get_by_role("button",name="Xác nhận đưa vào hàng đợi",exact=True)).to_have_count(0)
+        expect(detail.get_by_role("button",name="Gửi qua Meta App cũ (không dùng cùng Metricool)",exact=True)).to_have_count(0)
         self.assertEqual(sum(a=="queue_approved" for _,a,_ in self.calls),1)
         self.assertEqual(len(self.live_jobs),1)
     def test_approve_only_is_explicit_and_warned(self):
         self.live_test=True;self.live_enabled=True
         self.items[0].update({"platform":"facebook","content_type":"post"})
         self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
-        self.page.uncheck("#auto-queue-v45")
+        expect(self.page.locator("#auto-queue-v45")).not_to_be_checked()
+        self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
         expect(self.page.locator('[data-action="approve"]')).to_have_text("Chỉ duyệt")
         self.page.locator('[data-action="approve"]').click()
         self.page.locator('[data-confirm="approve"]').click()
         expect(self.page.locator("#list .item")).to_have_count(2)
         self.tab("care")
-        expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã duyệt nhưng chưa đưa vào hàng đợi Facebook")
+        expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã duyệt — chưa có giao dịch qua Meta App cũ")
         self.assertFalse(any(a in ("approve_queue","queue_approved") for _,a,_ in self.calls))
     def test_v51_production_ui_optional_nulls_and_compact_overview(self):
         self.live_test=True
@@ -575,4 +587,31 @@ class TestWorkspace(unittest.TestCase):
         expect(detail.locator(".body")).to_have_text(self.items[2]["body"])
         expect(detail.locator(".v51-fold:not(.editorial-info):not(.policy-guide):not(.media-guide)")).to_have_count(0)
         self.assertFalse(any(a in ["save_content","submit_content","review_content","approve_queue","schedule","publish"] for _,a,_ in self.calls))
+    def test_local_pwa_shell_reopens_offline(self):
+        context=self.browser.new_context(
+            viewport={"width":390,"height":844},
+            service_workers="allow",
+        )
+        try:
+            context.route("**/*",lambda route: route.continue_() if route.request.url.startswith(BASE) else route.abort())
+            page=context.new_page()
+            page.goto(BASE)
+            expect(page.locator("#email")).to_be_visible()
+            page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
+            cached=page.evaluate("""async () => {
+                const names=await caches.keys();
+                const shell=names.find(name=>name.startsWith("fm-shell-"));
+                if(!shell)return false;
+                const cache=await caches.open(shell);
+                return (await Promise.all([
+                    "index.html","app.js","metricool-handoff.js","manifest.webmanifest"
+                ].map(file=>cache.match(file)))).every(Boolean);
+            }""")
+            self.assertTrue(cached)
+            context.set_offline(True)
+            page.reload(wait_until="load")
+            expect(page.locator("#email")).to_be_visible()
+            self.assertTrue(page.evaluate("Boolean(navigator.serviceWorker.controller)"))
+        finally:
+            context.close()
 if __name__=="__main__":unittest.main(verbosity=2)

@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {classify,scanPost,validSource,transition} from "./policy.js";
 import {verificationToken} from "./signature.js";
+import {approvalRevokeGuard,remoteMatch} from "./owner-revoke-policy.js";
 const ALLOWED_ORIGINS = new Set(["https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","https://tpbank-ai-fanpage-manager.netlify.app"]);
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
@@ -11,7 +12,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const datePattern=/^\d{4}-\d{2}-\d{2}$/;
 let db:any;
 function sql(){if(!database)throw Error("UNAVAILABLE");return db??=postgres(database,{ssl:"require",prepare:false,max:2,connect_timeout:10,idle_timeout:20});}
-const errors:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],INVALID:[400,"Thông tin không hợp lệ."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi thao tác."],LOCKED:[409,"Trạng thái bài không cho phép thao tác."],META_UNVERIFIED:[409,"Chưa xác minh được lịch đăng trên Facebook. Không thay đổi trạng thái bài."],META_SCHEDULED:[409,"Facebook đang có bài hẹn giờ hoặc chưa xác định được liên kết bài. Hãy hủy lịch đúng bài trên Meta Business Suite và kiểm tra lại. PWA chưa thay đổi bài."],META_LINKED:[409,"Bài có dấu hiệu đã được hẹn giờ bên ngoài. Cần đối soát mã bài Meta trước khi hủy."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."],UNAVAILABLE:[503,"Backend chưa sẵn sàng."]};
+const errors:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],INVALID:[400,"Thông tin không hợp lệ."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi thao tác."],LOCKED:[409,"Trạng thái bài không cho phép thao tác."],META_UNVERIFIED:[409,"Chưa xác minh được lịch đăng trên Facebook. Không thay đổi trạng thái bài."],META_SCHEDULED:[409,"Facebook đang có bài hẹn giờ hoặc chưa xác định được liên kết bài. Hãy hủy lịch đúng bài trên Meta Business Suite và kiểm tra lại. PWA chưa thay đổi bài."],META_LINKED:[409,"Bài có dấu hiệu đã được hẹn giờ bên ngoài. Cần đối soát mã bài Meta trước khi hủy."],METRICOOL_CHECK_REQUIRED:[409,"Owner cần xác nhận đã đối soát Metricool và các gói chuyển bài chưa sử dụng."],ACTIVE_JOB:[409,"Bài còn giao dịch Meta đang hoạt động hoặc chưa xác minh hủy. Hủy đúng lịch của bài này trước."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."],UNAVAILABLE:[503,"Backend chưa sẵn sàng."]};
 function object(v:any){for(let i=0;i<2&&typeof v==="string";i++){try{v=JSON.parse(v)}catch{return {}}}return v&&typeof v==="object"&&!Array.isArray(v)?v:{}}
 const careScopes=["pages_messaging","pages_manage_metadata","pages_manage_engagement","pages_read_engagement","pages_read_user_content"];
 async function account(tx:any){
@@ -35,6 +36,30 @@ async function checkSchedule(tx:any){
  if(d.data.length||d.paging?.next)throw Error("META_SCHEDULED");
  return "meta_scheduled_posts_empty";
  }catch(e){if(e instanceof Error&&e.message==="META_SCHEDULED")throw e;throw Error("META_UNVERIFIED")}
+}
+// Revoke only the selected approval; unrelated scheduled posts do not block it.
+async function checkApprovalRevocation(tx:any,item:any,externalChecked:boolean){
+ const jobs=await tx`SELECT state,remote_id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid FOR UPDATE`;
+ const gate=approvalRevokeGuard(item,jobs,externalChecked);if(gate)throw Error(gate);
+ const acc=await account(tx);
+ if(!acc||!/^[0-9]+$/.test(acc.external_page_id)||!/^v\d+\.\d+$/.test(graphVersion))throw Error("META_UNVERIFIED");
+ const [v]=await tx`SELECT fanpage.vault_get(${acc.token_vault_id}::uuid) AS token`;if(!v?.token)throw Error("META_UNVERIFIED");
+ // Only fixed Graph host and edge names. Cursor pagination is bounded and fails closed.
+ for(const edge of ["scheduled_posts","published_posts"]){
+  let after="";
+  for(let page=0;page<5;page++){
+   const u=new URL("https://graph.facebook.com/"+graphVersion+"/"+acc.external_page_id+"/"+edge);
+   u.searchParams.set("fields","id,message,is_published,scheduled_publish_time,created_time");u.searchParams.set("limit","100");
+   if(edge==="published_posts")u.searchParams.set("since",String(Math.floor(Date.parse(item.approved_at)/1000)));
+   if(after)u.searchParams.set("after",after);
+   let d:any;try{const r=await fetch(u,{headers:{Authorization:"Bearer "+v.token},signal:AbortSignal.timeout(6500)});if(!r.ok)throw Error("META_UNVERIFIED");d=await r.json();}catch{throw Error("META_UNVERIFIED")}
+   if(!Array.isArray(d?.data)||d.error)throw Error("META_UNVERIFIED");
+   for(const row of d.data){const hit=remoteMatch(item,row,jobs,edge);if(hit==="match")throw Error("META_SCHEDULED");if(hit==="unknown")throw Error("META_UNVERIFIED");}
+   if(!d.paging?.next)break;
+   const cursor=d.paging?.cursors?.after;if(typeof cursor!=="string"||!cursor||cursor===after||page===4)throw Error("META_UNVERIFIED");after=cursor;
+  }
+ }
+ return "meta_item_no_match_metricool_owner_attested";
 }
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"";
@@ -125,8 +150,15 @@ Deno.serve(async(req:Request)=>{
  if(item.published_at)throw Error("LOCKED");
  const m=object(item.metadata);
  if(b.action!=="restore_post"&&/facebook_post_id|external_post_id|meta_post_id|scheduled_post_id|metricool|publication_id|published_post_id/i.test(JSON.stringify(m)))throw Error("META_LINKED");
+ if(b.action!=="cancel_approval"){
+  const [handoff]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${item.id}::uuid AND released_at IS NULL`;
+  if(handoff)throw Error("METRICOOL_CHECK_REQUIRED");
+ }
  if(b.action==="cancel_schedule"&&!item.scheduled_at)throw Error("LOCKED");
- const check=b.action==="restore_post"?"restored_to_draft_no_schedule":await checkSchedule(tx);
+ const check=b.action==="restore_post"?"restored_to_draft_no_schedule":b.action==="cancel_approval"?await checkApprovalRevocation(tx,item,b.metricool_checked===true):await checkSchedule(tx);
+ if(b.action==="cancel_approval"){
+  await tx`UPDATE fanpage_publish_v45.metricool_handoffs SET released_at=now(),released_by=${user.id}::uuid WHERE content_id=${item.id}::uuid AND released_at IS NULL`;
+ }
  const [updated]=await tx`UPDATE fanpage.content_items SET status=${target.status},scheduled_at=NULL,approved_by=CASE WHEN ${target.clearApproval} THEN NULL ELSE approved_by END,approved_at=CASE WHEN ${target.clearApproval} THEN NULL ELSE approved_at END,updated_by=${user.id}::uuid,updated_at=now() WHERE id=${b.id}::uuid RETURNING *`;
  await tx`INSERT INTO fanpage_preview_v37.lifecycle_events(content_id,actor_id,action,reason,previous_status,previous_scheduled_at,meta_check) VALUES(${b.id}::uuid,${user.id}::uuid,${b.action},${b.reason.trim()},${item.status},${item.scheduled_at},${check})`;
  return {item:updated,meta_check:check};

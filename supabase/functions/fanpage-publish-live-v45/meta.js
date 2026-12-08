@@ -1,5 +1,6 @@
 // Source-only candidate. Requires a separately authorized test Page to enable writes in QA.
 // Never pass a production Page token to a Preview instance.
+import {compareScheduled} from "./policy.js";
 const PRODUCTION_PAGE="103251161490806";
 const validId=(id,page)=>typeof id==="string"&&new RegExp("^"+page+"_\\d+$").test(id);
 const epoch=v=>typeof v==="number"||/^\d+$/.test(String(v))?Number(v):Math.floor(Date.parse(v)/1000);
@@ -43,7 +44,10 @@ export function createProvider({page,token,version="v26.0",environment="preview"
   const target=await graph(page,"GET",{fields:"id"});if(target.id!==page)return {state:"unverified"};
   const r=await listScheduled();if(!r.complete)return {state:"unverified"};
   const recent=await listScheduled("published_posts",Math.floor(clock()/1000)-86400*7);if(!recent.complete)return {state:"unverified"};
-  return {state:r.rows.some(x=>x.message===context.message||epoch(x.scheduled_publish_time)===context.at)||recent.rows.some(x=>x.message===context.message)?"collision":"clear"};
+  const scheduled=compareScheduled({items:r.rows,complete:r.complete,message:context.message,at:context.at});
+  if(scheduled.state!=="clear")return {state:scheduled.state};
+  if(recent.rows.some(x=>!x))return {state:"unverified"};
+  return {state:recent.rows.some(x=>x.message===context.message)?"collision":"clear"};
  }
  async function lookup(job){
   if(!validId(job.remote_id,page))return {state:"unverified"};

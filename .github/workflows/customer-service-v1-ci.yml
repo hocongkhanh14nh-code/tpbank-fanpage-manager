@@ -1,13 +1,18 @@
 name: Customer service V1 isolated regression
 on:
   push:
-    branches: ["feat/customer-service-sales-v1-preview","release/ocr-production-safe"]
+    branches: ["feat/customer-service-sales-v1-preview","release/ocr-production-safe","qa/master-v3-production-readiness"]
   pull_request:
     branches: [main]
     paths:
       - 'customer-service-v1/**'
       - 'sw.js'
       - 'app.js'
+      - 'relaunch.js'
+      - 'styles.css'
+      - 'supabase/functions/meta-connect/**'
+      - 'tests/meta_connect_server_test.mjs'
+      - 'tests/ui_meta_connect_test.py'
       - '.github/workflows/customer-service-v1-ci.yml'
 permissions:
   contents: read
@@ -25,6 +30,7 @@ jobs:
       - name: Syntax check and regression
         run: |
           node --version
+          node tests/meta_connect_server_test.mjs
           node --experimental-strip-types --check customer-service-v1/backend/live/index.ts
           node --check customer-service-v1/backend/live/live-faq.mjs
           node --experimental-strip-types --check supabase/functions/fanpage-webhook-v38/index.ts
@@ -77,5 +83,6 @@ jobs:
           python tests/image_ocr_browser.py
           OCR_BROWSER=webkit python tests/image_ocr_browser.py
           python tests/workspace_v34_regression.py
+          python tests/ui_meta_connect_test.py
           python tests/care_preview_browser.py
           python tests/care_production_browser.py

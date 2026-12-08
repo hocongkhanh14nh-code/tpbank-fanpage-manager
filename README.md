@@ -1,10 +1,9 @@
-# Fanpage Manager – TPBank Phú Quốc (PWA, STAGING)
+# Fanpage Manager – TPBank Phú Quốc (PWA)
 
 Ứng dụng web cài được lên điện thoại để **đọc và duyệt bài fanpage** do Claude soạn. Bài chỉ được đăng sau khi người duyệt đồng ý.
 
-- Nối vào Edge Function `fanpage-ai` trên Supabase **KHCN-TASK-STAGING**. Không đụng tới KHCN TASK Production.
-- Mọi quyền và chốt chặn do máy chủ quyết định: không tự duyệt bài mình tạo/sửa/gửi, không duyệt bài FAIL, bài WARNING phải có ghi chú ≥ 10 ký tự.
-- Giao diện chặn thêm: không duyệt bài chưa có kết quả tuân thủ; từ chối phải ghi lý do ≥ 10 ký tự.
+- Frontend Production trên Netlify dùng Supabase **KHCN-TASK-STAGING**. Một số Preview có endpoint và schema riêng trong cùng dự án. Xác minh origin, dự án, endpoint và phạm vi dữ liệu trước khi thử nghiệm.
+- Máy chủ quyết định quyền và chốt chặn phê duyệt. Các ngoại lệ của Owner phụ thuộc quyền được backend cấp và phải qua xác nhận tương ứng trên giao diện.
 
 ## Màn "Lịch đăng"
 
@@ -12,7 +11,7 @@
 - **Kéo thẻ bài sang ngày khác** để đổi ngày đăng dự kiến (giữ giờ cũ; bài chưa có giờ lấy 19:30). Trên điện thoại dùng nút "← 1 ngày / 1 ngày →". Có nút Hoàn tác sau mỗi lần đổi.
 - **Bấm vào bài** để sửa tiêu đề/nội dung/ngày giờ, hoặc Lưu trữ (Bỏ bài) / Khôi phục. Chỉ đổi ngày giờ thì trạng thái duyệt và kết quả tuân thủ giữ nguyên. Sửa chữ thì bài về **Nháp**, mất phê duyệt, tuân thủ bị đánh dấu "cần kiểm tra lại" (giao diện hỏi xác nhận trước khi lưu).
 - Ngày giờ chỉ là **dự kiến**. Bài đã hẹn giờ trên Facebook, đã đăng hoặc đã lưu trữ bị khoá không đổi lịch. Không đặt ngày trong quá khứ. Vai trò chỉ duyệt/xem (Approver, Analyst) chỉ xem được lịch.
-- Máy chủ cần bản `fanpage-ai` v9 (thêm `reschedule_content`, `archive_content`, `restore_content`). Việc đổi lịch được ghi trong `metadata.schedule_log` của bài.
+- Các thao tác lịch dùng `reschedule_content`, `archive_content` và `restore_content`. Việc đổi lịch được ghi trong `metadata.schedule_log` của bài.
 
 ## Bảo mật
 
@@ -22,17 +21,15 @@
 - Chính sách CSP chỉ cho phép kết nối tới chính trang và máy chủ Supabase STAGING; mọi dữ liệu hiển thị bằng `textContent` (không chèn HTML).
 - Tự đăng xuất sau 60 phút không dùng (đổi trong `config.js`).
 
-## Đưa lên GitHub Pages
+## Phát hành
 
-1. Đẩy toàn bộ thư mục này lên nhánh `main` của repo.
-2. Repo → Settings → Pages → Source: *Deploy from a branch*, nhánh `main`, thư mục `/ (root)`.
-3. Thêm `https://<tên-tài-khoản>.github.io` vào danh sách `allowedOrigins` của Edge Function (bản v8 trở lên).
+Netlify Production theo dõi nhánh `main`. Trước khi phát hành, đối chiếu commit đang phục vụ, phiên bản Edge Functions và migration có liên quan. Quyết định vận hành ban đầu yêu cầu một dự án Supabase riêng cho Production. Việc dùng chung dự án hiện tại cần được Owner đối soát trước khi thay đổi kiến trúc triển khai. Xem [điều kiện phát hành](OPERATING-DECISIONS.md) và [hồ sơ release](docs/releases/).
 
 ## Kiểm thử
 
-Bộ kiểm thử giao diện (25 hạng mục màn Duyệt bài + 28 hạng mục màn Lịch đăng) chạy với máy chủ giả lập API v9: đăng nhập, phân quyền, chặn tự duyệt, FAIL/WARNING, gửi duyệt lại, chống chèn mã, đăng xuất, tự gia hạn phiên, tự đăng xuất khi không dùng, ngoại tuyến, cài đặt PWA, giao diện điện thoại.
-
-Màu và biểu tượng hiện là bản tạm; thay bằng nhận diện chính thức khi Hội sở cung cấp.
+- `node tests/meta_connect_server_test.mjs` chạy với Node 22.15+ và nạp Edge Function từ repo. Auth và PostgreSQL được giả lập trong tiến trình.
+- `python tests/ui_meta_connect_test.py` dùng Playwright 1.57.0 và Chromium. Playwright phục vụ file local qua định tuyến giả lập, chặn mạng ngoài và mô phỏng OAuth, chọn Page, kiểm tra và ngắt kết nối.
+- Xem [hướng dẫn QA E2E cô lập](tests/e2e/README.md) cho các bài cần Auth, Storage và PostgreSQL cục bộ.
 
 
 ## Brand and marketing baseline (proposed on feature branch)

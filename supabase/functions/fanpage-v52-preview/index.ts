@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 import {MAX_FILE,MAX_BATCH,UUID,HASH,formatOf} from "./media-policy.js";
-const ORIGIN=new Set(["https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app"]), BUCKET="fanpage-v52-preview-media";
+const ORIGIN=new Set(["https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"]), BUCKET="fanpage-v52-preview-media";
 const url=Deno.env.get("SUPABASE_URL")||"", dbUrl=Deno.env.get("SUPABASE_DB_URL")||"", service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
 const anon=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
 const ROLES=["owner","admin","editor","approver","analyst","lead_manager"],EDITORS=["owner","admin","editor"],MANAGERS=["owner","admin"];
@@ -70,7 +70,7 @@ Deno.serve(async(req:Request)=>{
     const [item]=await tx`INSERT INTO fanpage_v52_preview.items(owner_id,title,body,source_notes,tags,metadata,source_type,created_by,updated_by) VALUES(${workspace}::uuid,${title},${body},${notes},${tags},${JSON.stringify(meta)}::text::jsonb,${b.source_type==="ai_generated"?"ai_generated":"manual"},${uid}::uuid,${uid}::uuid) RETURNING *`;
     await audit(a,item.id);return {item,duplicate:false};
    }
-   const level=(i:any)=>{const m=metaOf(i);return m.requires_compliance_check===true||m.compliance?.stale_since?"NONE":(["PASS","WARNING","FAIL"].includes(m.compliance?.overall)?m.compliance.overall:"NONE");};
+   const level=(i:any)=>{const m=metaOf(i);return m.requires_compliance_check===true||m.requires_compliance_check==="true"||m.compliance?.stale_since?"NONE":(["PASS","WARNING","FAIL"].includes(m.compliance?.overall)?m.compliance.overall:"NONE");};
    const mediaPresent=async(i:any)=>{const assets=Array.isArray(i.media_assets)?i.media_assets:[];if(!assets.length)return !required(i);const paths=assets.filter((x:any)=>x.bucket===BUCKET&&typeof x.path==="string"&&x.path.startsWith(i.id+"/")).map((x:any)=>x.path);if(paths.length!==assets.length)return false;const [n]=await tx`SELECT count(*)::int n FROM storage.objects WHERE bucket_id=${BUCKET} AND name=ANY(${paths}::text[])`;return n.n===paths.length;};
    if(scope==="fanpage-ai"&&a==="qa_preview_pass"){
     can(role,["owner"]);const i=await getItem(b.id);stale(i,b);if(b.confirm!==true||i.status!=="draft"||metaOf(i).preview_only!==true)throw Error("LOCKED");
@@ -79,14 +79,14 @@ Deno.serve(async(req:Request)=>{
    }
    if((scope==="fanpage-ai"&&a==="review_content")||(scope==="fanpage-owner-v36"&&["owner_review","owner_approve_draft"].includes(a))){
     const ownerAction=scope==="fanpage-owner-v36",direct=a==="owner_approve_draft";can(role,ownerAction?["owner"]:["owner","admin","approver"]);const i=await getItem(b.id);stale(i,b);
-    const decision=ownerAction?"approve":b.decision;
+    const decision=direct?"approve":ownerAction?(b.decision??"approve"):b.decision;
     if(i.status!==(direct?"draft":"pending_approval")||!["approve","reject"].includes(decision))throw Error("LOCKED");
     if(role!=="owner"&&i.created_by===uid)throw Error("FORBIDDEN");
     const note=clean(b.note??"",1000),l=level(i),approved=decision==="approve";
     if(approved){
      if(!(await mediaPresent(i)))throw Error("MEDIA");
      if(direct&&l!=="PASS")throw Error("GATE");
-     if(!direct&&l!=="PASS"&&!(ownerAction?b.acknowledge_override===true:l==="WARNING"&&b.acknowledge_warning===true&&note.length>=10))throw Error("GATE");
+     if(!direct&&l!=="PASS"&&!(l==="WARNING"&&note.length>=10&&(ownerAction?b.acknowledge_override===true:b.acknowledge_warning===true)))throw Error("GATE");
     }else if(note.length<10)throw Error("INVALID");
     if(direct)await audit("submitted",i.id);
     const m={...metaOf(i),preview_review:{decision,reviewer:uid,at:new Date().toISOString(),note}};

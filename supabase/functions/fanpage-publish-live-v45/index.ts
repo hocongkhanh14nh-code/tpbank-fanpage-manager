@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
-import {PAGE,preflight,normalize} from "./policy.js";
+import {PAGE,preflight,originalImages,publicationLinked} from "./policy.js";
 import {effectiveCompliance,ownerApprovalPolicy} from "./approval.js";
 import {createProvider} from "./meta.js";
 const ORIGIN="https://tpbank-ai-fanpage-manager.netlify.app";
@@ -22,7 +22,7 @@ async function digest(b:Uint8Array){return Array.from(new Uint8Array(await crypt
 function mime(b:Uint8Array){if(b.length<16)return "";const s=(i:number,n:number)=>String.fromCharCode(...b.slice(i,i+n));if(b[0]===137&&s(1,3)==="PNG"&&b[4]===13&&b[5]===10&&b[6]===26&&b[7]===10)return "image/png";if(b[0]===255&&b[1]===216&&b[2]===255&&b[b.length-2]===255&&b[b.length-1]===217)return "image/jpeg";if(s(0,4)==="RIFF"&&s(8,4)==="WEBP")return "image/webp";return "";}
 async function prepare(job:any){
  const data=await sql().begin(async(tx:any)=>{
-  const [row]=await tx`SELECT i.*,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${job.id}::uuid`;
+  const [row]=await tx`SELECT i.*,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${job.id}::uuid AND NOT EXISTS (SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL)`;
   if(!row?.unchanged||row.status!=="approved")throw Error("STALE");
   const [ap]=await tx`SELECT action,reviewer_id,note FROM fanpage.approval_events WHERE content_id=${row.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;
   if(ap?.action!=="approved"||ap.reviewer_id!==row.approved_by)throw Error("NOT_APPROVED");
@@ -30,7 +30,8 @@ async function prepare(job:any){
   const a=await account(tx);const item={...row,updated_at:iso(row.updated_at),scheduled_at:iso(row.scheduled_at)};
   const check=preflight({item,account:a,now:Date.now(),expectedVersion:item.updated_at,approvalEvent:ap,confirm:true,live:true});
   if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
-  if(effectiveCompliance(row.metadata)!=="PASS"&&!String(ap.note||"").startsWith("[OWNER_OVERRIDE "+effectiveCompliance(row.metadata)+"]"))throw Error("ACK_REQUIRED");
+  const approvalNote=String(ap.note||""),warningPrefix="[OWNER_OVERRIDE WARNING] ";
+  if(effectiveCompliance(row.metadata)==="WARNING"&&(!approvalNote.startsWith(warningPrefix)||approvalNote.slice(warningPrefix.length).replace(/^\[OWNER_RECONFIRMED_QUEUE\]\s*/, "").trim().length<10))throw Error("ACK_REQUIRED");
   const sizes=[];for(const asset of check.assets){const [o]=await tx`SELECT metadata->>'size' AS bytes FROM storage.objects WHERE bucket_id=${asset.bucket} AND name=${asset.path}`;sizes.push({asset,size:Number(o?.bytes||0)});}
   return {row,check,sizes,account:a};
  });
@@ -75,7 +76,7 @@ async function send(j:any){
  catch(e){await transition(j,"blocked",e instanceof Error&&/^[A-Z_]+$/.test(e.message)?e.message:"PRECHECK_FAILED");return "blocked";}
  const ready=await sql().begin(async(tx:any)=>{
   const cfg=await config(tx);if(!cfg.auto_enabled)return false;
-  const [c]=await tx`SELECT i.id,i.status,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${j.id}::uuid FOR UPDATE OF i`;
+  const [c]=await tx`SELECT i.id,i.status,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${j.id}::uuid AND NOT EXISTS (SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL) FOR UPDATE OF i`;
   if(!c?.unchanged||c.status!=="approved")return false;
   const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${context.uid}::uuid`;if(m?.role!=="owner"||!m.is_active)return false;
   const a=await account(tx);if(!a||iso(a.updated_at)!==iso(sa.a.updated_at)||context.at-Math.floor(Date.now()/1000)<720)return false;
@@ -100,11 +101,20 @@ async function reconcile(j:any){
  }catch{await transition(j,"uncertain","META_READ_OR_CANCEL_UNCERTAIN");return "uncertain";}
 }
 async function tick(){
- const j=await reserve();let result="idle";
- if(j)result=j.state==="reserved"?await send(j):await reconcile(j);
- await sql()`UPDATE fanpage_publish_v45.settings SET last_tick=now(),last_tick_result=${result} WHERE singleton`;return result;
+ const started=Date.now(), results=[];
+ for(let i=0;i<4&&Date.now()-started<20000;i++){
+  const j=await reserve();
+  if(!j)break;
+  results.push(j.state==="reserved"?await send(j):await reconcile(j));
+ }
+ const result=results.find(state=>state==="uncertain")??results.find(state=>state==="blocked")??results.at(-1)??"idle";
+ await sql()`UPDATE fanpage_publish_v45.settings SET last_tick=now(),last_tick_result=${result} WHERE singleton`;
+ return result;
 }
-const errs:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được thực hiện."],INVALID:[400,"Yêu cầu không hợp lệ."],STALE:[409,"Bài đã thay đổi, hãy tải lại."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],ACK_REQUIRED:[400,"Cần xác nhận tuân thủ."],DISABLED:[409,"Chưa bật tự động xuất bản."],NOT_FOUND:[404,"Không tìm thấy giao dịch."],LOCKED:[409,"Giao dịch đang được bảo vệ."],SCHEDULE_WINDOW:[409,"Giờ đăng phải cách hiện tại ít nhất 20 phút và không quá 75 ngày."],INVALID_IMAGES:[409,"Cần 1–4 ảnh hợp lệ."],META_PERMISSION:[409,"Cần kiểm tra quyền Meta."]};
+const errs:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được thực hiện."],INVALID:[400,"Yêu cầu không hợp lệ."],STALE:[409,"Bài đã thay đổi, hãy tải lại."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],ACK_REQUIRED:[400,"Cảnh báo cần xác nhận và ghi lý do tối thiểu 10 ký tự."],COMPLIANCE_BLOCKED:[409,"Cần kết quả tuân thủ hợp lệ trước khi đặt lịch."],DISABLED:[409,"Chưa bật tự động xuất bản."],NOT_FOUND:[404,"Không tìm thấy giao dịch."],LOCKED:[409,"Giao dịch đang được bảo vệ."],SCHEDULE_WINDOW:[409,"Giờ đăng phải cách hiện tại ít nhất 20 phút và không quá 75 ngày."],INVALID_IMAGES:[409,"Cần 1–4 ảnh hợp lệ."],META_PERMISSION:[409,"Cần kiểm tra quyền Meta."]};
+errs.METRICOOL_HANDOFF_ACTIVE=[409,"Bài đã được giữ cho Metricool. Hãy đối soát trước khi thu hồi duyệt hoặc đổi kênh."];
+errs.META_JOB_ACTIVE=[409,"Bài còn giao dịch Meta chưa được xác nhận hủy."];
+errs.METRICOOL_SCHEDULE_EXPIRED=[409,"Giờ đăng đã qua hoặc chưa hợp lệ. Hãy kiểm tra lịch trước khi chuyển."];
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===ORIGIN?ORIGIN:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
@@ -136,8 +146,31 @@ Deno.serve(async(req:Request)=>{
    const [cfg]=await tx`SELECT auto_enabled,last_tick,last_tick_result FROM fanpage_publish_v45.settings WHERE singleton`;
    if(b.content_id!==undefined&&!UUID.test(b.content_id||""))throw Error("INVALID");
    const rows=b.content_id?await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE content_id=${b.content_id}::uuid ORDER BY created_at DESC LIMIT 50`:await tx`SELECT * FROM fanpage_publish_v45.jobs ORDER BY created_at DESC LIMIT 50`;
-   const unqueued=await tx`SELECT i.id,i.title,i.scheduled_at,i.updated_at,i.status FROM fanpage.content_items i WHERE i.status='approved' AND i.platform='facebook' AND i.content_type='post' AND i.scheduled_at IS NOT NULL AND (${b.content_id??null}::uuid IS NULL OR i.id=${b.content_id??null}::uuid) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.jobs j WHERE j.content_id=i.id) ORDER BY i.scheduled_at ASC LIMIT 200`;
-   return {settings:cfg,items:rows.map(publicJob),unqueued};
+   const unqueued=await tx`SELECT i.id,i.title,i.scheduled_at,i.updated_at,i.status FROM fanpage.content_items i WHERE i.status='approved' AND i.platform='facebook' AND i.content_type='post' AND i.scheduled_at IS NOT NULL AND (${b.content_id??null}::uuid IS NULL OR i.id=${b.content_id??null}::uuid) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.jobs j WHERE j.content_id=i.id) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL) ORDER BY i.scheduled_at ASC LIMIT 200`;
+   const [handoff]=b.content_id?await tx`SELECT id,claimed_at FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${b.content_id}::uuid AND released_at IS NULL`:[];
+   return {settings:cfg,items:rows.map(publicJob),unqueued,metricool_handoff:handoff??null};
+  }
+  if(b.action==="claim_metricool_handoff"){
+   if(b.confirm!==true||!UUID.test(b.id||"")||!UUID.test(b.handoff_id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at)))throw Error("INVALID");
+   const [item]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
+   if(!item)throw Error("NOT_FOUND");
+   if(!item.version_ok)throw Error("STALE");
+   if(item.status!=="approved"||item.platform!=="facebook"||item.content_type!=="post"||!item.approved_at||typeof item.body!=="string"||!item.body.trim()||publicationLinked(item))throw Error("LOCKED");
+   const [current]=await tx`SELECT id,claimed_by FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${item.id}::uuid AND released_at IS NULL`;
+   if(current&&(current.id!==b.handoff_id||current.claimed_by!==uid))throw Error("METRICOOL_HANDOFF_ACTIVE");
+   const scheduled=Date.parse(item.scheduled_at);
+   if(!Number.isFinite(scheduled)||scheduled<=Date.now())throw Error("METRICOOL_SCHEDULE_EXPIRED");
+   const [approval]=await tx`SELECT id, action, reviewer_id, note FROM fanpage.approval_events WHERE content_id=${item.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;
+   if(approval?.action!=="approved"||!item.approved_by||approval.reviewer_id!==item.approved_by)throw Error("LOCKED");
+   const compliance=effectiveCompliance(item.metadata);
+   if(compliance==="FAIL"||compliance==="NONE")throw Error("COMPLIANCE_BLOCKED");
+   if(compliance==="WARNING"&&String(approval.note??"").replace(/^\[OWNER_OVERRIDE WARNING\]\s*(?:\[OWNER_RECONFIRMED_QUEUE\]\s*)?/, "").trim().length<10)throw Error("ACK_REQUIRED");
+   const assets=originalImages(item);
+   if(!assets.length||assets.length>4)throw Error("INVALID_IMAGES");
+   const [metaJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state<>'cancelled' LIMIT 1`;
+   if(metaJob)throw Error("META_JOB_ACTIVE");
+   if(!current)await tx`INSERT INTO fanpage_publish_v45.metricool_handoffs (id,content_id,approval_id,claimed_by) VALUES (${b.handoff_id}::uuid,${item.id}::uuid,${approval.id}::uuid,${uid}::uuid)`;
+   return {handoff_id:b.handoff_id,content_id:item.id,updated_at:iso(item.updated_at)};
   }
   if(b.action==="set_enabled"){
    if(b.confirm!==true||typeof b.enabled!=="boolean")throw Error("INVALID");await config(tx);
@@ -149,8 +182,11 @@ Deno.serve(async(req:Request)=>{
    if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
    const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");
    const [i]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;if(!i)throw Error("NOT_FOUND");if(i.status!==(recovery?"approved":"pending_approval"))throw Error("NOT_PENDING");if(!i.version_ok)throw Error("STALE");
+   const [handoff]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${i.id}::uuid AND released_at IS NULL`;
+   if(handoff)throw Error("METRICOOL_HANDOFF_ACTIVE");
    if(recovery){const [previous]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${i.id}::uuid LIMIT 1`;if(previous)throw Error("LOCKED");const [ap]=await tx`SELECT action,reviewer_id FROM fanpage.approval_events WHERE content_id=${i.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;if(ap?.action!=="approved"||ap.reviewer_id!==i.approved_by)throw Error("NOT_PENDING");}
-   const level=effectiveCompliance(i.metadata),decision=ownerApprovalPolicy(level,b.acknowledge_override);if(!decision.allowed)throw Error("ACK_REQUIRED");
+   const level=effectiveCompliance(i.metadata),decision=ownerApprovalPolicy(level,b.acknowledge_override);if(level==="FAIL"||level==="NONE")throw Error("COMPLIANCE_BLOCKED");
+   if(!decision.allowed||(decision.override&&b.note.trim().length<10))throw Error("ACK_REQUIRED");
    if(!i.scheduled_at||Date.parse(i.scheduled_at)-Date.now()<1200000||Date.parse(i.scheduled_at)-Date.now()>75*86400000)throw Error("SCHEDULE_WINDOW");
    const a=await account(tx);
    const proposed={...i,status:"approved",approved_at:new Date().toISOString(),approved_by:uid,updated_at:iso(i.updated_at),scheduled_at:iso(i.scheduled_at)};

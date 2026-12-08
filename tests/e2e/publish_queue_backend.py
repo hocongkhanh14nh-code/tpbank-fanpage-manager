@@ -1,5 +1,6 @@
 """Actual queue handler + local Supabase Auth and PostgreSQL. No worker tick or Meta call."""
 import datetime,json,os,pathlib,re,secrets,shutil,subprocess,tempfile,time,unittest,uuid
+from concurrent.futures import ThreadPoolExecutor
 import local_stack as qa
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 ORIGIN='https://tpbank-ai-fanpage-manager.netlify.app'
@@ -13,6 +14,7 @@ def api(role,action,expected=200,**b):
 def seed():
     assert qa.sql("select count(*) from pg_namespace where nspname in ('fanpage','fanpage_publish_v45');")=='0'
     qa.sql((ROOT/'tests/e2e/publish_queue_schema.sql').read_text())
+    qa.sql((ROOT/'supabase/migrations/20261208081500_metricool_handoff_guard.sql').read_text())
     for role in ('owner','approver','unassigned'):
         email='qa-'+role+'@example.com';pw=secrets.token_urlsafe(24)
         c,u=qa.request(qa.API+'/auth/v1/admin/users',{'email':email,'password':pw,'email_confirm':True},{'Authorization':'Bearer '+qa.ENV['SERVICE_ROLE_KEY'],'apikey':qa.ENV['SERVICE_ROLE_KEY']})
@@ -70,6 +72,41 @@ class Queue(unittest.TestCase):
             api('owner','approve_queue',409,**d)
             self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
         self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id in ('{a['id']}','{b['id']}') and state='queued';"),'2')
+    def test_05_metricool_claim_locks_approved_snapshot_and_is_idempotent(self):
+        post=item('approved')
+        content_id=post['id']
+        handoff_id=str(uuid.uuid4())
+        claim={**post,'handoff_id':handoff_id}
+        api('approver','claim_metricool_handoff',403,**claim)
+        api('owner','claim_metricool_handoff',409,**{**claim,'expected_updated_at':'2000-01-01T00:00:00Z'})
+        self.assertEqual(api('owner','claim_metricool_handoff',**claim)['handoff_id'],handoff_id)
+        self.assertEqual(api('owner','claim_metricool_handoff',**claim)['handoff_id'],handoff_id)
+        conflict=api('owner','claim_metricool_handoff',409,**{**claim,'handoff_id':str(uuid.uuid4())})
+        self.assertEqual(conflict['code'],'METRICOOL_HANDOFF_ACTIVE')
+        self.assertEqual(api('owner','queue_approved',409,**post)['code'],'METRICOOL_HANDOFF_ACTIVE')
+        current=api('owner','status',content_id=content_id)
+        self.assertEqual(current['unqueued'],[])
+        self.assertEqual(current['metricool_handoff']['id'],handoff_id)
+        qa.sql(f"""do $$ begin
+          update fanpage.content_items set scheduled_at=scheduled_at+interval '1 day' where id='{content_id}';
+          raise exception 'Expected Metricool handoff lock';
+        exception when check_violation then
+          if sqlerrm <> 'METRICOOL_HANDOFF_ACTIVE' then raise; end if;
+        end $$;""")
+    def test_06_only_one_channel_can_claim_an_approved_post(self):
+        post=item('approved')
+        content_id=post['id']
+        def request(action,extra):
+            return qa.request(EDGE,{'action':action,**post,**extra},
+                {'Origin':ORIGIN,'Authorization':'Bearer '+TOKENS['owner'],'apikey':qa.ENV['ANON_KEY']})[0]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            metricool=pool.submit(request,'claim_metricool_handoff',{'handoff_id':str(uuid.uuid4())})
+            meta=pool.submit(request,'queue_approved',{})
+            self.assertEqual(sorted([metricool.result(),meta.result()]),[200,409])
+        self.assertEqual(qa.sql(f"""select
+            (select count(*) from {S}.jobs where content_id='{content_id}')+
+            (select count(*) from {S}.metricool_handoffs where content_id='{content_id}' and released_at is null);
+        """),'1')
 if __name__=='__main__':
     qa.ENV=qa.status_env(os.environ['QA_SUPABASE_DIR']);seed()
     with tempfile.TemporaryDirectory(prefix='publish-queue-local-') as tmp:

@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {verifySignature,verificationToken,safeEqual,hmacHex} from "./signature.js";
 import {classify} from "./policy.js";
-import {eligibleFaq,switches,sourceEvidence,contextProof} from "./live-faq.mjs";
+import {eligibleFaq,switches,sourceEvidenceDetails,contextProof} from "./live-faq.mjs";
 import {fallbackAllowed,chooseReply} from "./safe-fallback.mjs";
 import {priorBot,handoffReason} from "./followup.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
@@ -122,10 +122,16 @@ async function liveReserve(a:any,e:any,permit:boolean){
   return {managed:true,job:state==="reserved"?{key,knowledge:k,generation:c.generation,revision:legacy.revision,priorHash,actor}:null};
  });
 }
+function sameApprovedFaq(current:any, expected:any){
+ return current&&current.id===expected.id&&current.version===expected.version&&
+  current.source_hash===expected.source_hash&&current.answer===expected.answer&&
+  current.source_url===expected.source_url&&
+  (current.scope?.source_proof_mode??'raw_v1')===(expected.scope?.source_proof_mode??'raw_v1');
+}
 async function liveDispatch(a:any,e:any,job:any){
  const page=String(a.external_page_id);
  // Prove the exact public source before obtaining a Page token; no external inference.
- const proofSource=job.knowledge?await sourceEvidence(job.knowledge):null;
+ const proofSource=job.knowledge?await sourceEvidenceDetails(job.knowledge):null;
  await sql().begin(async(tx:any)=>{
   const [legacy]=await tx`select * from fanpage_preview_v40.controls where id=true for update`;
   const [v1]=await tx`select * from fanpage_care_v1.controls where id for share`;
@@ -137,9 +143,9 @@ async function liveDispatch(a:any,e:any,job:any){
   const current=await account(tx);
   if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("handoff","meta_scope_unverified");return;}
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
-  if(job.knowledge?(!k||k.id!==job.knowledge.id||k.version!==job.knowledge.version||k.source_hash!==job.knowledge.source_hash||k.answer!==job.knowledge.answer):!!k){await finish("handoff","approval_changed");return;}
+  if(job.knowledge?!sameApprovedFaq(k,job.knowledge):!!k){await finish("handoff","approval_changed");return;}
   const reply=chooseReply({event:e,knowledge:k,verifiedSource:proofSource?.exact===true,verifiedExistence:proofSource?.existence===true,allowFallback:v1.allow_fallback===true});
-  if(!reply){await finish("handoff",k?"source_unverified_or_changed":handoffReason(e.text));return;}
+  if(!reply){await finish("handoff",k?(proofSource?.reason??"source_unverified_or_changed"):handoffReason(e.text));return;}
   if(reply.mode==="fallback"){
    const [priorFallback]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} and created_at>now()-interval '24 hours' and (reason in ('fallback_source_unverified','fallback_no_approved_answer','awaiting_fallback_proof') or state='uncertain') limit 1`;
    if(priorFallback){await finish("handoff","fallback_already_attempted");return;}
@@ -154,7 +160,7 @@ async function liveDispatch(a:any,e:any,job:any){
   // Re-check source approval under shared row lock and strict event freshness immediately before send.
   if(k){const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
    const final=eligibleFaq(e,[locked].filter(Boolean),Date.now(),c.public_query_variants===true);
-   if(!final||final.source_hash!==k.source_hash||final.answer!==k.answer){await finish("handoff","approval_changed");return;}}
+   if(!sameApprovedFaq(final,k)){await finish("handoff","approval_changed");return;}}
   if(!fresh(e.timestamp)||e.timestamp>Date.now()||reply.mode==="fallback"&&(v1.allow_fallback!==true||!fallbackAllowed(e))){await finish("handoff","approval_changed");return;}
   const sent=await sendOnce({version,page,event:e,answer:reply.answer,token:tok});
   await finish(sent.state,sent.state==="sent"&&reply.mode!=="faq"?reply.reason:sent.reason,sent.code??null);
