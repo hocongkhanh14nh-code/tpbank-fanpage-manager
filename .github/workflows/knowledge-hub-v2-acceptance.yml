@@ -1,0 +1,43 @@
+name: Knowledge Hub V2 isolated backend acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend-candidates/knowledge-hub-v2/**'
+      - 'customer-service-v1/knowledge*'
+      - 'tests/knowledge-hub-v2*'
+      - '.github/workflows/knowledge-hub-v2-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: hub_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hub_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Source and policy regression
+        run: |
+          node --check customer-service-v1/knowledge-backend-preview.mjs
+          node tests/knowledge-hub-v2.mock.test.mjs
+          node tests/knowledge-hub-v2-backend-candidate.test.mjs
+      - name: Actual PostgreSQL candidate with synthetic role fixtures
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp backend-candidates/knowledge-hub-v2/realtime-preview.review.sql "$PG_CONTAINER:/tmp/realtime-preview.review.sql"
+          docker cp tests/knowledge-hub-v2-realtime.local.sql "$PG_CONTAINER:/tmp/test.sql"
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d hub_fixture -f /tmp/test.sql
