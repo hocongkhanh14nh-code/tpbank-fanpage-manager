@@ -68,14 +68,15 @@ jobs:
 
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --ipc=host
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install playwright==1.57.0
-      - run: python -m playwright install --with-deps chromium
+      - run: python -m pip install --disable-pip-version-check --retries 2 --timeout 30 playwright==1.57.0
+      - name: Verify preinstalled Chromium
+        run: python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()"
       - run: python tests/agent-runtime-browser.py
