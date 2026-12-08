@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'tests/e2e/**'
+      - 'scripts/cloud-first-*'
+      - 'hybrid-ai-policy.mjs'
       - 'supabase/functions/fanpage-webhook-v38/**'
       - 'supabase/functions/fanpage-publish-live-v45/**'
       - '.github/workflows/unified-release-qa.yml'
@@ -11,6 +13,8 @@ on:
     branches: ['release/ocr-production-safe', 'qa/master-v3-production-readiness']
     paths:
       - 'tests/e2e/**'
+      - 'scripts/cloud-first-*'
+      - 'hybrid-ai-policy.mjs'
       - 'customer-service-v1/backend/production/operations.ts'
       - 'customer-service-v1/image-ocr.mjs'
       - 'customer-service-v1/operations.*'
@@ -34,6 +38,8 @@ jobs:
             script: care_webhook.py
           - module: publish
             script: publish_queue_backend.py
+          - module: cloud_budget
+            script: cloud_first_budget.py
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
