@@ -113,7 +113,13 @@ export async function contextProof({version,page,appId,e,token,fetcher=fetch,pri
   };
   const [me,apps]=await Promise.all([get('me',{fields:'id'}),get(page+'/subscribed_apps',{fields:'id,subscribed_fields',limit:'100'})]);
   if(!metaReady(me,apps,page,appId,e.channel))return {ok:false,reason:'meta_identity_or_subscription_unverified'};
-  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id},created_time}',limit:'2'});const ok=priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);return {ok,reason:ok?'context_verified':'meta_messenger_history_unverified'};}
+  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id},created_time}',limit:'2'});const ok=priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);if(ok)return {ok:true,reason:'context_verified'};
+   const messages=d?.data?.[0]?.messages;
+   if(d?.data?.length!==1||d.paging?.next)return {ok:false,reason:'meta_messenger_conversation_unverified'};
+   if(messages?.data?.[0]?.id!==e.key.slice(2))return {ok:false,reason:'meta_messenger_latest_event_unverified'};
+   if(messages.data.slice(1).some(m=>String(m?.from?.id)===page))return {ok:false,reason:'meta_messenger_prior_page_reply_unverified'};
+   if(messages.paging?.next)return {ok:false,reason:'meta_messenger_older_history_unverified'};
+   return {ok:false,reason:'meta_messenger_history_unverified'};}
   if(e.channel==='comment'&&e.post?.startsWith(page+'_')&&e.parent===e.post&&COMMENT_ID.test(e.target)&&COMMENT_ID.test(e.post)){
    const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:'id,from{id}'})]);
    const ok=unansweredComment(comment,e,post,page);return {ok,reason:ok?'context_verified':'meta_comment_context_unverified'};
