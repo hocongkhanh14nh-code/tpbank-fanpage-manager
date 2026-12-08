@@ -32,3 +32,10 @@ Scheduler compatibility: the PWA negotiates the current server response; unknown
 - The offline rule baseline is report-only; its synthetic corpus score is not model accuracy and does not authorize live use. Run `node tests/smart-ai/local-intent-benchmark.mjs --acceptance` for the explicit 95% per-channel gate. A failed gate holds activation. No actual model calls.
 - `scripts/agent-readiness.sql` is a manual read-only aggregate query, not a migration or an installed API. `assessReadiness` consumes only exact count/boolean fields; any unknown state fails closed. A clean snapshot never authorizes live AI or releases. Do not ship real telemetry to GitHub or browser without a separately reviewed access boundary.
 - Preview ledger rejects inconsistent persisted accounting before reserve, settle or journal updates. The real shared hosted budget remains unchanged and requires independent reconciliation.
+
+## Private evidence import and explicit release hold
+- Owner Preview review accepts the existing normalized aggregate JSON or a closed Metricool MCP numeric response envelope. No API token, post ID, content or customer data is accepted; processing stays in memory. Official Metricool HTTP API requires Advanced/Custom entitlement; do not upgrade automatically. Current import is not an automated backend connector.
+- Independent conversation quality import accepts only synthetic case codes, labels, boolean checks, and candidate SHA. Six dimensions, minimum 100 cases/channel and 10/type, >=95% per channel, zero critical errors. A self-attested input is not independent proof or release authorization.
+- RBO roster approval and SLA require private authorized records, real consent and handoff acceptance; no synthetic personnel can be promoted.
+- Marketing source/Meta/creative review, exact-commit tests, security and rollback evidence remain required. A checklist is not evidence. Never send real customer data to GitHub or external LLMs.
+- No live functions, database writes, schedules, new API usage, merges, or production release in this candidate.
