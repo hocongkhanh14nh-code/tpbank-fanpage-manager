@@ -13,9 +13,9 @@ export function incidentPlan(input){
  const s=safeSignal(input);
  if(!s)return {level:"L4",action:"block",agents:["security","director"],reason:"unsafe_input"};
  if(s.kind==="privacy_risk")return {level:"L4",action:"isolate_proposal",agents:["security","auditor","director"],reason:"privacy_risk"};
- if(s.kind==="duplicate_risk"||s.verification==="present")return {level:"L2",action:"reconcile",agents:["monitor","publisher","qa"],reason:"no_duplicate"};
- if(["publish_overdue","transient_connection"].includes(s.kind)&&s.verification==="absent"&&s.attempt<3)return {level:"L1",action:"retry_proposal",agents:["monitor","publisher","qa"],reason:"verified_absent"};
  if(["permission_error","data_integrity","service_unavailable"].includes(s.kind))return {level:"L3",action:"owner_review",agents:["auditor","rootcause","security","director"],reason:"privileged_change"};
+ if(s.kind==="duplicate_risk"||(["publish_overdue","transient_connection"].includes(s.kind)&&s.verification==="present"))return {level:"L2",action:"reconcile",agents:["monitor","publisher","qa"],reason:"no_duplicate"};
+ if(["publish_overdue","transient_connection"].includes(s.kind)&&s.verification==="absent"&&s.attempt<3)return {level:"L1",action:"retry_proposal",agents:["monitor","publisher","qa"],reason:"verified_absent"};
  return {level:"L2",action:"preview_patch",agents:["auditor","rootcause","engineer","qa","director"],reason:"investigate"};
 }
 
