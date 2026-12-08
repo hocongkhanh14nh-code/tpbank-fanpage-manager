@@ -11,3 +11,6 @@ This branch implements a deterministic registry and incident triage policy, with
 - Verify Preview origin and authenticated backend isolation; existing origin allowlist must not be loosened. Run browser E2E and regression/security tests, cost checks and Owner acceptance before production.
 
 Run `node tests/agent-command-policy.test.mjs`. Lab uses synthetic cases only.
+
+## Production-safe engineering monitor
+The release can enable a GitHub Actions schedule every four hours (public repository only, read-only permissions, no external AI billing). It validates the shell manifest and checks fixed public static routes using HEAD, without credentials, query strings, customer routes or response bodies. Transient probes retry at most once. It records only aggregate status and classifies incidents. Access protection is reported as unverified, never success. It does not monitor Meta, customer conversations, database, or automatically change production. Check actual scheduled execution in GitHub Actions; CI tests use mocked responses. All other agents remain inactive until their individual release gates are met.
