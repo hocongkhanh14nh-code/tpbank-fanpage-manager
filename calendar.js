@@ -3,6 +3,7 @@
 // Ngày giờ ở đây CHỈ là dự kiến: bài chỉ được đăng sau khi được duyệt trong màn "Duyệt bài".
 // Chỉ dùng textContent / thuộc tính an toàn, không chèn HTML từ dữ liệu.
 
+import {calendarLabel} from "./internal-publish-policy.mjs";
 const DOW = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 const MOVABLE = ["idea", "draft", "pending_approval", "approved", "rejected"]; // khớp reschedule_content của máy chủ
 const EDITABLE = MOVABLE;                                                      // sửa chữ: không áp dụng cho bài đã hẹn giờ/đã đăng/lưu trữ
@@ -12,7 +13,7 @@ const TITLE_MAX = 200;
 const BODY_MAX = 8000;
 
 export function createCalendar(deps) {
-  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor, renderCalendarThumb } = deps;
+  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor, renderCalendarThumb,canScheduleApproved=()=>false,publishStatus=()=>null,rescheduleApproved } = deps;
   const TZ = config.timeZone;
   const OFFSET = config.utcOffset || "+07:00";
   const TARGET = Number(config.weeklyTarget) || 5;
@@ -37,6 +38,11 @@ export function createCalendar(deps) {
   const todayKey = () => vn(new Date()).key;
 
   const cal = { items: [], loading: false, error: "", startKey: null, weeks: 3, mode:"range", monthKey:null, showArchived: false, editingId: null, loaded: false };
+  const publishJobs=new Map(),unqueued=new Set();
+  const movableItem=i=>canEdit()&&MOVABLE.includes(i.status)&&(i.status!=="approved"||canScheduleApproved());
+  function label(i){const j=publishJobs.get(i.id);if(i.status==="approved"&&i.scheduled_at&&!j&&!unqueued.has(i.id))return "Đã duyệt · chưa rõ hàng đợi";return calendarLabel(i.status,i.scheduled_at,j)||statusLabels[i.status]||i.status;}
+  function mergeJob(r){if(r?.job){publishJobs.set(r.job.content_id,r.job);unqueued.delete(r.job.content_id);}}
+  async function saveDate(item,scheduled_at){if(item.status!=="approved")return api("reschedule_content",{id:item.id,scheduled_at});if(!canScheduleApproved()||!scheduled_at||!rescheduleApproved)throw Error("Owner cần đặt lịch trong hàng đợi đăng tự động.");const r=await rescheduleApproved(item,scheduled_at);mergeJob(r);return r;}
   let dragId = null;
   let root = null;
   let drawerHost = null;
@@ -58,14 +64,14 @@ export function createCalendar(deps) {
     gridHost = el("div", { class: "cal-grid", id: "cal-grid" });
     drawerHost = el("div", { class: "cal-drawer-host", id: "cal-drawer-host", hidden: true });
     root = el("section", { class: "cal", "aria-label": "Lịch đăng" },
-      el("h2",{class:"premium-page-title",text:"Lịch nội dung"}),el("details",{class:"v51-fold cal-help"},el("summary",{text:"Hướng dẫn lịch"}),el("p",{class:"cal-hint",text:"Kéo thẻ bài sang ngày khác hoặc bấm để sửa. Lịch dự kiến không phải lịch Meta đã xác nhận."})),
+      el("h2",{class:"premium-page-title",text:"Lịch nội dung"}),el("details",{class:"v51-fold cal-help"},el("summary",{text:"Hướng dẫn lịch"}),el("p",{class:"cal-hint",text:"Kéo thẻ bài sang ngày khác hoặc bấm để sửa. Bài đã duyệt cần có tác vụ đăng tự động; theo dõi trạng thái ngay trên lịch."})),
       toolbarHost, gridHost, drawerHost);
     container.replaceChildren(root);
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && cal.editingId) requestClose(); });
   }
 
   function reset() {
-    cal.items = []; cal.loading = false; cal.error = ""; cal.startKey = null; cal.editingId = null; cal.loaded = false;
+    publishJobs.clear();unqueued.clear();cal.items = []; cal.loading = false; cal.error = ""; cal.startKey = null; cal.editingId = null; cal.loaded = false;
     if (drawerHost) { drawerHost.replaceChildren(); drawerHost.hidden = true; }
     if (gridHost) gridHost.replaceChildren();
   }
@@ -78,6 +84,7 @@ export function createCalendar(deps) {
     try {
       const res = await api("list_content", {});
       cal.items = Array.isArray(res.items) ? res.items : [];
+      publishJobs.clear();unqueued.clear();try{const p=await publishStatus();for(const j of p?.items||[]){if(!publishJobs.has(j.content_id))publishJobs.set(j.content_id,j);}for(const i of p?.unqueued||[])unqueued.add(i.id);}catch{/* unknown state stays explicit */}
       cal.loaded = true;
     } catch (err) {
       if (err.status === 401) return;
@@ -115,7 +122,7 @@ export function createCalendar(deps) {
   function renderCard(item) {
     const c = complianceOf(item);
     const sch = item.scheduled_at ? vn(item.scheduled_at) : null;
-    const movable = canEdit() && MOVABLE.includes(item.status);
+    const movable = movableItem(item);
     // Không dùng <button> làm vùng kéo: Firefox không bắt đầu kéo-thả từ nút nằm trong phần tử draggable.
     const open = el("div", {
       class: "cc-open", role: "button", tabindex: "0", "data-open": item.id,
@@ -127,7 +134,7 @@ export function createCalendar(deps) {
       el("span", { class: sch ? "cc-time" : "cc-time cc-none", text: sch ? sch.hm : "--:--" }),
       item.content_type === "reel_script" ? el("span", { class: "cc-tag", text: "Reel" }) : null),
     el("span", { class: "cc-title", text: titleOf(item) }),
-    el("span", { class: "cc-meta" }, badge(`st-${item.status}`, item.status==="approved"&&item.scheduled_at?"Đã duyệt · chưa xác nhận Meta":statusLabels[item.status] || item.status), badge(`c-${c.level}`, c.level === "NONE" ? "Chưa KT" : c.level))));
+    el("span", { class: "cc-meta" }, badge(`st-${item.status}`, label(item)), badge(`c-${c.level}`, c.level === "NONE" ? "Chưa KT" : c.level))));
     const node = el("article", { class: `cal-card${item.status === "archived" ? " is-archived" : ""}${movable ? "" : " is-locked"}`, "data-id": item.id, draggable: movable ? "true" : undefined }, open);
     if (movable && sch) {
       node.append(el("div", { class: "cc-move" },
@@ -231,13 +238,12 @@ export function createCalendar(deps) {
     if (!item) return;
     const prevIso = item.scheduled_at ?? null;
     if(item.status==="approved"&&nextIso===null){toast("Hãy mở bài và dùng Hủy lịch đăng để kiểm tra lịch Facebook.");await openInReview(id);return;}
-    item.scheduled_at = nextIso; render(); // cập nhật ngay trên màn hình, lỗi thì trả lại
     try {
-      const res = await api("reschedule_content", { id, scheduled_at: nextIso });
+      const res = await saveDate(item,nextIso);
       merge(res.item); render();
       if (announce) {
         const label = nextIso ? `${vn(nextIso).hm} ${dm(vn(nextIso).key)}` : "chưa hẹn ngày";
-        toastAction(`Đã dời “${titleOf(item).slice(0, 40)}” sang ${label}.`, "Hoàn tác", () => setSchedule(id, prevIso, { announce: false }));
+        toastAction(`Đã dời “${titleOf(item).slice(0, 40)}” sang ${label}${item.status==="approved"?" và cập nhật hàng đợi":""}.`, "Hoàn tác", () => setSchedule(id, prevIso, { announce: false }));
       } else toast("Đã hoàn tác.");
     } catch (err) {
       item.scheduled_at = prevIso; render();
@@ -247,7 +253,7 @@ export function createCalendar(deps) {
 
   function moveItem(id, targetKey) {
     const item = find(id);
-    if (!item || !canEdit() || !MOVABLE.includes(item.status)) return;
+    if (!item || !movableItem(item)) return;
     if (targetKey !== null && targetKey < todayKey()) { toast("Không đặt ngày đăng trong quá khứ."); return; }
     const prevIso = item.scheduled_at ?? null;
     const hm = prevIso ? vn(prevIso).hm : DEFAULT_TIME;
@@ -293,7 +299,7 @@ export function createCalendar(deps) {
 
     const titleIn = el("input", { id: "ed-title", type: "text", maxlength: String(TITLE_MAX), value: str(item.title), readonly: !textEditable || undefined });
     const bodyIn = el("textarea", { id: "ed-body", rows: "14", maxlength: String(BODY_MAX), readonly: !textEditable || undefined }, str(item.body));
-    const dateIn = el("input", { id: "ed-date", type: "datetime-local", step: "900", value: origDate, disabled: (!canEdit() || !MOVABLE.includes(item.status)) || undefined });
+    const dateIn = el("input", { id: "ed-date", type: "datetime-local", step: "60", value: origDate, disabled: (!movableItem(item)) || undefined });
     const clearDate = el("button", { class: "btn btn-ghost btn-sm", type: "button", "data-act": "clear-date", text: "Bỏ ngày đã hẹn", onclick: () => { if(item.status==="approved"){toast("Dùng Hủy lịch đăng tại chi tiết bài.");closeEditor();openInReview(item.id);return;} dateIn.value = ""; update(); } });
     const counter = el("div", { class: "hint", id: "ed-count" });
     const effect = el("div", { class: "alert alert-info", id: "ed-effect", hidden: true });
@@ -319,7 +325,7 @@ export function createCalendar(deps) {
         effect.textContent = "Sửa chữ sẽ đưa bài về Nháp" + (["pending_approval", "approved"].includes(item.status) ? ", rút lại trạng thái " + (statusLabels[item.status] || item.status).toLowerCase() : "") + " và đánh dấu cần kiểm tra tuân thủ lại. Bài phải được gửi duyệt và duyệt lại trước khi đăng.";
       } else if (dc) {
         effect.hidden = false;
-        effect.textContent = "Chỉ đổi ngày giờ dự kiến: trạng thái duyệt và kết quả tuân thủ giữ nguyên.";
+        effect.textContent = "Chỉ đổi ngày giờ: bài đã duyệt phải đồng bộ hàng đợi trước khi lưu thành công.";
       } else effect.hidden = true;
     }
     [titleIn, bodyIn, dateIn].forEach((n) => n.addEventListener("input", update));
@@ -346,11 +352,11 @@ export function createCalendar(deps) {
             tags: Array.isArray(item.tags) ? item.tags : [], scheduled_at: nextIso,
           });
         } else {
-          res = await api("reschedule_content", { id: item.id, scheduled_at: nextIso });
+          res = await saveDate(item,nextIso);
         }
         merge(res.item);
         cal.editingId = null; render();
-        toast(tc ? "Đã lưu bản sửa. Bài về Nháp, cần kiểm tra tuân thủ và gửi duyệt lại." : "Đã đổi ngày đăng dự kiến.");
+        toast(tc ? "Đã lưu bản sửa. Bài về Nháp, cần kiểm tra tuân thủ và gửi duyệt lại." : "Đã đổi ngày giờ đăng.");
       } catch (err) {
         if (err.status === 401) return;
         error.textContent = err.message; error.hidden = false;
@@ -360,7 +366,7 @@ export function createCalendar(deps) {
 
     const actions = [];
     if(item.status==="approved")actions.push(el("button",{class:"btn btn-ghost",type:"button","data-act":"manage-approved",text:"Điều hành bài đã duyệt",onclick:()=>{closeEditor();openInReview(item.id);}}));
-    if (textEditable || (canEdit() && MOVABLE.includes(item.status))) actions.push(save);
+    if (textEditable || movableItem(item)) actions.push(save);
     if (canEdit() && ARCHIVABLE.includes(item.status)) {
       const noteIn = el("input", { id: "ed-archive-note", type: "text", maxlength: "300", placeholder: "Lý do bỏ bài (tối thiểu 3 ký tự)" });
       const box = el("div", { class: "confirm", id: "ed-archive-box", hidden: true });
@@ -403,14 +409,14 @@ export function createCalendar(deps) {
       el("div", { class: "cd-bar" },
         el("h2", { id: "ed-heading", text: textEditable ? "Sửa bài" : "Xem bài" }),
         el("button", { class: "btn btn-ghost btn-sm", type: "button", "aria-label": "Đóng khung sửa bài", text: "✕", onclick: () => requestClose() })),
-      el("div", { class: "m" }, badge(`st-${item.status}`, statusLabels[item.status] || item.status), " ", badge(`c-${c.level}`, c.level === "NONE" ? "Chưa kiểm tra tuân thủ" : `Tuân thủ: ${c.level}`)),
+      el("div", { class: "m" }, badge(`st-${item.status}`, label(item)), " ", badge(`c-${c.level}`, c.level === "NONE" ? "Chưa kiểm tra tuân thủ" : `Tuân thủ: ${c.level}`)),
       str(c.data?.notes) ? el("div", { class: `note note-${c.level}`, text: str(c.data.notes) }) : null,
       lockedWhy ? el("div", { class: "alert alert-info", text: lockedWhy }) : null,
       el("div", { class: "field" }, el("label", { for: "ed-title", text: "Tiêu đề" }), titleIn),
       el("div", { class: "field" }, el("label", { for: "ed-body", text: "Nội dung bài (gồm hashtag)" }), bodyIn),
       counter, imageEditor,
       el("div", { class: "field" },
-        el("label", { for: "ed-date", text: "Ngày giờ đăng dự kiến (giờ Việt Nam)" }), dateIn,
+        el("label", { for: "ed-date", text: "Ngày giờ đăng (giờ Việt Nam)" }), dateIn,
         (canEdit() && MOVABLE.includes(item.status)) ? el("div", { class: "row" }, clearDate) : null),
       effect, error,
       el("div", { class: "row cd-actions" }, ...actions, closeBtn),
