@@ -259,6 +259,8 @@ body.has-drawer { overflow: hidden; }
   .brand-lockup h1 { font-size: 15px; }
 }
 
+.relaunch-draft-body { white-space: pre-line; }
+
 /* ---------- Màn Facebook (kết nối Fanpage) ---------- */
 .fb-view { max-width: 760px; }
 .fb-view > * + * { margin-top: 14px; }

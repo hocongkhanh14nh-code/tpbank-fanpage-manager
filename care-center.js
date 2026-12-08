@@ -20,13 +20,15 @@ export function lifecyclePanel({el,item,call,onChanged}){
   const disabled=item.status==="scheduled"||(action==="cancel_schedule"&&!item.scheduled_at);
   const btn=el("button",{class:action==="archive_post"?"btn btn-reject":"btn btn-ghost",type:"button","data-lifecycle":action,"data-always-disabled":String(disabled),disabled:disabled||undefined,text:label,onclick:()=>{
    if(busy)return;reason.value="";info.textContent="";
+   const externalAck=action==="cancel_approval"?el("input",{type:"checkbox",id:"metricool-revoke-ack"}):null;
    const yes=el("button",{class:"btn btn-primary",type:"button",id:"lifecycle-confirm",text:"Xác nhận "+label.toLowerCase(),onclick:async()=>{
     if(busy)return;if(reason.value.trim().length<3){info.textContent="Nhập lý do tối thiểu 3 ký tự.";return;}
+    if(externalAck&&!externalAck.checked){info.textContent="Cần kiểm tra và xác nhận đã hủy lịch Metricool (nếu có), không có bài đã đăng và không sử dụng gói chuyển cũ.";return;}
     lock(true);info.textContent="Đang kiểm tra trạng thái và lịch Meta…";
-    try{const r=await call(action,{id:item.id,reason:reason.value.trim(),confirm:true,expected_updated_at:item.updated_at});if(!r.item?.id)throw Error("Chưa xác nhận thành công.");if(panel.isConnected)await onChanged(r.item,label);}
+    try{const r=await call(action,{id:item.id,reason:reason.value.trim(),confirm:true,expected_updated_at:item.updated_at,...(externalAck?{metricool_checked:externalAck.checked}:{})});if(!r.item?.id)throw Error("Chưa xác nhận thành công.");if(panel.isConnected)await onChanged(r.item,label);}
     catch(e){if(panel.isConnected)info.textContent=e.message;}finally{if(panel.isConnected)lock(false);}
    }});
-   actionBox.replaceChildren(el("p",{text:desc}),el("label",{for:"lifecycle-reason",text:"Lý do"}),reason,el("div",{class:"row"},yes,el("button",{class:"btn btn-ghost",type:"button",text:"Quay lại",onclick:()=>{actionBox.hidden=true;}})));actionBox.hidden=false;reason.focus();
+   actionBox.replaceChildren(el("p",{text:desc}),externalAck?el("div",{},el("a",{href:"https://app.metricool.com/",target:"_blank",rel:"noopener noreferrer",text:"Mở Metricool để hủy đúng lịch"}),el("label",{class:"ack",for:"metricool-revoke-ack"},externalAck," Tôi đã đối soát: bài chưa đăng, không còn lịch Metricool và sẽ không sử dụng gói chuyển cũ.")):null,el("label",{for:"lifecycle-reason",text:"Lý do"}),reason,el("div",{class:"row"},yes,el("button",{class:"btn btn-ghost",type:"button",text:"Quay lại",onclick:()=>{actionBox.hidden=true;}})));actionBox.hidden=false;reason.focus();
   }});
   buttons.append(btn);
  }

@@ -11,6 +11,7 @@ import {automationPanel} from "./auto-control.js";
 import {schedulePanel} from "./publishing-v43.js";
 import {publishingLab} from "./publish-qa-v44.js";
 import {livePublishing} from "./publish-live-v45.js";
+import {metricoolHandoff} from "./metricool-handoff.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
@@ -886,6 +887,7 @@ function renderDetail() {
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
+    role()==="owner"&&LIVE_ORIGIN&&item.status==="approved"?metricoolHandoff({el,item,assets:mediaAssets(item),callStatus:()=>api("status",{content_id:item.id},LIVE_PUBLISH_URL),claim:handoffId=>api("claim_metricool_handoff",{id:item.id,handoff_id:handoffId,expected_updated_at:item.updated_at,confirm:true},LIVE_PUBLISH_URL),sign:asset=>mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path}),origin:new URL(CONFIG.supabaseUrl).origin}):null,
     role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onRefresh:()=>{invalidateReads();void refresh();}}):null,
     role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:LIVE_ORIGIN,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
@@ -949,16 +951,15 @@ function renderActions(item, level, warningText = "") {
     const reject = el("button", { class: "btn btn-reject", type: "button", "data-action": "reject", text: "Từ chối" });
     const hint = el("p", { class: "hint" });
     const ownerOverride=canOwnerOverride();
-    const ackBox=(level==="WARNING"||(ownerOverride&&level!=="PASS"))?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
-    const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,ownerOverride?" Tôi đã xem tình trạng "+level+" và xác nhận quyết định duyệt. Ghi chú không bắt buộc.":` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
+    const ackBox=level==="WARNING"?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
+    const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
     const autoBox=LIVE_ORIGIN&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&item.scheduled_at?el("input",{type:"checkbox",id:"auto-queue-v45"}):null;
-    if(autoBox)autoBox.checked=true;
-    const autoRow=autoBox?el("label",{class:"ack",for:"auto-queue-v45"},autoBox," Duyệt và đưa vào hàng đợi đặt lịch Facebook (mặc định). Bỏ chọn nếu chỉ muốn duyệt, chưa đặt lịch."):null;
+    if(autoBox)autoBox.checked=false;
+    const autoRow=autoBox?el("label",{class:"ack",for:"auto-queue-v45"},autoBox," Gửi trực tiếp qua Meta App cũ (không khuyến nghị). Mặc định chỉ duyệt để chuyển qua Metricool; không chọn đồng thời hai kênh."):null;
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
-      if(ownerOverride&&level!=="PASS"){approve.disabled=!ackBox?.checked;hint.textContent="Owner được duyệt ngoại lệ sau khi xác nhận. Kết quả tuân thủ giữ nguyên; ghi chú tùy chọn.";}
-      else if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
+      if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
       else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE || !ackBox.checked; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã tick xác nhận xử lý cảnh báo và ghi chú tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
       else if (level === "NONE") { approve.disabled = true; hint.textContent = "Bài chưa có kết quả tuân thủ: chưa được duyệt. Nhờ Claude kiểm tra tuân thủ trước."; }
       else { approve.disabled = false; hint.textContent = "Kiểm tra tuân thủ trước khi duyệt."; }
@@ -968,8 +969,10 @@ function renderActions(item, level, warningText = "") {
     note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
     if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
     if(autoBox)autoBox.addEventListener("change",()=>{confirmBox.hidden=true;approve.textContent=autoBox.checked?"Duyệt & đặt lịch":"Chỉ duyệt";});
-    if(autoBox)approve.textContent="Duyệt & đặt lịch";
+    if(autoBox)approve.textContent="Chỉ duyệt";
     const ask = (decision) => {
+      update();
+      if (decision === "approve" ? approve.disabled : reject.disabled) return;
       error.hidden = true;
       const queue=decision==="approve"&&autoBox?.checked===true;
       const label = queue?"Xác nhận duyệt và đưa bài này vào hàng đợi đặt lịch Facebook thật? Không gửi lại nếu Meta chưa xác nhận.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
@@ -978,9 +981,9 @@ function renderActions(item, level, warningText = "") {
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride&&decision==="approve" ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
+          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,decision,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận được giao dịch hàng đợi. Tải lại trạng thái, không gửi lại.");
-          toast(queue?"Đã duyệt và đưa vào hàng đợi. Chưa xác nhận lịch Meta.":decision === "approve" ? "Đã duyệt nội dung — chưa đưa vào hàng đợi Facebook." : "Đã từ chối bài.");
+          toast(queue?"Đã duyệt và đưa vào hàng đợi Meta cũ. Chưa xác nhận lịch.":decision === "approve" ? "Đã duyệt nội dung — Owner có thể chuyển sang Metricool. Chưa có lịch đăng." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
         } catch (err) {

@@ -1,12 +1,28 @@
-import json, sys, subprocess, time
+import json
+import mimetypes
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
 from playwright.sync_api import sync_playwright
-ROOT = sys.argv[1]
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = "https://tpbank-ai-fanpage-manager.netlify.app"
 SB = "https://dxoxpgudpuespexthacv.supabase.co"
-srv = subprocess.Popen([sys.executable, "-m", "http.server", "5173", "--bind", "127.0.0.1", "-d", ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
 results = []
 def check(name, cond, detail=""):
     results.append((name, bool(cond), detail)); print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail and not cond else ""))
+
+def select_tab(page, name, mobile):
+    tab = page.locator(f"#tab-{name}")
+    if mobile:
+        # The mobile tab strip implements touch hit-testing on the nav itself.
+        tab.scroll_into_view_if_needed()
+        box = tab.bounding_box()
+        page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    else:
+        tab.click()
 
 S = {"secret": False, "accounts": [], "pending": False, "calls": [], "fb_nav": None}
 def account(status="connected", token=True):
@@ -17,7 +33,14 @@ def account(status="connected", token=True):
             "page_info": {"followers_count": 1234, "fan_count": 1200}}
 def handle(route):
     req = route.request; url = req.url
-    if "tpb.vn" in url: return route.abort()
+    if url.startswith(ORIGIN + "/"):
+        path = (ROOT / (urlsplit(url).path.lstrip("/") or "index.html")).resolve()
+        if not path.is_relative_to(ROOT) or not path.is_file():
+            return route.fulfill(status=404, body="")
+        content_type = "text/javascript" if path.suffix in {".js", ".mjs"} else mimetypes.guess_type(path.name)[0]
+        return route.fulfill(path=path, content_type=content_type)
+    if not url.startswith(SB + "/"):
+        return route.abort()
     if url.startswith(SB + "/auth/v1/token"):
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"access_token":"T","refresh_token":"R","expires_in":3600,"user":{"email":"owner@test.vn"}}))
     if url.startswith(SB + "/auth/v1/"): return route.fulfill(status=204, body="")
@@ -28,6 +51,8 @@ def handle(route):
         if a == "dashboard": return ok({"counts":{"total_content":2,"pending_approval":1,"approved":0,"published":0,"drafts":1},"recent":[]})
         if a == "list_content": return ok({"items":[{"id":"22222222-2222-4222-8222-222222222222","title":"Bài thử QR","body":"Nội dung","status":"pending_approval","metadata":{},"tags":[],"created_at":"2026-12-04T01:00:00Z","scheduled_at":"2026-12-10T02:00:00Z"}]})
         return ok({})
+    if url.endswith("/fanpage-owner-v36") and a == "owner_permissions":
+        return ok({"owner_override": True, "manage_reviewers": True})
     if url.endswith("/meta-connect"):
         if a == "status":
             return ok({"api_version":"meta-connect v1","config":{"app_id":"1563133192319503","graph_version":"v26.0","redirect_uri":SB+"/functions/v1/meta-connect/callback","deauthorize_url":"x","data_deletion_url":"y","server_secret_configured":S["secret"],"login_mode":"facebook_login","scopes":["pages_show_list","pages_read_engagement","pages_manage_posts"]},"accounts":S["accounts"],"pending_selection":S["pending"],"can_manage":True})
@@ -39,53 +64,72 @@ def handle(route):
     return route.fulfill(status=404, body="")
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    b = p.chromium.launch()
     for vp_name, vp in [("iphone", {"width":390,"height":844}), ("desktop", {"width":1280,"height":860})]:
-        S.update({"secret": False, "accounts": [], "pending": False, "calls": []})
-        ctx = b.new_context(viewport=vp, service_workers="block")
+        S.update({"secret": False, "accounts": [], "pending": False, "calls": [], "fb_nav": None})
+        ctx = b.new_context(viewport=vp, is_mobile=vp_name == "iphone",
+                            has_touch=vp_name == "iphone", service_workers="block")
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "tpb.vn" not in m.text and "ERR_FAILED" not in m.text else None)
-        ctx.route("**/*", lambda r: handle(r) if not r.request.url.startswith("http://127.0.0.1:5173") else (r.abort() if "facebook.com" in r.request.url else r.continue_()))
+        page.on("response", lambda response: errors.append(
+            f"HTTP {response.status} {urlsplit(response.url).path}"
+        ) if response.status >= 400 else None)
+        ctx.route("**/*", handle)
         def fb_route(r): S["fb_nav"] = r.request.url; r.fulfill(status=200, content_type="text/html", body="<p>FB</p>")
         ctx.route("https://www.facebook.com/**", fb_route)
-        page.goto("http://127.0.0.1:5173/")
+        page.goto(ORIGIN + "/")
         page.fill("#email", "owner@test.vn"); page.fill("#password", "x"); page.click("button[type=submit]")
         page.wait_for_selector("#tab-facebook")
-        check(f"[{vp_name}] Đăng nhập + 3 tab hiển thị", page.locator(".tab").count() == 3)
-        page.wait_for_selector("#list .item"); check(f"[{vp_name}] Hồi quy: Duyệt bài tải danh sách", page.locator("#list .item").count() >= 1)
-        page.click("#tab-calendar"); page.wait_for_timeout(600)
+        check(f"[{vp_name}] Đăng nhập + các tab nghiệp vụ hiển thị",
+              all(page.locator(f"#tab-{tab}").is_visible() for tab in ("content", "calendar", "facebook")))
+        paragraphs = page.locator("#view-relaunch .relaunch-draft-body").evaluate_all(
+            "nodes => nodes.map(node => getComputedStyle(node).whiteSpace)"
+        )
+        check(f"[{vp_name}] Ba bản nháp giữ xuống dòng theo CSP", paragraphs == ["pre-line"] * 3)
+        select_tab(page, "content", vp_name == "iphone")
+        page.locator("#list").get_by_text("Bài thử QR", exact=True).wait_for()
+        check(f"[{vp_name}] Hồi quy: Content Studio tải danh sách", page.locator("#list").is_visible())
+        select_tab(page, "calendar", vp_name == "iphone"); page.locator("#view-calendar").wait_for()
         check(f"[{vp_name}] Hồi quy: Lịch đăng mở được", not page.locator("#view-calendar").is_hidden() and any(c[1]=="list_content" for c in S["calls"]))
-        page.click("#tab-facebook"); page.wait_for_selector("#view-facebook .alert-error")
+        select_tab(page, "facebook", vp_name == "iphone"); page.wait_for_selector("#view-facebook .alert-error")
         check(f"[{vp_name}] Chưa có secret: cảnh báo + nút Kết nối bị khoá", page.locator("text=META_APP_SECRET").count() >= 1 and page.locator("button:has-text('Kết nối Facebook')").is_disabled())
         S["secret"] = True
-        page.click("#tab-review"); page.click("#tab-facebook"); page.wait_for_selector("button:has-text('Kết nối Facebook'):not([disabled])")
-        page.click("button:has-text('Kết nối Facebook')"); page.wait_for_timeout(1200)
+        select_tab(page, "content", vp_name == "iphone")
+        select_tab(page, "facebook", vp_name == "iphone")
+        page.wait_for_selector("button:has-text('Kết nối Facebook'):not([disabled])")
+        page.click("button:has-text('Kết nối Facebook')"); page.wait_for_url("https://www.facebook.com/**")
         check(f"[{vp_name}] Bấm Kết nối → chuyển sang facebook.com/dialog/oauth", (S["fb_nav"] or "").startswith("https://www.facebook.com/v26.0/dialog/oauth"), S["fb_nav"])
         S["pending"] = True; S["fb_nav"] = None
-        page.goto("http://127.0.0.1:5173/?meta=authorized#ket-noi-facebook")
+        page.goto(ORIGIN + "/?meta=authorized#ket-noi-facebook")
         page.wait_for_selector("text=Chọn Fanpage")
         check(f"[{vp_name}] Quay về ?meta=authorized → mở màn Facebook, xoá tham số URL", "meta=" not in page.url and page.locator("text=Facebook đã cấp quyền").count()==1, page.url)
         check(f"[{vp_name}] Page không có quyền đăng bị khoá", page.locator("button.item:has-text('Page khác')").is_disabled())
         page.once("dialog", lambda d: d.accept())
         page.click("button.item:has-text('TPBank Phú Quốc (TEST)')")
+        connection = page.locator("details.premium-connection")
+        connection.locator("summary").click()
         page.wait_for_selector("text=Đang kết nối")
-        check(f"[{vp_name}] Chọn Page → trạng thái Đang kết nối + số người theo dõi", page.locator("dd", has_text=__import__('re').compile(r'^1234$')).count()==1)
-        page.click("button:has-text('Kiểm tra kết nối')"); page.wait_for_timeout(500)
+        check(f"[{vp_name}] Chọn Page → trạng thái Đang kết nối + số người theo dõi", page.locator("dd", has_text=re.compile(r'^1234$')).count()==1)
+        with page.expect_response(lambda response: response.url == SB + "/functions/v1/meta-connect"
+                                  and response.request.method == "POST"
+                                  and response.request.post_data_json.get("action") == "status"):
+            page.click("button:has-text('Kiểm tra kết nối')")
         check(f"[{vp_name}] Kiểm tra kết nối gọi action check", any(c[1]=="check" for c in S["calls"]))
-        if vp_name == "iphone": page.screenshot(path="/home/claude/tests/fb_iphone.png", full_page=True)
-        else: page.screenshot(path="/home/claude/tests/fb_desktop.png", full_page=True)
+        page.locator("details.premium-connection:not([open]) > summary").click()
         page.once("dialog", lambda d: d.accept())
-        page.click("button:has-text('Ngắt kết nối')"); page.wait_for_selector("text=Đã ngắt kết nối")
+        page.click("button:has-text('Ngắt kết nối')")
+        page.get_by_text("Đã ngắt kết nối và xoá token.", exact=True).wait_for()
+        connection.locator("summary").click()
+        connection.locator(".badge").get_by_text("Đã ngắt kết nối", exact=True).wait_for()
         check(f"[{vp_name}] Ngắt kết nối → trạng thái Đã ngắt", page.locator("button:has-text('Ngắt kết nối')").count()==0)
         tokens_leak = [c for c in S["calls"] if "access_token" in json.dumps(c[2])]
         ls = page.evaluate("JSON.stringify(Object.keys(localStorage))")
         check(f"[{vp_name}] Không gửi/lưu token Meta ở trình duyệt", not tokens_leak and "meta" not in ls.lower(), ls)
-        check(f"[{vp_name}] Không lỗi JavaScript", not errors, "; ".join(errors[:3]))
+        check(f"[{vp_name}] Không lỗi JavaScript, CSP hoặc tải tài nguyên", not errors, "; ".join(errors[:6]))
         ctx.close()
     b.close()
-srv.terminate()
 fails = [r for r in results if not r[1]]
 print(f"\nTổng: {len(results)-len(fails)}/{len(results)} PASS")
 sys.exit(1 if fails else 0)

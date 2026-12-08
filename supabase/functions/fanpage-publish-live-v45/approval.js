@@ -1,7 +1,8 @@
 // Human override policy. Non-Owner review remains on the existing API.
 export function ownerApprovalPolicy(level, acknowledged) {
   const effective = ["PASS","WARNING","FAIL"].includes(level) ? level : "NONE";
-  return {level:effective,allowed:effective==="PASS"||acknowledged===true,override:effective!=="PASS"};
+  const allowed=effective==="PASS"||(effective==="WARNING"&&acknowledged===true);
+  return {level:effective,allowed,override:allowed&&effective==="WARNING"};
 }
 export function effectiveCompliance(metadata) {
   let m=metadata;

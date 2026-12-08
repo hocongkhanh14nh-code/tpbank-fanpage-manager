@@ -28,7 +28,7 @@ export function createRelaunchPanel({ el, toast }) {
     el("div", { class: "card" }, el("strong", { text: day + " · " + pillar }), el("p", { text: idea }))));
   const draftList = el("div", { class: "list" }, ...drafts.map(([name, body]) =>
     el("div", { class: "card" },
-      el("h3", { text: name }), el("p", { style: "white-space:pre-line", text: body }),
+      el("h3", { text: name }), el("p", { class: "relaunch-draft-body", text: body }),
       el("button", { class: "btn btn-ghost", type: "button", text: "Sao chép bản nháp",
         onclick: async () => {
           try { await navigator.clipboard.writeText(body); toast("Đã sao chép. Nội dung chưa được đăng."); }

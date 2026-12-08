@@ -9,7 +9,7 @@ const database=Deno.env.get("SUPABASE_DB_URL")||"";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let db:any;
 function sql(){if(!database)throw Error("UNAVAILABLE");return db??=postgres(database,{ssl:"require",prepare:false,max:1,connect_timeout:10,idle_timeout:20});}
-const messages:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi xác nhận."],ACK_REQUIRED:[400,"Cần xác nhận tình trạng tuân thủ trước khi duyệt."],INVALID:[400,"Thông tin không hợp lệ."],AUTH_ACCOUNT_REQUIRED:[404,"Chưa tìm thấy tài khoản đăng nhập đã xác thực email. Hãy tạo tài khoản Auth trước."],ROLE_CONFLICT:[409,"Tài khoản đã có vai trò khác; không tự ghi đè quyền."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."]};
+const messages:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi xác nhận."],ACK_REQUIRED:[400,"Cảnh báo cần xác nhận và ghi lý do tối thiểu 10 ký tự."],COMPLIANCE_BLOCKED:[409,"Cần kết quả tuân thủ hợp lệ trước khi duyệt."],INVALID:[400,"Thông tin không hợp lệ."],AUTH_ACCOUNT_REQUIRED:[404,"Chưa tìm thấy tài khoản đăng nhập đã xác thực email. Hãy tạo tài khoản Auth trước."],ROLE_CONFLICT:[409,"Tài khoản đã có vai trò khác; không tự ghi đè quyền."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."]};
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"";
  const cors={"Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(origin)?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
@@ -62,9 +62,19 @@ Deno.serve(async(req:Request)=>{
    if(typeof b.id!=="string"||!uuid.test(b.id)||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
    const [item]=await tx`SELECT status,metadata,updated_at,updated_at=date_trunc('milliseconds',updated_at) AS exact_ms, date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
    if(!item)throw Error("NOT_FOUND");if(item.status!=="pending_approval")throw Error("NOT_PENDING");if(!item.version_ok)throw Error("STALE");
+   // Existing callers omit decision and continue to approve; only an authenticated active Owner reaches this branch.
+   const requested=b.decision??"approve";
+   if(!["approve","reject"].includes(requested))throw Error("INVALID");
+   if(requested==="reject"){
+    if(b.note.trim().length<10)throw Error("INVALID");
+    const [updated]=await tx`UPDATE fanpage.content_items SET status='rejected',approved_by=NULL,approved_at=NULL,updated_by=${user.id}::uuid,updated_at=now() WHERE id=${b.id}::uuid RETURNING *`;
+    await tx`INSERT INTO fanpage.approval_events(content_id,action,reviewer_id,note) VALUES(${b.id}::uuid,'rejected',${user.id}::uuid,${"[OWNER_REJECT] "+b.note.trim()})`;
+    return {item:updated,override:false,decision:"reject"};
+   }
    const level=effectiveCompliance(item.metadata);
    const decision=ownerApprovalPolicy(level,b.acknowledge_override);
-   if(!decision.allowed)throw Error("ACK_REQUIRED");
+   if(level==="FAIL"||level==="NONE")throw Error("COMPLIANCE_BLOCKED");
+   if(!decision.allowed||(decision.override&&b.note.trim().length<10))throw Error("ACK_REQUIRED");
    // Owner accepts recorded risk; never change compliance result or publish.
    const note=(decision.override?"[OWNER_OVERRIDE "+decision.level+"] ":"")+b.note.trim();
    const [updated]=await tx`UPDATE fanpage.content_items SET status='approved',approved_by=${user.id}::uuid,approved_at=now(),updated_by=${user.id}::uuid,updated_at=now() WHERE id=${b.id}::uuid RETURNING *`;
