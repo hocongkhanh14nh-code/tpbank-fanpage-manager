@@ -597,7 +597,7 @@ class TestWorkspace(unittest.TestCase):
             page=context.new_page()
             page.goto(BASE)
             expect(page.locator("#email")).to_be_visible()
-            page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+            page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
             cached=page.evaluate("""async () => {
                 const names=await caches.keys();
                 const shell=names.find(name=>name.startsWith("fm-shell-"));
