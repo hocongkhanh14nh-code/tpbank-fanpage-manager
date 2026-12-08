@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   isolated-backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     services:
       postgres:
@@ -44,7 +44,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d hub_fixture -f /tmp/test.sql
 
   mobile-browser-contract:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
