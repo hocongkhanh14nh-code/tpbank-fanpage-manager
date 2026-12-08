@@ -2,12 +2,23 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {MODEL,MAX_OUTPUT,publicPrompt,reviewRewrite} from "./provider-policy.mjs";
 import {fingerprint,freeState,pauseUntil} from "./free-first.mjs";
+import {usageCode,reconciliationSnapshot,mayReconcile} from "./free-budget-policy.mjs";
 const originAllowed="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app";
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
 const dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let db:ReturnType<typeof postgres>|undefined;
+// Only successful, metered calls made by this Preview route qualify for bulk zero-cost reconciliation.
+// Historic, failed or unmetered calls remain held; no provider response or customer content is read.
+async function eligibleHolds(tx:any){
+ return tx`select r.request_id,r.provider,r.model,r.state,r.ceiling_vnd,r.created_at,d.finished_at,d.state as draft_state,a.reason_code as usage_code
+ from fanpage_care_v1.reservations r join fanpage_care_v1.public_drafts d on d.request_id=r.request_id
+ join lateral (select reason_code from fanpage_care_v1.audit where entity=r.request_id and action='free_qa_usage_verified' order by id desc limit 1) a on true
+ where r.provider='groq' and r.model=${MODEL} and r.state='uncertain' and d.state='complete' and r.ceiling_vnd=1000
+ order by r.request_id limit 100`;
+}
+const publicSnapshot=(s:any)=>s?{digest:s.digest,count:s.count,releaseVnd:s.releaseVnd,inputTokens:s.inputTokens,outputTokens:s.outputTokens,from:s.from,to:s.to}:null;
 Deno.serve(async(req)=>{
  const origin=req.headers.get("origin")||"";
  const cors={"Access-Control-Allow-Origin":origin===originAllowed?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
@@ -20,13 +31,33 @@ Deno.serve(async(req)=>{
  try{
   const raw=await req.text();if(raw.length>400)return reply(413,{error:"Yêu cầu quá lớn."});
   const b=JSON.parse(raw);
-  if(!b||typeof b!=="object"||Array.isArray(b)||!["list","draft"].includes(b.action)||Object.keys(b).sort().join(",")!==(b.action==="list"?"action":"action,confirm,hash,id"))return reply(400,{error:"Yêu cầu không hợp lệ."});
+  if(!b||typeof b!=="object"||Array.isArray(b)||!["list","draft","budget","reconcile_free"].includes(b.action)||Object.keys(b).sort().join(",")!==(["list","budget"].includes(b.action)?"action":b.action==="reconcile_free"?"action,confirm,digest,sameDedicatedAccount,zeroBillingConfirmed":"action,confirm,hash,id"))return reply(400,{error:"Yêu cầu không hợp lệ."});
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(7500)});
   if(!auth.ok)return reply(401,{error:"Phiên không hợp lệ."});
   const user=await auth.json();if(!uuid.test(user?.id||""))return reply(401,{error:"Phiên không hợp lệ."});
   db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
   const [m]=await db`select role,is_active from fanpage.members where user_id=${user.id}::uuid`;
   if(!m?.is_active||m.role!=="owner")return reply(403,{error:"Chỉ Owner."});
+  if(b.action==="budget"||b.action==="reconcile_free"){
+   const result=await db.begin(async tx=>{
+    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
+    if(actor?.role!=="owner"||!actor.is_active)return null;
+    await tx`select id from fanpage_care_v1.controls where id for update`;
+    const snap=await reconciliationSnapshot(await eligibleHolds(tx));
+    if(!snap)return null;
+    if(b.action==="budget")return {snapshot:publicSnapshot(snap),settledVnd:0,confirmation:"owner_billing_evidence_required"};
+    if(!mayReconcile(snap,b))return null;
+    // Owner explicitly confirms zero billed for this exact dedicated account + displayed time window.
+    // This is a recorded human attestation, NOT independently fetched billing data.
+    for(const id of snap.ids){
+     const [settle]=await tx`select fanpage_care_v1.settle_cost(${id}::uuid,0,true) as ok`;
+     if(settle?.ok!==true)throw Error("reconciliation_atomic_failure");
+     await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_zero_attested',${user.id}::uuid,${id}::uuid,'owner_confirmed_dedicated_account_zero_billing')`;
+    }
+    return {snapshot:publicSnapshot(await reconciliationSnapshot(await eligibleHolds(tx))),settledVnd:snap.releaseVnd,confirmation:"owner_attestation"};
+   });
+   return result?reply(200,{...result,sent:false}):reply(409,{error:"Chưa đủ bằng chứng đối soát hoặc danh sách đã thay đổi. Không giải phóng ngân sách."});
+  }
   if(b.action==="list"){
    const rows=await db`select id,version,source_hash,source_url,question,answer,visibility,status,approved_by,scope,category,valid_from,valid_until from fanpage_care_v1.knowledge where visibility='public' and status='approved' and valid_from<=now() and valid_until>now() order by version desc limit 100`;
    return reply(200,{mode:"flexible_preview_only",rows:rows.filter(k=>publicPrompt(k)&&reviewRewrite(null,k)).map(k=>({id:k.id,version:k.version,hash:k.source_hash,question:k.question,source:k.answer,url:k.source_url})),sent:false});
@@ -56,10 +87,12 @@ Deno.serve(async(req)=>{
   });
   if(!prepared)return reply(409,{error:"Chưa đủ điều kiện nguồn, Free hoặc ngân sách. Không gọi AI."});
   if("duplicate" in prepared)return reply(409,{error:"Nguồn đã được thử hôm nay. Không gọi lại hoặc dùng cache làm kết quả mới."});
+  let dispatched=false;
   try{
    const [guard]=await db`select c.external_data_authorized,c.live_enabled,p.enabled,p.data_authorized,p.price_valid_until,p.price_bound from fanpage_care_v1.controls c join fanpage_care_v1.providers p on p.provider='groq' and p.model=${MODEL} where c.id`;
    const [k]=await db`select * from fanpage_care_v1.knowledge where id=${prepared.sourceId}::uuid and source_hash=${prepared.sourceHash}`;
    if(!guard?.external_data_authorized||guard.live_enabled!==false||!guard.enabled||!guard.data_authorized||!(Date.parse(guard.price_valid_until)>Date.now())||!freeState(guard.price_bound,fp).ok||k?.version!==prepared.version||JSON.stringify(publicPrompt(k))!==JSON.stringify(prepared.messages))throw Error("guard_changed");
+   dispatched=true;
    const response=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},body:JSON.stringify({model:MODEL,messages:prepared.messages,max_completion_tokens:MAX_OUTPUT,reasoning_effort:"low",temperature:0,stream:false}),signal:AbortSignal.timeout(15000)});
    if(!response.ok){
     const until=pauseUntil(response.status,response.headers.get("retry-after"));
@@ -80,11 +113,23 @@ Deno.serve(async(req)=>{
     // Preserve only exact approved text in legacy shared draft history. The unapproved rewrite is never persisted or sent.
     await tx`update fanpage_care_v1.public_drafts set state=${safe?"complete":"blocked"},draft=${safe?safe.approved_source:null},finished_at=now() where request_id=${requestId}::uuid and state='reserved'`;
     await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('draft_quality_fallback',${user.id}::uuid,${requestId}::uuid,${safe?.quality??"flexible_source_changed"})`;
+    if(safe){const usage=usageCode(out.usage);if(!usage)throw Error("usage_unverified");await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_usage_verified',${user.id}::uuid,${requestId}::uuid,${usage})`;}
     return safe;
    });
    if(!result)return reply(422,{error:"Nguồn thay đổi. Bản nháp bị chặn."});
-   return reply(200,{...result,model:MODEL,provider_response_verified:true,cached:false,reserved_vnd:prepared.ceiling,source_version:prepared.version,settlement:"pending_billing_reconciliation",request_id:requestId});
+   return reply(200,{...result,model:MODEL,provider_response_verified:true,cached:false,reserved_vnd:prepared.ceiling,source_version:prepared.version,settlement:"pending_billing_reconciliation",usage:{input_tokens:out.usage.prompt_tokens,output_tokens:out.usage.completion_tokens},request_id:requestId});
   }catch{
+   if(!dispatched){
+    try{
+     await db.begin(async tx=>{
+      const [settle]=await tx`select fanpage_care_v1.settle_cost(${requestId}::uuid,0,true) as ok`;
+      if(settle?.ok!==true)throw Error("release_unverified");
+      await tx`update fanpage_care_v1.public_drafts set state='blocked',finished_at=now() where request_id=${requestId}::uuid and state='reserved'`;
+      await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_undispatched_release',${user.id}::uuid,${requestId}::uuid,'no_provider_request_started')`;
+     });
+     return reply(409,{error:"Đã chặn trước khi gọi Groq. Đã hoàn khoản giữ chỗ."});
+    }catch{/* keep conservative hold if release cannot be proven */}
+   }
    await db`select fanpage_care_v1.settle_cost(${requestId}::uuid,NULL,false)`;
    await db`update fanpage_care_v1.public_drafts set state='uncertain',finished_at=now() where request_id=${requestId}::uuid and state='reserved'`;
    return reply(502,{error:"Kết quả chưa xác định; không tự gọi lại. Khoản giữ chỗ chờ đối soát."});
