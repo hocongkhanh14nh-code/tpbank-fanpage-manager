@@ -24,7 +24,12 @@ create function knowledge_hub_v2_private.signal_change()
 returns trigger language plpgsql security invoker set search_path = '' as $$
 begin
  -- Empty signal, statement-level to avoid one message per affected row.
- perform realtime.send('{}'::jsonb,'changed','knowledge-hub-v2-preview',true);
+ begin
+  perform realtime.send('{}'::jsonb,'changed','knowledge-hub-v2-preview',true);
+ exception when others then
+  -- Notification is advisory; never roll back a human review because Realtime is unavailable.
+  null;
+ end;
  return null;
 end
 $$;
