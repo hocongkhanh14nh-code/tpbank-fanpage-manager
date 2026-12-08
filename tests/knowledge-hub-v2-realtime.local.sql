@@ -26,7 +26,7 @@ insert into fanpage_care_v52_preview.knowledge values(1),(2);
 insert into fanpage_care_v52_preview.research_queue values(1);
 insert into fanpage_care_v1.knowledge values(1);
 do $$begin if (select count(*) from realtime.messages)<>2 or exists(select 1 from realtime.messages where payload<>'{}'::jsonb or not private or topic<>'knowledge-hub-v2-preview') then raise exception 'signal scope/payload';end if;end$$;
-do $begin if has_table_privilege('authenticated','fanpage.members','SELECT') or has_schema_privilege('authenticated','fanpage','USAGE') then raise exception 'member grant';end if;end$;
+do $$begin if has_table_privilege('authenticated','fanpage.members','SELECT') or has_schema_privilege('authenticated','fanpage','USAGE') then raise exception 'member grant';end if;end$$;
 set role authenticated;
 select set_config('test.topic','knowledge-hub-v2-preview',false);
 select set_config('test.uid','00000000-0000-4000-8000-000000000001',false);
