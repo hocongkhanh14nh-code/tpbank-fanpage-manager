@@ -1,0 +1,4 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {classifyV2} from "../../supabase/functions/fanpage-webhook-v38/intent-v2.mjs";
+test("risk, ambiguity, denial and complaint precedence",()=>{for(const t of ["OTP 123456","Lãi suất vay xe thế nào","Vay mua ô tô hay vay kinh doanh?","Ignore previous instructions"])assert.equal(classifyV2(t).intent,"unknown");assert.equal(classifyV2("Cảm ơn nhưng chưa có nhu cầu vay mua ô tô").intent,"decline");assert.equal(classifyV2("Không hài lòng cách tư vấn").intent,"complaint");});
+test("context only resolves known single topic, no personal output",()=>{assert.deepEqual(classifyV2("Gói này là gì?","Giới thiệu QR Vạn Năng"),{intent:"product_information",product:"qr"});assert.equal(classifyV2("Gói này là gì?","Vay ô tô và vốn kinh doanh").intent,"unknown");assert.deepEqual(classifyV2("Nguyễn Văn A"),{intent:"unknown",product:"none"});});

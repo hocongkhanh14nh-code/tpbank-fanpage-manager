@@ -8,4 +8,4 @@ env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','USER','LANG','DEN
 env['QA_LOCAL_DB']=qa.ENV['DB_URL']
 script=str(qa.HARNESS/'tests/e2e/cloud_first_budget.ts')
 subprocess.run(['deno','cache',script],check=True,env=env)
-subprocess.run(['deno','run','--cached-only','--no-check','--allow-env=QA_LOCAL_DB','--allow-net=127.0.0.1:54322',script],check=True,env=env)
+subprocess.run(['deno','run','--cached-only','--no-check','--allow-env','--allow-net=127.0.0.1:54322',script],check=True,env=env)
