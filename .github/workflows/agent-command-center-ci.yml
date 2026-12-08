@@ -3,6 +3,35 @@ on:
   pull_request:
     paths:
       - 'agent-command-*'
+      - 'agent-runtime.mjs'
+      - 'hybrid-ai-policy.mjs'
+      - 'flexible-advice-*.mjs'
+      - 'tests/flexible-advice.test.mjs'
+      - 'scripts/flexible-advice-server.mjs'
+      - 'tests/flexible-advice-server.test.mjs'
+      - 'supabase/functions/fanpage-flex-advice-qa-v1/**'
+      - 'flexible-qa.*'
+      - 'tests/flexible-hosted-qa.test.mjs'
+      - 'scripts/hybrid-local-benchmark.mjs'
+      - 'scripts/hybrid-cloud-preview.mjs'
+      - 'scripts/cloud-first-server.mjs'
+      - 'scripts/provider-entitlement*.mjs'
+      - 'scripts/groq-free-readiness.mjs'
+      - 'tests/groq-free-readiness.test.mjs'
+      - 'tests/provider-entitlement.test.mjs'
+      - 'supabase/functions/fanpage-webhook-v38/cloud-first-care.mjs'
+      - 'tests/cloud-first-server.test.mjs'
+      - 'tests/hybrid-cloud-preview.test.mjs'
+      - 'tests/hybrid-ai.test.mjs'
+      - 'scripts/agent-preview-*'
+      - 'scripts/agent-repair-runner.mjs'
+      - 'scripts/agent-readiness.*'
+      - 'tests/agent-readiness.test.mjs'
+      - 'tests/agent-repair-runner.test.mjs'
+      - '.github/workflows/agent-safe-repair.yml'
+      - 'tests/agent-runtime.test.mjs'
+      - 'tests/agent-runtime-browser.py'
+      - 'tests/agent-preview-store-repair.test.mjs'
       - 'scripts/agent-command-monitor.mjs'
       - 'tests/agent-command-monitor.test.mjs'
       - '.github/workflows/agent-command-monitor.yml'
@@ -23,8 +52,24 @@ jobs:
           persist-credentials: false
       - run: node tests/agent-command-policy.test.mjs
       - run: node tests/agent-command-monitor.test.mjs
+      - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs tests/agent-repair-runner.test.mjs tests/agent-readiness.test.mjs tests/hybrid-ai.test.mjs tests/hybrid-cloud-preview.test.mjs tests/cloud-first-server.test.mjs tests/provider-entitlement.test.mjs tests/groq-free-readiness.test.mjs tests/flexible-advice.test.mjs tests/flexible-advice-server.test.mjs tests/flexible-hosted-qa.test.mjs
       - run: |
           node --input-type=module --check < agent-command-ui.js
           node --input-type=module --check < agent-command-lab.js
           node --input-type=module --check < app.js
           node --check sw.js
+          node --input-type=module --check < flexible-qa.js
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/agent-runtime-browser.py

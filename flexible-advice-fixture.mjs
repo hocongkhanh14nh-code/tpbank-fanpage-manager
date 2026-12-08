@@ -1,0 +1,6 @@
+// Fabricated public QA fixture, not a TPBank product claim or real approved record.
+export const now=Date.parse("2026-12-08T00:00:00Z");
+export const request={mode:"synthetic",scope:"independent_public_catalog",task:"customer_care",topic:"qr",sourceIds:["qa-a","qa-b"]};
+const common={version:1,hash:"a".repeat(64),sourceUrl:"https://tpb.vn/qa-fictional",visibility:"public",status:"approved",general:true,conditionsVerified:true,validFrom:"2026-12-01T00:00:00Z",validUntil:"2027-01-01T00:00:00Z",topic:"qr"};
+export const records=[{...common,id:"qa-a",facts:[{id:"a",kind:"fact",text:"Trong tình huống giả lập, một mã giúp nhận thanh toán từ nhiều nền tảng."},{id:"c",kind:"condition",text:"Cần đối chiếu điều kiện sử dụng với chính sách hiện hành."}]},{...common,id:"qa-b",hash:"b".repeat(64),facts:[{id:"b",kind:"fact",text:"Tài liệu giả lập mô tả khả năng hỗ trợ thanh toán đa quốc gia."},{id:"d",kind:"condition",text:"Phạm vi áp dụng cần được xác minh."}]}];
+export const candidate={claims:[{text:"Theo tài liệu giả lập, anh/chị có thể tìm hiểu giải pháp nhận thanh toán đa nền tảng và hỗ trợ giao dịch quốc tế qua một mã.",refs:["qa-a:a","qa-b:b"]}],conditions:["qa-a:c","qa-b:d"],opening:"consult",closing:"offer"};

@@ -1,9 +1,20 @@
 name: Unified Production release — isolated E2E
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/e2e/**'
+      - 'scripts/cloud-first-*'
+      - 'hybrid-ai-policy.mjs'
+      - 'supabase/functions/fanpage-webhook-v38/**'
+      - 'supabase/functions/fanpage-publish-live-v45/**'
+      - '.github/workflows/unified-release-qa.yml'
   push:
     branches: ['release/ocr-production-safe', 'qa/master-v3-production-readiness']
     paths:
       - 'tests/e2e/**'
+      - 'scripts/cloud-first-*'
+      - 'hybrid-ai-policy.mjs'
       - 'customer-service-v1/backend/production/operations.ts'
       - 'customer-service-v1/image-ocr.mjs'
       - 'customer-service-v1/operations.*'
@@ -14,11 +25,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: unified-release-qa
+  group: unified-release-qa-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   local-e2e:
-    if: github.event.repository.visibility == 'public' && (github.ref == 'refs/heads/release/ocr-production-safe' || github.ref == 'refs/heads/qa/master-v3-production-readiness')
+    if: github.event.repository.visibility == 'public' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/ai-command-center-runtime-preview') || github.ref == 'refs/heads/release/ocr-production-safe' || github.ref == 'refs/heads/qa/master-v3-production-readiness')
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +38,8 @@ jobs:
             script: care_webhook.py
           - module: publish
             script: publish_queue_backend.py
+          - module: cloud_budget
+            script: cloud_first_budget.py
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

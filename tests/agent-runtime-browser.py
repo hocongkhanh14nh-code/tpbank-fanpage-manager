@@ -1,0 +1,83 @@
+"""Isolated browser smoke test; no login, customer data, or external network."""
+from functools import partial
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import sync_playwright, expect
+
+root = Path(__file__).resolve().parents[1]
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args): pass
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(root)))
+thread = Thread(target=server.serve_forever, daemon=True)
+thread.start()
+origin = f"http://127.0.0.1:{server.server_port}"
+try:
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width":390, "height":844}, service_workers="block")
+        errors, blocked = [], []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        def route(r):
+            if r.request.url.startswith(origin+"/"): r.continue_()
+            else:
+                blocked.append(r.request.url)
+                r.abort()
+        page.route("**/*", route)
+        page.goto(origin+"/agent-command-lab.html")
+        expect(page.get_by_role("heading",name="AI COMMAND CENTER V1.0")).to_be_visible()
+        expect(page.get_by_role("heading",name="AI CORE ENGINE — điều phối thử nghiệm")).to_be_visible()
+        button=page.get_by_role("button",name="Chạy quy trình mẫu")
+        selector=page.get_by_label("Quy trình giả lập")
+        button.click()
+        expect(page.get_by_text("Đang dừng. Tắt chốt dừng mô phỏng để chạy.")).to_be_visible()
+        page.locator("#runtime-stop").uncheck()
+        button.click()
+        expect(page.get_by_text("Tương tác/tầm tiếp cận mẫu: 5.00%")).to_be_visible()
+        expect(page.get_by_text("Chặn đăng khi chưa duyệt")).to_be_visible()
+        expect(page.get_by_text("Khung thử nghiệm từ điểm mẫu:",exact=False)).to_be_visible()
+        expect(page.get_by_role("link",name="Mở kho tri thức Preview đã được cấp quyền")).to_be_visible()
+        expect(page.get_by_text("Gọi API ngoài: 0 · Ghi Production: 0 · Phát hành: bị chặn.")).to_be_visible()
+        for value, expected in [("care","Đề xuất chuyển RBO"),("decline","Dừng bán hàng"),("incident","Cần QA độc lập"),("privacy","Đề xuất cô lập")]:
+            selector.select_option(value)
+            button.click()
+            expect(page.get_by_text(expected,exact=True).first).to_be_visible()
+        expect(page.get_by_role("heading",name="TPBANK HYBRID AI ENGINE V1.0")).to_be_visible()
+        agent=page.get_by_label("Hybrid Agent")
+        data=page.get_by_label("Loại dữ liệu Hybrid")
+        route_button=page.get_by_role("button",name="Kiểm tra phân tuyến Hybrid")
+        agent.select_option("care")
+        data.select_option("public_catalog")
+        route_button.click()
+        expect(page.get_by_text("Quy tắc máy chủ / nhân viên · Không gửi Cloud",exact=False)).to_be_visible()
+        agent.select_option("marketing")
+        route_button.click()
+        expect(page.get_by_text("Ứng viên Cloud công khai · openai/gpt-oss-20b",exact=False)).to_be_visible()
+        page.locator("#hybrid-deep").check()
+        route_button.click()
+        expect(page.get_by_text("Ứng viên Cloud công khai · openai/gpt-oss-120b",exact=False)).to_be_visible()
+        data.select_option("internal_technical")
+        route_button.click()
+        expect(page.get_by_text("Quy tắc máy chủ / nhân viên · Không gửi Cloud",exact=False)).to_be_visible()
+        agent.select_option("publisher")
+        route_button.click()
+        expect(page.get_by_text("Quy tắc xác định, không cần AI",exact=False)).to_be_visible()
+        expect(page.get_by_role("heading",name="FLEXIBLE ADVICE — tư vấn linh hoạt có căn cứ")).to_be_visible()
+        btn=page.get_by_role("button",name="Kiểm tra tư vấn linh hoạt")
+        sel=page.get_by_label("Kịch bản tư vấn linh hoạt")
+        btn.click()
+        expect(page.get_by_text("Bản nháp linh hoạt · Chờ duyệt đúng nghĩa nghiệp vụ · Không tự gửi",exact=True)).to_be_visible()
+        for value,reason in [("missing","missing_required_conditions"),("invent","unsupported_or_risky_claim"),("expired","source_changed_or_expired")]:
+            sel.select_option(value)
+            btn.click()
+            expect(page.get_by_text("Đã chặn · "+reason,exact=True)).to_be_visible()
+        sel.select_option("contradiction")
+        btn.click()
+        expect(page.get_by_text("Bản nháp linh hoạt · Chờ duyệt đúng nghĩa nghiệp vụ · Không tự gửi",exact=True)).to_be_visible()
+        assert not errors, errors
+        assert not blocked, "unexpected external request"
+        browser.close()
+finally:
+    server.shutdown()
+    server.server_close()
+print("Isolated browser workflow smoke PASS")

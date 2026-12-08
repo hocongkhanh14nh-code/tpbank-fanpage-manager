@@ -49,7 +49,8 @@ class Webhook(unittest.TestCase):
         self.assertEqual(writes()[-1]['channel'],'comment')
     def test_05_human_context_and_sensitive_no_send(self):
         n=len(writes());self.assertEqual(post(msg('905','m905','Xin chào'))[0],200)
-        self.assertEqual(count("reason='meta_messenger_history_unverified'"),1)
+        self.assertEqual(count("reason='meta_messenger_prior_page_reply_unverified'"),1)
+        self.assertEqual(len(writes()),n) # Human Page reply must prevent automatic send.
         self.assertEqual(post(msg('906','m906','OTP 123456'))[0],200)
         self.assertEqual(count("reason='privacy_or_security_review'"),1);self.assertEqual(len(writes()),n)
     def test_06_switch_and_fallback_disabled(self):
