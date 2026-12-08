@@ -16,7 +16,8 @@ grant execute on function knowledge_hub_v2_prod_private.can_receive() to authent
 -- Only this private topic. No client INSERT policy; no direct knowledge/audit grants.
 create policy knowledge_hub_v2_production_receive on realtime.messages
 for select to authenticated using (
- realtime.topic()='knowledge-hub-v2-production'
+ (select realtime.topic())='knowledge-hub-v2-production'
+ and topic='knowledge-hub-v2-production'
  and extension='broadcast'
  and (select knowledge_hub_v2_prod_private.can_receive())
 );
