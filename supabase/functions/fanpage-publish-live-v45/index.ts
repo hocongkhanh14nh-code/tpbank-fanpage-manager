@@ -197,7 +197,7 @@ Deno.serve(async(req:Request)=>{
    let saved:any;
    if(change==="update"){[saved]=await tx`UPDATE fanpage_publish_v45.jobs j SET snapshot=fanpage_publish_v45.snapshot(i)||jsonb_build_object('scheduled_at',${proposed.scheduled_at}::timestamptz),next_check_at=${proposed.scheduled_at}::timestamptz,revision=j.revision+1,updated_at=now() FROM fanpage.content_items i WHERE i.id=j.content_id AND j.id=${j.id}::uuid AND j.state='queued' AND j.attempts=0 AND j.snapshot=fanpage_publish_v45.snapshot(i) RETURNING j.*`;if(!saved)throw Error("STALE");}
    const [updated]=await tx`UPDATE fanpage.content_items SET scheduled_at=${proposed.scheduled_at}::timestamptz,updated_at=now(),updated_by=${uid}::uuid WHERE id=${i.id}::uuid RETURNING *`;
-   if(change==="create"){[saved]=await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot,reason,next_check_at) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`:`;}
+   if(change==="create"){[saved]=await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot,reason,next_check_at) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;}
    const [proof]=await tx`SELECT j.snapshot=fanpage_publish_v45.snapshot(i) AND j.next_check_at=i.scheduled_at AS valid FROM fanpage_publish_v45.jobs j JOIN fanpage.content_items i ON i.id=j.content_id WHERE j.id=${saved.id}::uuid`;if(proof?.valid!==true)throw Error("STALE");
    await audit(tx,saved.id,"queued","INTERNAL_RESCHEDULED");return {item:updated,job:publicJob(saved)};
   }
