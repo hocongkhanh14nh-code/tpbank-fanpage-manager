@@ -1,6 +1,6 @@
 // Cloud-first care review: no fetch, no raw output, no live dispatch. Server-side only.
 import {classify,normalize} from "./policy-core.mjs";
-import {localIntent} from "./local-intent-baseline.mjs";
+import {classifyV2} from "./intent-v2.mjs";
 import {eligibleFaq} from "./live-faq.mjs";
 const hold=(reason,action="human_review")=>({action,reason,externalCalls:0,send:false,handoff:false,reviewRequired:true});
 const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
@@ -12,10 +12,10 @@ export function cloudFirstCareReview(input,rows=[],now=Date.now()){
  const risks=texts.map(classify);
  if(risks.includes("urgent"))return hold("urgent_support","urgent_review");
  if(risks.some(x=>["sensitive","injection","restricted","personalized","unknown"].includes(x))||texts.some(x=>/\d|@|https?:|www\.|\b(?:lai|phi|han muc)\b/i.test(normalize(x))))return hold("sensitive_or_policy_review");
- const local=localIntent(input.text,input.postText);
+ const local=classifyV2(input.text,input.channel==='comment'?input.postText:'');
  if(local.intent==="decline")return hold("customer_declined","stop_sales");
  if(local.intent==="complaint")return hold("complaint","human_review");
- // The local classifier is below the release target; it may propose review only.
+ // Synthetic scores do not authorize dispatch; classification remains review-only.
  if(local.intent==="consultation"||risks[0]==="lead")return hold(input.channel==="comment"?"public_no_handoff":input.consent?"consent_review":"consent_required","rbo_review");
  if(local.intent==="product_information"&&Array.isArray(rows)&&rows.length<=200){
   const e={channel:input.channel,text:input.text,sender:"123",key:"m:synthetic",timestamp:now};
