@@ -47,7 +47,7 @@ function hybridPanel(el){
  const out=el("div",{role:"status","aria-live":"polite",class:"hint",text:"Chưa phân tuyến."});
  const run=el("button",{class:"btn btn-primary",type:"button",text:"Kiểm tra phân tuyến Hybrid",onclick:()=>{
   const r=routeHybrid({mode:"synthetic",agent:agent.value,dataClass:data.value,complexity:deep.checked?"deep":"routine"});
-  out.textContent=(r.status==="LOCAL_CANDIDATE"?"Chỉ nội bộ · "+r.model+" · kiểm tra chéo "+r.crossCheck:r.status==="CLOUD_CANDIDATE"?"Ứng viên Cloud công khai · "+r.model:r.status==="DETERMINISTIC"?"Quy tắc xác định, không cần AI":"Tạm chặn")+" · Không gọi API thật · Chưa kích hoạt.";
+  out.textContent=(r.status==="SERVER_REVIEW"?"Quy tắc máy chủ / nhân viên · Không gửi Cloud":r.status==="CLOUD_CANDIDATE"?"Ứng viên Cloud công khai · "+r.model:r.status==="DETERMINISTIC"?"Quy tắc xác định, không cần AI":"Tạm chặn")+" · Không gọi API thật · Chưa kích hoạt.";
  }});
- return el("section",{class:"workspace-card"},el("h3",{text:"TPBANK HYBRID AI ENGINE V1.0"}),el("p",{class:"hint",text:"Qwen3.5-9B và Gemma 4 E4B: chưa chạy benchmark thật. Groq GPT-OSS 20B/120B và OpenAI GPT-6 Luna (ứng viên dự phòng): chưa xác minh tài khoản, đơn giá và ngân sách. Không có fallback Cloud cho dữ liệu khách hàng hoặc nội bộ."}),agent,data,el("label",{for:"hybrid-deep"},deep," Tác vụ chuyên sâu"),run,out);
+ return el("section",{class:"workspace-card"},el("h3",{text:"TPBANK HYBRID AI ENGINE V1.0"}),el("p",{class:"hint",text:"Cloud-first trên hạ tầng hiện có. Groq GPT-OSS 20B/120B và OpenAI GPT-6 Luna chỉ xử lý tác vụ công khai độc lập. Hội thoại và kỹ thuật nội bộ: quy tắc máy chủ hoặc nhân viên. Ollama tùy chọn, không cần máy chủ TPBank. API thật chưa kích hoạt."}),agent,data,el("label",{for:"hybrid-deep"},deep," Tác vụ chuyên sâu"),run,out);
 }

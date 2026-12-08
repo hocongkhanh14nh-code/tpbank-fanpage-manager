@@ -18,7 +18,7 @@ const hold=(reason)=>({status:"HOLD",reason,model:null,externalCalls:0,send:fals
 export function routeHybrid(e){
  if(!exact(e,["mode","agent","dataClass","complexity"])||e.mode!=="synthetic"||!roleNames.includes(e.agent)||!["public_catalog","customer_context","internal_technical"].includes(e.dataClass)||!["routine","deep"].includes(e.complexity))return hold("invalid_or_live_scope");
  if(deterministic.has(e.agent))return {...hold("deterministic_workflow"),status:"DETERMINISTIC",model:"rules"};
- if(sensitiveRoles.has(e.agent)||e.dataClass!=="public_catalog")return {...hold("local_only_no_cloud_fallback"),status:"LOCAL_CANDIDATE",model:MODELS.localPrimary,crossCheck:MODELS.localSecondary};
+ if(sensitiveRoles.has(e.agent)||e.dataClass!=="public_catalog")return {...hold("server_rules_or_human_no_cloud_fallback"),status:"SERVER_REVIEW",model:"rules",optionalLocal:[MODELS.localPrimary,MODELS.localSecondary]};
  if(!publicRoles.has(e.agent)&&!engineering.has(e.agent))return hold("unsupported_role");
  return {...hold("public_catalog_only_provider_unverified"),status:"CLOUD_CANDIDATE",model:e.complexity==="deep"?MODELS.cloudDeep:MODELS.cloudPrimary,provider:"groq",fallback:MODELS.cloudFallback};
 }
@@ -40,7 +40,7 @@ export function estimateCloudCeiling(q,price,now=Date.now()){
  const ceiling=Math.ceil((131072*price.inputVndPerMillion+512*price.outputVndPerMillion)*price.bufferBps/1e10);
  return int(ceiling,1,150000)?ceiling:null;
 }
-export function hybridReleaseGate(){return {allowed:false,reason:"independent_model_benchmark_provider_budget_environment_and_owner_confirmation_required"};}
+export function hybridReleaseGate(){return {allowed:false,reason:"independent_scope_specific_acceptance_provider_budget_and_owner_confirmation_required"};}
 
 // OpenAI fallback is an explicit, separately reviewed public task candidate.
 // It never inherits the original failed request's credentials or authorization.

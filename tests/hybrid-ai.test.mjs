@@ -6,7 +6,7 @@ const base={mode:"synthetic",agent:"care",dataClass:"customer_context",complexit
 test("all 14 roles are routed conservatively",()=>{
  const roles=["director","analyst","planner","marketing","publisher","care","sales","compliance","monitor","auditor","rootcause","engineer","qa","security"];
  for(const agent of roles){const r=routeHybrid({...base,agent});assert.notEqual(r.status,"CLOUD_CANDIDATE");assert.equal(r.externalCalls,0);assert.equal(r.autoRelease,false);assert.equal(r.send,false);}
- assert.equal(routeHybrid(base).model,MODELS.localPrimary);assert.equal(routeHybrid(base).crossCheck,MODELS.localSecondary);
+ assert.equal(routeHybrid(base).status,"SERVER_REVIEW");assert.equal(routeHybrid(base).model,"rules");assert.deepEqual(routeHybrid(base).optionalLocal,[MODELS.localPrimary,MODELS.localSecondary]);
  assert.equal(routeHybrid({...base,agent:"publisher"}).status,"DETERMINISTIC");
  assert.equal(routeHybrid({...base,agent:"marketing",dataClass:"public_catalog"}).model,MODELS.cloudDeep);
  assert.equal(routeHybrid({...base,mode:"live"}).status,"HOLD");
