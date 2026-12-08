@@ -15,4 +15,6 @@ assert.equal(mayExecute(plan,"simulation",checks),true);assert.equal(mayExecute(
 assert.equal(budgetAvailable(149000,500,501),false);assert.equal(budgetAvailable(149000,500,500),true);assert.equal(budgetAvailable(-1,0,1),false);assert.equal(budgetAvailable(0,0,150001,200000),false);
 assert.equal(qaPassed({author:"engineer",reviewer:"qa",unit:true,regression:true,security:true,preview:true}),true);assert.equal(qaPassed({author:"engineer",reviewer:"engineer",unit:true,regression:true,security:true,preview:true}),false);
 assert.equal(releaseAllowed({approved:true}),false);
+assert.equal(incidentPlan(signal("permission_error","present")).action,"owner_review");
+assert.equal(incidentPlan(signal("data_integrity","present")).action,"owner_review");
 console.log("Command Center policy assertions passed");
