@@ -51,6 +51,8 @@ def handle(route):
         if a == "dashboard": return ok({"counts":{"total_content":2,"pending_approval":1,"approved":0,"published":0,"drafts":1},"recent":[]})
         if a == "list_content": return ok({"items":[{"id":"22222222-2222-4222-8222-222222222222","title":"Bài thử QR","body":"Nội dung","status":"pending_approval","metadata":{},"tags":[],"created_at":"2026-12-04T01:00:00Z","scheduled_at":"2026-12-10T02:00:00Z"}]})
         return ok({})
+    if url.endswith("/fanpage-publish-live-v45") and a == "status":
+        return ok({"scheduler_mode":"internal_v1","settings":{"auto_enabled":True,"last_tick":"2026-12-08T00:00:00Z"},"items":[],"unqueued":[]})
     if url.endswith("/fanpage-owner-v36") and a == "owner_permissions":
         return ok({"owner_override": True, "manage_reviewers": True})
     if url.endswith("/meta-connect"):

@@ -1,6 +1,7 @@
 // Provider policy only. NOT wired to any live endpoint.
 // Exact approved snapshot, no inferred authorization from an old approval.
 import {effectiveCompliance} from "./approval.js";
+import {scheduleWindow} from "./internal-publish-policy.mjs";
 export const PAGE="103251161490806";
 export const POST_ID=/^\d+_\d+$/;
 export function epoch(value){
@@ -22,14 +23,14 @@ export function originalImages(item){
  (a.bucket==="fanpage-draft-media"&&a.path===item?.id+"/"+a.sha256+".webp"))))return [];
  return assets;
 }
-export function preflight({item,account,now,expectedVersion,confirm=false,approvalEvent,live=false}){
+export function preflight({item,account,now,expectedVersion,confirm=false,approvalEvent,live=false,internal=false,phase="queue"}){
  const errors=[],valid=originalImages(item);
  if(!item||item.status!=="approved"||item.platform!=="facebook"||item.content_type!=="post"||!item.approved_at||!item.approved_by||approvalEvent?.action!=="approved")errors.push("NOT_APPROVED");
  if(publicationLinked(item))errors.push("ALREADY_LINKED");
  if(!expectedVersion||!Number.isFinite(Date.parse(expectedVersion))||Date.parse(expectedVersion)!==Date.parse(item?.updated_at))errors.push("STALE");
  const at=epoch(item?.scheduled_at),delta=at-Math.floor(now/1000);
  // Extra 2-minute buffer over Meta's documented 10-minute minimum.
- if(!Number.isFinite(delta)||delta<720||delta>75*86400)errors.push("SCHEDULE_WINDOW");
+ if(internal?!scheduleWindow(at,now,phase):(!Number.isFinite(delta)||delta<720||delta>75*86400))errors.push("SCHEDULE_WINDOW");
  if(account?.external_page_id!==PAGE||account?.connection_status!=="connected"||!["pages_manage_posts","pages_read_engagement"].every(x=>account.granted_scopes?.includes(x))||!account.page_tasks?.some(x=>["CREATE_CONTENT","MANAGE"].includes(x)))errors.push("META_PERMISSION");
  if(typeof item?.body!=="string"||!item.body.trim()||item.body.length>8000)errors.push("INVALID_MESSAGE");
  // Require exact approved image files; never turn an image post into a text-only post.
