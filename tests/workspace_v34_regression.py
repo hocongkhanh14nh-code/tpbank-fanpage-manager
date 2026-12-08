@@ -284,6 +284,7 @@ class TestWorkspace(unittest.TestCase):
         self.assertFalse(any(a=="owner_permissions" or a=="owner_review" for _,a,_ in self.calls))
     def test_manage_reviewers(self):
         self.login();self.tab("settings")
+        expect(self.page.locator("#owner-override-status")).to_have_text("Owner: duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL hoặc chưa kiểm tra cần xử lý trước khi duyệt.")
         expect(self.page.locator("#reviewer-list")).to_contain_text("Chưa có kiểm duyệt viên")
         self.page.fill("#reviewer-email","reviewer@example.invalid")
         self.page.fill("#reviewer-name","Kiểm duyệt QA")
@@ -586,4 +587,31 @@ class TestWorkspace(unittest.TestCase):
         expect(detail.locator(".body")).to_have_text(self.items[2]["body"])
         expect(detail.locator(".v51-fold:not(.editorial-info):not(.policy-guide):not(.media-guide)")).to_have_count(0)
         self.assertFalse(any(a in ["save_content","submit_content","review_content","approve_queue","schedule","publish"] for _,a,_ in self.calls))
+    def test_local_pwa_shell_reopens_offline(self):
+        context=self.browser.new_context(
+            viewport={"width":390,"height":844},
+            service_workers="allow",
+        )
+        try:
+            context.route("**/*",lambda route: route.continue_() if route.request.url.startswith(BASE) else route.abort())
+            page=context.new_page()
+            page.goto(BASE)
+            expect(page.locator("#email")).to_be_visible()
+            page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+            cached=page.evaluate("""async () => {
+                const names=await caches.keys();
+                const shell=names.find(name=>name.startsWith("fm-shell-"));
+                if(!shell)return false;
+                const cache=await caches.open(shell);
+                return (await Promise.all([
+                    "index.html","app.js","metricool-handoff.js","manifest.webmanifest"
+                ].map(file=>cache.match(file)))).every(Boolean);
+            }""")
+            self.assertTrue(cached)
+            context.set_offline(True)
+            page.reload(wait_until="load")
+            expect(page.locator("#email")).to_be_visible()
+            self.assertTrue(page.evaluate("Boolean(navigator.serviceWorker.controller)"))
+        finally:
+            context.close()
 if __name__=="__main__":unittest.main(verbosity=2)
