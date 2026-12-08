@@ -8,14 +8,13 @@ import { createRelaunchPanel } from "./relaunch.js";
 import { BRAND_LOGO } from "./brand-logo.js";
 import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 import {automationPanel} from "./auto-control.js";
-import {schedulePanel} from "./publishing-v43.js";
 import {publishingLab} from "./publish-qa-v44.js";
 import {livePublishing} from "./publish-live-v45.js";
-import {metricoolHandoff} from "./metricool-handoff.js";
+import {commandCenter} from "./agent-command-ui.js";
+import {schedulePanel} from "./publishing-v43.js";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
-import {commandCenter} from "./agent-command-ui.js";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
@@ -246,7 +245,7 @@ async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","reschedule_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes)invalidateReads();
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes)invalidateReads();}
@@ -360,11 +359,15 @@ function canSubmit() { return EDITOR_ROLES.includes(role()); }
 function canSelfApprove() { return canApprove() && canSubmit() && (state.me?.permissions?.self_approve === true || canOwnerOverride()); }
 function canOwnerOverride(){return role()==="owner"&&state.me?.owner_v36?.owner_override===true;}
 function canManageReviewers(){return role()==="owner"&&state.me?.owner_v36?.manage_reviewers===true;}
+async function requireInternalScheduler(content_id){const r=await api("status",{content_id},LIVE_PUBLISH_URL);if(r.scheduler_mode!=="internal_v1")throw Error("Máy chủ chưa hỗ trợ lịch đăng nội bộ. Chưa thay đổi bài.");return r;}
 
 const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
   complianceOf, str, statusLabels: STATUS, canEdit: () => canSubmit(),
   openInReview: (id) => openInReview(id),
+  canScheduleApproved:()=>LIVE_ORIGIN&&role()==="owner",
+  publishStatus:()=>LIVE_ORIGIN&&role()==="owner"?api("status",{},LIVE_PUBLISH_URL):null,
+  rescheduleApproved:async(item,scheduled_at)=>{await requireInternalScheduler(item.id);const r=await api("reschedule_queue",{id:item.id,scheduled_at,expected_updated_at:item.updated_at,confirm:true},LIVE_PUBLISH_URL);if(r.job?.state!=="queued"||r.job.content_id!==item.id)throw Error("Chưa xác nhận được hàng đợi. Tải lại trước khi thao tác tiếp.");return r;},
   renderCalendarImages: (item) => renderImagePreview(item,parseMeta(item.metadata)),renderCalendarThumb:editorialThumb,
   calendarImageCount: (item) => mediaAssets(item).filter(a=>validAsset(item.id,a)).length,
   calendarMediaEditor: (item,onItem,onFinish) => batchMediaPanel({el,items:[item],selectedId:item.id,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:updated=>{mergeItem(updated);onItem(updated);},onFinish}),
@@ -889,9 +892,8 @@ function renderDetail() {
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
-    role()==="owner"&&LIVE_ORIGIN&&item.status==="approved"?metricoolHandoff({el,item,assets:mediaAssets(item),callStatus:()=>api("status",{content_id:item.id},LIVE_PUBLISH_URL),claim:handoffId=>api("claim_metricool_handoff",{id:item.id,handoff_id:handoffId,expected_updated_at:item.updated_at,confirm:true},LIVE_PUBLISH_URL),sign:asset=>mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path}),origin:new URL(CONFIG.supabaseUrl).origin}):null,
     role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onRefresh:()=>{invalidateReads();void refresh();}}):null,
-    role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:LIVE_ORIGIN,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
+    role()==="owner"&&location.origin==="http://127.0.0.1:4173"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:false,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall:(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL)}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
@@ -955,9 +957,8 @@ function renderActions(item, level, warningText = "") {
     const ownerOverride=canOwnerOverride();
     const ackBox=level==="WARNING"?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
     const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
-    const autoBox=LIVE_ORIGIN&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&item.scheduled_at?el("input",{type:"checkbox",id:"auto-queue-v45"}):null;
-    if(autoBox)autoBox.checked=false;
-    const autoRow=autoBox?el("label",{class:"ack",for:"auto-queue-v45"},autoBox," Gửi trực tiếp qua Meta App cũ (không khuyến nghị). Mặc định chỉ duyệt để chuyển qua Metricool; không chọn đồng thời hai kênh."):null;
+    const autoQueue=LIVE_ORIGIN&&role()==="owner"&&item.platform==="facebook"&&item.content_type==="post"&&!!item.scheduled_at;
+    if(autoQueue)approve.textContent="Duyệt & đặt lịch";
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
@@ -970,22 +971,21 @@ function renderActions(item, level, warningText = "") {
     };
     note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
     if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
-    if(autoBox)autoBox.addEventListener("change",()=>{confirmBox.hidden=true;approve.textContent=autoBox.checked?"Duyệt & đặt lịch":"Chỉ duyệt";});
-    if(autoBox)approve.textContent="Chỉ duyệt";
     const ask = (decision) => {
       update();
       if (decision === "approve" ? approve.disabled : reject.disabled) return;
       error.hidden = true;
-      const queue=decision==="approve"&&autoBox?.checked===true;
-      const label = queue?"Xác nhận duyệt và đưa bài này vào hàng đợi đặt lịch Facebook thật? Không gửi lại nếu Meta chưa xác nhận.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
+      const queue=decision==="approve"&&autoQueue;
+      const label = queue?"Xác nhận duyệt và đặt lịch tự động theo giờ đã chọn? Hệ thống sẽ đăng khi đến giờ và kiểm tra kết quả Facebook.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
       const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
       const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
+          if(queue)await requireInternalScheduler(item.id);
           const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,decision,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận được giao dịch hàng đợi. Tải lại trạng thái, không gửi lại.");
-          toast(queue?"Đã duyệt và đưa vào hàng đợi Meta cũ. Chưa xác nhận lịch.":decision === "approve" ? "Đã duyệt nội dung — Owner có thể chuyển sang Metricool. Chưa có lịch đăng." : "Đã từ chối bài.");
+          toast(queue?"Đã duyệt và đưa vào hàng đợi đăng tự động.":decision === "approve" ? "Đã duyệt nội dung. Chưa vào hàng đợi đăng tự động." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
         } catch (err) {
@@ -1001,7 +1001,7 @@ function renderActions(item, level, warningText = "") {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    appendNodes(box,ackRow, autoRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    appendNodes(box,ackRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
@@ -1037,8 +1037,8 @@ function renderActions(item, level, warningText = "") {
 
   const why = item.status === "pending_approval"
     ? "Bài đang chờ người duyệt. Tài khoản của bạn không có quyền duyệt."
-    : item.status === "approved" ? "Bài đã duyệt nội bộ. Chưa có xác nhận đã hẹn giờ trên Facebook. Hãy đối soát lịch Meta."
-    : item.status === "scheduled" ? "Trạng thái nội bộ: Đã hẹn giờ. Cần đối soát Meta." : item.status === "published" ? "Trạng thái nội bộ: Đã đăng. Cần đối soát Meta."
+    : item.status === "approved" ? "Bài đã duyệt. Xem trạng thái hàng đợi đăng tự động bên dưới."
+    : item.status === "scheduled" ? "Bài đã hẹn giờ. Xem trạng thái xuất bản bên dưới." : item.status === "published" ? "Bài đã đăng. Xem kết quả xuất bản bên dưới."
     : "Không có thao tác nào cho bài này với quyền hiện tại.";
   box.append(el("p", { class: "hint", text: why }));
   return box;
