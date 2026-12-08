@@ -4,6 +4,11 @@ on:
     paths:
       - 'agent-command-*'
       - 'agent-runtime.mjs'
+      - 'agent-marketing-brief.mjs'
+      - 'scripts/agent-semantic-qa.mjs'
+      - 'supabase/functions/fanpage-agent-ops-qa-v1/**'
+      - 'tests/agent-operational.test.mjs'
+      - 'workspace.css'
       - 'hybrid-ai-policy.mjs'
       - 'flexible-advice-*.mjs'
       - 'tests/flexible-advice.test.mjs'
@@ -53,7 +58,7 @@ jobs:
           persist-credentials: false
       - run: node tests/agent-command-policy.test.mjs
       - run: node tests/agent-command-monitor.test.mjs
-      - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs tests/agent-repair-runner.test.mjs tests/agent-readiness.test.mjs tests/hybrid-ai.test.mjs tests/hybrid-cloud-preview.test.mjs tests/cloud-first-server.test.mjs tests/provider-entitlement.test.mjs tests/groq-free-readiness.test.mjs tests/flexible-advice.test.mjs tests/flexible-advice-server.test.mjs tests/flexible-hosted-qa.test.mjs tests/free-budget-policy.test.mjs
+      - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs tests/agent-repair-runner.test.mjs tests/agent-readiness.test.mjs tests/hybrid-ai.test.mjs tests/hybrid-cloud-preview.test.mjs tests/cloud-first-server.test.mjs tests/provider-entitlement.test.mjs tests/groq-free-readiness.test.mjs tests/flexible-advice.test.mjs tests/flexible-advice-server.test.mjs tests/flexible-hosted-qa.test.mjs tests/free-budget-policy.test.mjs tests/agent-operational.test.mjs
       - run: |
           node --input-type=module --check < agent-command-ui.js
           node --input-type=module --check < agent-command-lab.js

@@ -1,5 +1,6 @@
 // Offline deterministic Agent runtime. Not a model adapter; no customer text, network, or live dispatch.
 import {AGENTS,incidentPlan,budgetAvailable} from "./agent-command-policy.mjs";
+import {marketingBrief} from "./agent-marketing-brief.mjs";
 const types=Object.freeze(["marketing","care","incident"]);
 const product=Object.freeze(["qr","pos","softpos","business_account","payroll","auto_loan","financial_education"]);
 const channels=Object.freeze(["messenger","comment"]);
@@ -68,7 +69,7 @@ function marketingTask(agent,e){
   case "director":return safeOut("marketing_workflow");
   case "analyst":return safeOut("aggregate_analysis",{engagementBps:e.reach===0?null:Math.round(e.interactions/e.reach*10000),sampleSufficient:e.posts>=4&&e.reach>=100});
   case "planner":return safeOut("calendar_proposal",{weeks:4,postsPerWeek:4,product:e.product,...planningProposal(e.timingScores),reviewRequired:true});
-  case "marketing":return safeOut("draft_candidate",{title:"Anh/chị đang quan tâm "+title[e.product]+"?",body:"TPBank Phú Quốc sẵn sàng hỗ trợ anh/chị tìm hiểu "+title[e.product]+". Điều kiện và chính sách áp dụng cần được chuyên viên xác minh trước khi tư vấn.",reviewRequired:true});
+  case "marketing":return safeOut("draft_candidate",marketingBrief(e.product));
   case "compliance":return safeOut("human_review_required",{policyVerified:false});
   case "publisher":return safeOut("hold_unapproved",{send:false,approvalRequired:true});
   default:return safeOut("unsupported");
