@@ -1,4 +1,5 @@
 """Isolated browser smoke test; no login, customer data, or external network."""
+import os
 from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -14,7 +15,8 @@ thread.start()
 origin = f"http://127.0.0.1:{server.server_port}"
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+        browser = p.chromium.launch(**({"executable_path": executable} if executable else {}))
         page = browser.new_page(viewport={"width":390, "height":844}, service_workers="block")
         errors, blocked = [], []
         page.on("pageerror", lambda err: errors.append(str(err)))
