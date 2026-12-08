@@ -3,6 +3,10 @@ const BOOL=["publishing_enabled","worker_recent","full_ai_enabled","faq_enabled"
 const NUM=["overdue_queued","stuck_jobs","uncertain_jobs","legacy_remote_scheduled","active_metricool_handoffs","duplicate_open_groups","cap_vnd","spent_vnd","reserved_vnd","eligible_providers","unsettled_reservations"];
 const keys=[...BOOL,...NUM];
 const int=x=>typeof x==="string"&&/^(0|[1-9][0-9]{0,14})$/.test(x)?Number(x):x;
+/** @param {Record<string, unknown>} row
+ * @param {string} observedAt
+ * @param {Record<string, unknown>|null} [legacyRow]
+ */
 export function operationalReport(row,observedAt,legacyRow=null){
  if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==keys.length||keys.some(k=>!Object.hasOwn(row,k))||BOOL.some(k=>typeof row[k]!=="boolean")||NUM.some(k=>!Number.isSafeInteger(int(row[k]))||int(row[k])<0)||typeof observedAt!=="string"||!Number.isFinite(Date.parse(observedAt)))return null;
  const s=Object.fromEntries(keys.map(k=>[k,BOOL.includes(k)?row[k]:int(row[k])]));

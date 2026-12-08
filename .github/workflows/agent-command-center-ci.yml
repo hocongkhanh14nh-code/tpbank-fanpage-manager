@@ -64,7 +64,7 @@ jobs:
           persist-credentials: false
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
+          deno-version: v2.9.8
       - name: Parse actual Owner Edge entry (no deployment)
         run: deno check --no-config supabase/functions/fanpage-agent-ops-qa-v1/index.ts
       - run: node tests/agent-command-policy.test.mjs
