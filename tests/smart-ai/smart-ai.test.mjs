@@ -49,3 +49,10 @@ const ce={post:'999_1',parent:'999_1',target:'999_2',sender:'123',text:'Quan tâ
 const post={id:ce.post,from:{id:'999'}};
 const comment={id:ce.target,from:{id:'123'},message:ce.text,is_hidden:false,comments:{data:[]}};
 for(const [name,patch,ok] of [['fresh',{},true],['hidden',{is_hidden:true},false],['edited',{message:'Changed'},false],['has reply',{comments:{data:[{id:'999_3'}]}},false],['paged replies',{comments:{data:[],paging:{next:'opaque'}}},false],['wrong author',{from:{id:'999'}},false]])test('comment proof '+name,()=>assert.equal(unansweredComment({...comment,...patch},ce,post,'999'),ok));
+
+import {commentReviewContext} from '../../supabase/functions/fanpage-webhook-v38/smart-preview-context.mjs';
+const ctx={event:{...ce,channel:'comment'},page:'999',post:{...post,message:'Vay mua ô tô'},comment};
+test('verified top-level post context',()=>{const r=commentReviewContext(ctx);assert.equal(r.ok,true);assert.equal(r.send,false);assert.equal(r.postText,'Vay mua ô tô')});
+const nested={...ctx,event:{...ctx.event,parent:'999_3'},comment:{...comment,parent:{id:'999_3'}},parent:{id:'999_3',post:{id:ce.post},message:'Tư vấn giúp mình',is_hidden:false}};
+test('verified nested context is review only',()=>{const r=commentReviewContext(nested);assert.equal(r.ok,true);assert.equal(r.parentText,'Tư vấn giúp mình');assert.equal(r.send,false)});
+for(const [name,input] of [['wrong page',{...ctx,post:{...ctx.post,from:{id:'888'}}}],['changed',{...ctx,comment:{...comment,message:'edited'}}],['wrong parent post',{...nested,parent:{...nested.parent,post:{id:'888_1'}}}],['parent missing',{...nested,parent:null}],['already replied',{...ctx,comment:{...comment,comments:{data:[{id:'999_4'}]}}}]])test('reject context '+name,()=>assert.equal(commentReviewContext(input).ok,false));
