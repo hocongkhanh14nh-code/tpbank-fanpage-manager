@@ -191,7 +191,7 @@ class KnowledgeBackendPreview(unittest.TestCase):
         self.assertEqual(self.calls,[])
     def test_realtime_signal_refresh_and_logout(self):
         # The transport is synthetic, but all browser lifecycle and rendering code is real.
-        self.ctx.route("**/hub-assets/supabase-2.120.0.js",lambda route:route.fulfill(content_type="text/javascript",body="""globalThis.supabase={createClient:()=>{let ch;return {channel:(name,opts)=>{if(name!=='knowledge-hub-v2-preview'||opts.config.private!==true)throw Error('wrong topic');ch={on:(type,filter,cb)=>{globalThis.fixtureSignal=cb;return ch},subscribe:cb=>{Promise.resolve().then(()=>cb('SUBSCRIBED'));return ch}};return ch;},removeChannel:()=>{globalThis.fixtureSignal=null;return Promise.resolve()},realtime:{disconnect:()=>{globalThis.fixtureDisconnected=true}}}}}"""))
+        self.ctx.route("**/hub-assets/supabase-2.120.0.js",lambda route:route.fulfill(content_type="text/javascript",body="""globalThis.supabase={createClient:()=>{let ch;return {channel:(name,opts)=>{if(name!=='knowledge-hub-v2-preview'||opts!==undefined)throw Error('wrong topic');ch={on:(type,filter,cb)=>{if(type!=='postgres_changes'||filter.event!=='UPDATE'||filter.schema!=='knowledge_hub_v2_preview_signal'||filter.table!=='change_signal'||filter.filter!=='id=eq.1')throw Error('wrong signal');globalThis.fixtureSignal=cb;return ch},subscribe:cb=>{Promise.resolve().then(()=>cb('SUBSCRIBED'));return ch}};return ch;},removeChannel:()=>{globalThis.fixtureSignal=null;return Promise.resolve()},realtime:{disconnect:()=>{globalThis.fixtureDisconnected=true}}}}}"""))
         self.login()
         expect(self.page.locator("#backend-workspace")).to_be_visible()
         self.page.locator("#backend-realtime").check()
