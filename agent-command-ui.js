@@ -4,7 +4,7 @@ import {proposeHandoff} from "./agent-handoff-review.mjs";
 import {routeHybrid} from "./hybrid-ai-policy.mjs";
 import {prepareFlexibleDraft,reviewFlexibleDraft,sourceFallback} from "./flexible-advice-policy.mjs";
 import {now as adviceNow,request as adviceRequest,records as adviceRecords,candidate as adviceCandidate} from "./flexible-advice-fixture.mjs";
-export function commandCenter(el){
+function legacyCommandCenter(el){
  const scenario=el("select",{"aria-label":"Kịch bản lỗi giả lập"},...[
  ["publish_overdue","Bài đăng quá hạn"],["transient_connection","Mất kết nối tạm thời"],["duplicate_risk","Nguy cơ đăng trùng"],["permission_error","Lỗi phân quyền"],["privacy_risk","Nguy cơ lộ dữ liệu"],["data_integrity","Lỗi toàn vẹn dữ liệu"],["code_regression","Lỗi hồi quy"]].map(([value,label])=>el("option",{value,text:label})));
  const verification=el("select",{"aria-label":"Bằng chứng giả lập"},...[
@@ -80,4 +80,36 @@ function handoffReviewPanel(el){
  out.textContent=r.status==="REVIEW"?"Ứng viên "+r.candidate+" · SLA thử nghiệm 30 phút · Không phân công thật.":"Tạm chặn · "+r.reason+" · Không gửi hoặc phân công.";
  }});
  return el("section",{class:"workspace-card"},el("h3",{text:"Sales AI — kiểm tra chuyển giao RBO"}),el("p",{text:"Chỉ nhân sự giả lập. Không đại diện danh sách thật, SLA thật hoặc quyền chuyển giao."}),el("label",{for:"handoff-sim-consent"},consent," Có đồng ý trong kịch bản mẫu"),button,out);
+}
+
+// V2 presentation only: retain the existing synthetic runtime and safety checks.
+export function commandCenter(el){
+ const legacy=legacyCommandCenter(el);
+ const [heading,intro,opsLink,operations,engineering,runtime,handoff,hybrid,advice,acceptance,monitorHint,monitorLink,incident,budget]=Array.from(legacy.children);
+ if(legacy.children.length!==14||!opsLink||!runtime||!incident||!budget)return legacy;
+ const panel=(id,...children)=>el("section",{class:"acc-panel","data-acc-panel":id,"aria-label":id},...children);
+ const metric=(name,value,detail)=>el("div",{class:"acc-metric"},el("span",{class:"acc-muted",text:name}),el("strong",{text:value}),el("small",{class:"acc-muted",text:detail}));
+ const group=(title,ids)=>el("section",{class:"workspace-card acc-team"},el("h3",{text:title}),...ids.map(id=>{
+  const a=AGENTS.find(x=>x[0]===id);
+  return el("div",{class:"acc-agent"},el("span",{class:"acc-avatar","aria-hidden":"true",text:a[1].replace("AI ","").slice(0,2).toUpperCase()}),el("div",{class:"acc-agent-name"},el("strong",{text:a[1]}),el("small",{class:"acc-muted",text:a[2]})),el("span",{class:"acc-state",text:id==="monitor"?"Xem CI":"Chưa kích hoạt"}));
+ }));
+ const panels={},buttons={};
+ const activate=id=>{if(!panels[id])return;for(const key of Object.keys(panels)){panels[key].hidden=key!==id;buttons[key].setAttribute("aria-pressed",String(key===id));}};
+ const jump=(id,label)=>el("button",{type:"button",class:"btn btn-primary acc-action",text:label,onclick:()=>{activate(id);buttons[id].focus();}});
+ panels.overview=panel("overview",
+  el("div",{class:"acc-metrics"},metric("Vai trò đã định nghĩa",String(AGENTS.length),"Không phải Agent đang chạy"),metric("Agent hoạt động thật","—","Chưa có heartbeat"),metric("Nhiệm vụ thật","—","Chưa kết nối hàng đợi"),metric("Chờ phê duyệt thật","—","Chưa có dữ liệu máy chủ")),
+  el("section",{class:"acc-director"},el("h3",{text:"AI Director"}),el("p",{text:"Điều phối nhiệm vụ theo quy trình mẫu; hành động thật trong Lab bị chặn."}),jump("tasks","Giao nhiệm vụ mô phỏng")),
+  el("section",{class:"workspace-card"},el("h3",{text:"Các phòng ban AI"}),el("p",{text:"Kinh doanh & Marketing · 6 vai trò"}),el("p",{text:"Kỹ thuật & tự khắc phục · 3 vai trò"}),el("p",{text:"Kiểm toán & kiểm soát · 4 vai trò"}),jump("agents","Xem đội ngũ AI")),
+  el("section",{class:"workspace-card"},el("h3",{text:"Vận hành & ngân sách"}),el("strong",{text:"150.000đ/tháng — hạn mức thiết kế"}),el("p",{class:"hint",text:"Số dư, chi phí và kết nối thật cần kiểm tra bằng báo cáo Owner."}),opsLink,jump("control","Xem kiểm soát")));
+ panels.agents=panel("agents",group("AI Director · điều phối",["director"]),group("Kinh doanh & Marketing (6)",["analyst","planner","marketing","publisher","care","sales"]),group("Kỹ thuật & tự khắc phục (3)",["monitor","rootcause","engineer"]),group("Kiểm toán & kiểm soát (4)",["compliance","auditor","qa","security"]));
+ panels.tasks=panel("tasks",runtime,handoff,advice);
+ panels.tech=panel("tech",incident,el("section",{class:"workspace-card"},el("h3",{text:"Giám sát kỹ thuật"}),monitorHint,monitorLink));
+ panels.control=panel("control",hybrid,acceptance,el("section",{class:"workspace-card"},el("h3",{text:"Kho tri thức AI V2.0"}),el("p",{class:"hint",text:"12 module · mô phỏng trên ứng viên hợp nhất. Backend thật giữ đúng Preview #24 và quyền Owner/Admin."}),el("a",{class:"btn btn-ghost",href:"./customer-service-v1/knowledge-v2-preview.html",text:"Mở Kho tri thức V2.0 mô phỏng"}),el("a",{class:"btn btn-ghost",href:"https://deploy-preview-24--tpbank-ai-fanpage-manager.netlify.app/customer-service-v1/knowledge-backend-preview.html",target:"_blank",rel:"noopener noreferrer",text:"Nghiệm thu backend Kho tri thức (Owner/Admin)"}),el("a",{class:"btn btn-ghost",href:"https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app/flexible-qa.html",target:"_blank",rel:"noopener noreferrer",text:"Groq + Skill Sửa AI (Owner)"})),el("section",{class:"workspace-card"},el("h3",{text:"Ngân sách và phát hành"}),budget,el("p",{class:"hint",text:"Lab không có quyền gọi API AI, gửi tin, ghi dữ liệu thật, merge hay Production."})));
+ const nav=el("nav",{class:"acc-nav","aria-label":"Điều hướng AI Command Center"});
+ for(const [id,label] of Object.entries({overview:"Tổng quan",agents:"Đội ngũ",tasks:"Nhiệm vụ",tech:"Kỹ thuật",control:"Kiểm soát"})){
+  buttons[id]=el("button",{type:"button","data-acc-tab":id,"aria-pressed":"false",text:label,onclick:()=>activate(id)});
+  nav.append(buttons[id]);
+ }
+ const root=el("section",{class:"workspace-card acc-shell","aria-label":"AI Command Center"},el("header",{class:"acc-header"},el("div",{class:"acc-eyebrow",text:"TPBank · Phú Quốc | PREVIEW"}),el("h2",{text:"AI COMMAND CENTER V2.0"}),el("p",{text:"Trung tâm điều hành · Chỉ mô phỏng · Không gọi API AI, không ghi dữ liệu, không tác động Production."})),nav,...Object.values(panels));
+ activate("overview");return root;
 }

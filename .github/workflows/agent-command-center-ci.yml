@@ -19,6 +19,8 @@ on:
       - 'tests/flexible-advice-server.test.mjs'
       - 'supabase/functions/fanpage-flex-advice-qa-v1/**'
       - 'flexible-qa.*'
+      - 'flexible-reply-editor.mjs'
+      - 'customer-service-v1/knowledge-v2-preview.html'
       - 'tests/flexible-hosted-qa.test.mjs'
       - 'tests/free-budget-policy.test.mjs'
       - 'scripts/hybrid-local-benchmark.mjs'

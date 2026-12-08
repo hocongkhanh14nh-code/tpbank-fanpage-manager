@@ -1,4 +1,5 @@
 """Isolated browser smoke test; no login, customer data, or external network."""
+import os
 from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -14,7 +15,8 @@ thread.start()
 origin = f"http://127.0.0.1:{server.server_port}"
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+        browser = p.chromium.launch(**({"executable_path": executable} if executable else {}))
         page = browser.new_page(viewport={"width":390, "height":844}, service_workers="block")
         errors, blocked = [], []
         page.on("pageerror", lambda err: errors.append(str(err)))
@@ -25,7 +27,12 @@ try:
                 r.abort()
         page.route("**/*", route)
         page.goto(origin+"/agent-command-lab.html")
-        expect(page.get_by_role("heading",name="AI COMMAND CENTER V1.0")).to_be_visible()
+        expect(page.get_by_role("heading",name="AI COMMAND CENTER V2.0")).to_be_visible()
+        assert page.locator("[data-acc-panel=overview]").is_visible()
+        expect(page.get_by_role("link",name="Báo cáo vận hành thật (Owner)")).to_be_visible()
+        page.get_by_role("button",name="Đội ngũ",exact=True).click()
+        assert page.locator(".acc-agent").count() == 14
+        page.get_by_role("button",name="Nhiệm vụ",exact=True).click()
         expect(page.get_by_role("heading",name="AI CORE ENGINE — điều phối thử nghiệm")).to_be_visible()
         button=page.get_by_role("button",name="Chạy quy trình mẫu")
         selector=page.get_by_label("Quy trình giả lập")
@@ -36,12 +43,13 @@ try:
         expect(page.get_by_text("Tương tác/tầm tiếp cận mẫu: 5.00%")).to_be_visible()
         expect(page.get_by_text("Chặn đăng khi chưa duyệt")).to_be_visible()
         expect(page.get_by_text("Khung thử nghiệm từ điểm mẫu:",exact=False)).to_be_visible()
-        expect(page.get_by_role("link",name="Mở kho tri thức Preview đã được cấp quyền")).to_be_visible()
         expect(page.get_by_text("Gọi API ngoài: 0 · Ghi Production: 0 · Phát hành: bị chặn.")).to_be_visible()
         for value, expected in [("care","Đề xuất chuyển RBO"),("decline","Dừng bán hàng"),("incident","Cần QA độc lập"),("privacy","Đề xuất cô lập")]:
             selector.select_option(value)
             button.click()
             expect(page.get_by_text(expected,exact=True).first).to_be_visible()
+        page.get_by_role("button",name="Kiểm soát",exact=True).click()
+        expect(page.get_by_role("link",name="Mở kho tri thức Preview đã được cấp quyền")).to_be_visible()
         expect(page.get_by_role("heading",name="TPBANK HYBRID AI ENGINE V1.0")).to_be_visible()
         agent=page.get_by_label("Hybrid Agent")
         data=page.get_by_label("Loại dữ liệu Hybrid")
@@ -62,6 +70,7 @@ try:
         agent.select_option("publisher")
         route_button.click()
         expect(page.get_by_text("Quy tắc xác định, không cần AI",exact=False)).to_be_visible()
+        page.get_by_role("button",name="Nhiệm vụ",exact=True).click()
         expect(page.get_by_role("heading",name="FLEXIBLE ADVICE — tư vấn linh hoạt có căn cứ")).to_be_visible()
         btn=page.get_by_role("button",name="Kiểm tra tư vấn linh hoạt")
         sel=page.get_by_label("Kịch bản tư vấn linh hoạt")
@@ -74,6 +83,25 @@ try:
         sel.select_option("contradiction")
         btn.click()
         expect(page.get_by_text("Bản nháp linh hoạt · Chờ duyệt đúng nghĩa nghiệp vụ · Không tự gửi",exact=True)).to_be_visible()
+        page.get_by_role("button",name="Kỹ thuật",exact=True).click()
+        page.get_by_role("button",name="Mô phỏng xử lý").click()
+        expect(page.get_by_text("Không tự thực thi; cần đối soát hoặc phê duyệt.",exact=False)).to_be_visible()
+        for width in [320,375,390,430,1024]:
+            page.set_viewport_size({"width":width,"height":844})
+            for tab in ["Tổng quan","Đội ngũ","Nhiệm vụ","Kỹ thuật","Kiểm soát"]:
+                page.get_by_role("button",name=tab,exact=True).click()
+                assert page.locator("[data-acc-panel]:visible").count() == 1
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), (width,tab)
+        page.get_by_role("button",name="Nhiệm vụ",exact=True).click()
+        expect(page.get_by_role("heading",name="Sales AI — kiểm tra chuyển giao RBO")).to_be_visible()
+        page.get_by_role("button",name="Thử phân công RBO giả lập").click()
+        expect(page.get_by_text("Tạm chặn",exact=False)).to_be_visible()
+        page.locator("#handoff-sim-consent").check()
+        page.get_by_role("button",name="Thử phân công RBO giả lập").click()
+        expect(page.get_by_text("Ứng viên sim-rbo-b",exact=False)).to_be_visible()
+        page.get_by_role("button",name="Kiểm soát",exact=True).click()
+        expect(page.get_by_role("link",name="Mở Kho tri thức V2.0 mô phỏng")).to_have_attribute("href","./customer-service-v1/knowledge-v2-preview.html")
+        expect(page.get_by_role("link",name="Nghiệm thu backend Kho tri thức (Owner/Admin)")).to_have_attribute("href","https://deploy-preview-24--tpbank-ai-fanpage-manager.netlify.app/customer-service-v1/knowledge-backend-preview.html")
         # Exact Preview 22 root redirects to its dedicated authenticated QA entry, not a live API.
         preview = "https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app"
         denied = "https://deploy-preview-220--tpbank-ai-fanpage-manager.netlify.app"
