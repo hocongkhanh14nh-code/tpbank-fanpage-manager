@@ -196,10 +196,10 @@ class KnowledgeBackendPreview(unittest.TestCase):
         expect(self.page.locator("#backend-workspace")).to_be_visible()
         self.page.locator("#backend-realtime").check()
         expect(self.page.locator("#backend-realtime-status")).to_contain_text("Đã kết nối")
-        self.page.wait_for_function("document.querySelector('#backend-status').textContent.includes('Đã đọc dữ liệu Preview')")
+        expect(self.page.locator("#backend-status")).to_contain_text("Đã đọc dữ liệu Preview")
         self.assertEqual(self.calls,["auth","snapshot","audit","snapshot","audit"])
-        self.page.evaluate("globalThis.fixtureSignal({payload:{ignored:true}})")
-        self.page.wait_for_timeout(1000)
+        with self.page.expect_response(lambda r:r.url.endswith("/functions/v1/fanpage-knowledge-hub-v2-preview") and r.request.method=="POST" and r.request.post_data_json.get("action")=="audit"):
+            self.page.evaluate("() => globalThis.fixtureSignal({payload:{ignored:true}})")
         self.assertEqual(self.calls.count("snapshot"),3)
         self.assertEqual(self.calls.count("audit"),3)
         self.page.locator("#backend-logout").click()
