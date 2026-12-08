@@ -86,7 +86,7 @@ test("Marketing V1.3 workflow has ten steps, three viable concepts and caption-o
 import {readFileSync} from "node:fs";
 test("PWA caches both new imported shell modules and bumps cache version",()=>{
  const sw=readFileSync(new URL("../sw.js",import.meta.url),"utf8");
- assert.match(sw,/const CACHE = "fm-shell-integrated-ai-v2-r1";/);
+ assert.match(sw,/const CACHE = "fm-shell-integrated-ai-v2-r2";/);
  assert.ok(!sw.includes('const CACHE = "fm-shell-agent-ops-preview-r2";'));
  for(const path of ["agent-marketing-workflow.mjs","agent-handoff-review.mjs"]){assert.ok(sw.includes('"./'+path+'"'));assert.ok(readFileSync(new URL("../"+path,import.meta.url),"utf8").length>0);}
 });

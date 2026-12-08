@@ -244,7 +244,7 @@ let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0;
 let schedulerMode="unknown";
 async function readSchedulerMode(){if(!LIVE_ORIGIN||role()!=="owner")return "unknown";const epoch=sessionEpoch;try{const r=await api("status",{},LIVE_PUBLISH_URL);return epoch===sessionEpoch?schedulerModeOf(r):"unknown";}catch{return "unknown";}}
 async function publishCall(action,payload){if(action!=="status"&&action!=="history"){const current=await readSchedulerMode();if(current!=="internal"||schedulerMode!=="internal")throw Error("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi. Tải lại ứng dụng trước khi thao tác.");}return api(action,schedulerMode==="internal"&&["approve_queue","queue_approved","reschedule_queue"].includes(action)?{...payload,expected_scheduler_mode:"internal_v1"}:payload,LIVE_PUBLISH_URL);}
-function livePublishing(deps){return schedulerMode==="internal"?internalPublishing(deps):deps.el("p",{class:"hint",text:"Chưa xác minh Scheduler nội bộ. Luồng chuyển lịch cũ đã ngừng; không gửi bài."});}
+function livePublishing(deps){return schedulerMode==="internal"?internalPublishing(deps):deps.el("p",{id:deps.item?"live-publish-item":"live-publish-v45",class:"hint",text:"Chưa xác minh Scheduler nội bộ. Luồng chuyển lịch cũ đã ngừng; không gửi bài."});}
 function invalidateReads() { dataEpoch++; readCache.clear(); readPending.clear(); }
 async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
