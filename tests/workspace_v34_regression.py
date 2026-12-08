@@ -21,7 +21,7 @@ class TestWorkspace(unittest.TestCase):
         self.context=self.browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
         self.role="owner";self.items=fixture();self.items[-1]["metadata"]["requires_compliance_check"]=True
         self.items[2]["media_assets"]=json.dumps(self.items[2]["media_assets"])  # legacy JSON string matches the real six draft assets
-        self.live_test=False;self.live_jobs=[];self.live_enabled=False;self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
+        self.live_test=False;self.scheduler_mode=None;self.live_jobs=[];self.live_enabled=False;self.qa_jobs=[];self.calls=[];self.errors=[];self.reviewers=[];self.page_dummy=None;self.knowledge=[];self.care_history=[];self.meta_block=False;self.lifecycle=[];self.originals={};self.fail_upload_once=True;self.auto_settings={'master_enabled':False,'messenger_enabled':False,'comment_enabled':False,'revision':0};self.auto_logs=[]
         self.page=self.context.new_page()
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("dialog",lambda d:d.accept())
@@ -84,9 +84,10 @@ class TestWorkspace(unittest.TestCase):
             return ok({"verified":True,"version":"1.3","files":files})
         if url.endswith("/fanpage-publish-live-v45"):
             if not self.live_test or self.role!="owner":return ok({"error":"forbidden"},403)
-            if a=="status":return ok({"settings":{"auto_enabled":self.live_enabled,"last_tick":"2026-12-06T00:00:00Z"},"items":self.live_jobs,"unqueued":[i for i in self.items if i["status"]=="approved" and i.get("platform")=="facebook" and i.get("content_type")=="post" and i.get("scheduled_at") and not any(j["content_id"]==i["id"] for j in self.live_jobs)]})
+            if a=="status":return ok({**({"scheduler_mode":self.scheduler_mode} if self.scheduler_mode is not None else {}),"settings":{"auto_enabled":self.live_enabled,"last_tick":"2026-12-06T00:00:00Z"},"items":self.live_jobs,"unqueued":[i for i in self.items if i["status"]=="approved" and i.get("platform")=="facebook" and i.get("content_type")=="post" and i.get("scheduled_at") and not any(j["content_id"]==i["id"] for j in self.live_jobs)]})
             if a=="set_enabled":self.live_enabled=b["enabled"];return ok({"enabled":self.live_enabled})
             if a in ["approve_queue","queue_approved"]:
+                if self.scheduler_mode=="internal_v1" and b.get("expected_scheduler_mode")!="internal_v1":return ok({"error":"mode mismatch"},409)
                 if not self.live_enabled:return ok({"error":"Chưa bật tự động xuất bản"},409)
                 i=next(i for i in self.items if i["id"]==b["id"])
                 if a=="queue_approved" and (i["status"]!="approved" or any(j["content_id"]==i["id"] for j in self.live_jobs)):return ok({"error":"locked"},409)
@@ -554,6 +555,43 @@ class TestWorkspace(unittest.TestCase):
         self.tab("care")
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã duyệt — chưa có giao dịch qua Meta App cũ")
         self.assertFalse(any(a in ("approve_queue","queue_approved") for _,a,_ in self.calls))
+    def test_internal_scheduler_approval_requires_confirm_and_mode(self):
+        self.live_test=True;self.live_enabled=True;self.scheduler_mode="internal_v1"
+        self.items[0].update({"platform":"facebook","content_type":"post"})
+        self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
+        self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
+        expect(self.page.locator("#auto-queue-v45")).to_have_count(0)
+        expect(self.page.locator('[data-action="approve"]')).to_have_text("Duyệt & đặt lịch")
+        self.page.locator('[data-action="approve"]').click()
+        self.assertFalse(any(a=="approve_queue" for _,a,_ in self.calls))
+        self.page.locator('[data-confirm="approve"]').click()
+        expect(self.page.locator("#list .item")).to_have_count(2)
+        payloads=[b for _,a,b in self.calls if a=="approve_queue"]
+        self.assertEqual(len(payloads),1)
+        self.assertEqual(payloads[0]["expected_scheduler_mode"],"internal_v1")
+        self.assertTrue(payloads[0]["confirm"])
+        self.tab("care");expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã đặt lịch")
+        self.assertFalse(any(a in ("publish","schedule","schedule_content","claim_metricool_handoff") for _,a,_ in self.calls))
+    def test_scheduler_change_after_confirmation_blocks_queue(self):
+        self.live_test=True;self.live_enabled=True;self.scheduler_mode="internal_v1"
+        self.items[0].update({"platform":"facebook","content_type":"post"})
+        self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
+        self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
+        self.page.locator('[data-action="approve"]').click()
+        self.scheduler_mode=None
+        self.page.locator('[data-confirm="approve"]').click()
+        expect(self.page.get_by_text("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi.",exact=False)).to_be_visible()
+        self.assertFalse(any(a=="approve_queue" for _,a,_ in self.calls))
+        self.assertEqual(self.items[0]["status"],"pending_approval")
+    def test_unknown_scheduler_does_not_offer_queue(self):
+        self.live_test=True;self.live_enabled=True;self.scheduler_mode="future_unknown"
+        self.items[0].update({"platform":"facebook","content_type":"post"})
+        self.login();self.tab("review");self.select("1")
+        expect(self.page.locator("#auto-queue-v45")).to_have_count(0)
+        expect(self.page.locator('[data-action="approve"]')).not_to_have_text("Duyệt & đặt lịch")
+        self.tab("care")
+        expect(self.page.get_by_text("Chưa xác minh phiên bản Scheduler. Tải lại ứng dụng; không gửi bài.",exact=True)).to_be_visible()
+        self.assertFalse(any(a in ("approve_queue","queue_approved","set_enabled") for _,a,_ in self.calls))
     def test_v51_production_ui_optional_nulls_and_compact_overview(self):
         self.live_test=True
         self.items[2]["metadata"].update({"objective":"null","audience":None,"message":"undefined","cta":"0","pillar":"QR"})

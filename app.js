@@ -245,7 +245,7 @@ const readCache = new Map(), readPending = new Map();
 let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0;
 let schedulerMode="unknown";
 async function readSchedulerMode(){if(!LIVE_ORIGIN||role()!=="owner")return "unknown";const epoch=sessionEpoch;try{const r=await api("status",{},LIVE_PUBLISH_URL);return epoch===sessionEpoch?schedulerModeOf(r):"unknown";}catch{return "unknown";}}
-async function publishCall(action,payload){if(action!=="status"&&action!=="history"){const current=await readSchedulerMode();if(current==="unknown"||current!==schedulerMode)throw Error("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi. Tải lại ứng dụng trước khi thao tác.");}return api(action,payload,LIVE_PUBLISH_URL);}
+async function publishCall(action,payload){if(action!=="status"&&action!=="history"){const current=await readSchedulerMode();if(current==="unknown"||current!==schedulerMode)throw Error("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi. Tải lại ứng dụng trước khi thao tác.");}return api(action,schedulerMode==="internal"&&["approve_queue","queue_approved","reschedule_queue"].includes(action)?{...payload,expected_scheduler_mode:"internal_v1"}:payload,LIVE_PUBLISH_URL);}
 function livePublishing(deps){return schedulerMode==="internal"?internalPublishing(deps):schedulerMode==="legacy"?legacyPublishing(deps):deps.el("p",{class:"hint",text:"Chưa xác minh phiên bản Scheduler. Tải lại ứng dụng; không gửi bài."});}
 function invalidateReads() { dataEpoch++; readCache.clear(); readPending.clear(); }
 async function api(action,payload={},url=FN_URL) {
@@ -345,7 +345,9 @@ async function startApp() {
     )));
     return;
   }
-  schedulerMode=await readSchedulerMode();
+  const modeEpoch=sessionEpoch;
+  const mode=await readSchedulerMode();if(modeEpoch!==sessionEpoch||!state.session||!state.me)return;
+  schedulerMode=mode;
   state.filter = "pending_approval";
   renderShell();
   // Quay về từ Facebook (OAuth callback): ?meta=<kết quả>. Xoá tham số khỏi thanh địa chỉ rồi mở màn Facebook.
@@ -374,6 +376,7 @@ const calendar = createCalendar({
   openInReview: (id) => openInReview(id),
   canScheduleApproved:()=>!LIVE_ORIGIN||schedulerMode==="legacy"||role()==="owner"&&schedulerMode==="internal",
   schedulerMode:()=>LIVE_ORIGIN?schedulerMode:"legacy",
+  rescheduleLegacyApproved:async(item,scheduled_at)=>{if(LIVE_ORIGIN&&await readSchedulerMode()!=="legacy")throw Error("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi.");return api("reschedule_content",{id:item.id,scheduled_at});},
   publishStatus:()=>LIVE_ORIGIN&&role()==="owner"&&schedulerMode==="internal"?api("status",{},LIVE_PUBLISH_URL):null,
   rescheduleApproved:async(item,scheduled_at)=>{const r=await publishCall("reschedule_queue",{id:item.id,scheduled_at,expected_updated_at:item.updated_at,confirm:true});if(r.job?.state!=="queued"||r.job.content_id!==item.id)throw Error("Chưa xác nhận hàng đợi. Tải lại trước khi thao tác tiếp.");return r;},
   renderCalendarImages: (item) => renderImagePreview(item,parseMeta(item.metadata)),renderCalendarThumb:editorialThumb,

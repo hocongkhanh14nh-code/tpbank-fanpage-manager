@@ -180,6 +180,7 @@ Deno.serve(async(req:Request)=>{
    await tx`UPDATE fanpage_publish_v45.settings SET auto_enabled=${b.enabled},enabled_at=CASE WHEN ${b.enabled} THEN now() ELSE enabled_at END,enabled_by=${uid}::uuid WHERE singleton`;
    if(!b.enabled){const rows=await tx`UPDATE fanpage_publish_v45.jobs SET state='blocked',reason='OWNER_STOP',revision=revision+1,updated_at=now() WHERE state='queued' RETURNING id`;for(const r of rows)await audit(tx,r.id,"blocked","OWNER_STOP");}return {enabled:b.enabled};
   }
+  if(["reschedule_queue","approve_queue","queue_approved"].includes(b.action)&&b.expected_scheduler_mode!=="internal_v1")throw Error("INVALID");
   if(b.action==="reschedule_queue"){
    if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.scheduled_at!=="string")throw Error("INVALID");
    const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");

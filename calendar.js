@@ -13,7 +13,7 @@ const TITLE_MAX = 200;
 const BODY_MAX = 8000;
 
 export function createCalendar(deps) {
-  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor, renderCalendarThumb,canScheduleApproved=()=>false,schedulerMode=()=>"unknown",publishStatus=()=>null,rescheduleApproved } = deps;
+  const { el, api, config, toast, toastAction, complianceOf, str, statusLabels, canEdit, openInReview, renderCalendarImages, calendarImageCount, calendarMediaEditor, renderCalendarThumb,canScheduleApproved=()=>false,schedulerMode=()=>"unknown",rescheduleLegacyApproved,publishStatus=()=>null,rescheduleApproved } = deps;
   const TZ = config.timeZone;
   const OFFSET = config.utcOffset || "+07:00";
   const TARGET = Number(config.weeklyTarget) || 5;
@@ -42,7 +42,7 @@ export function createCalendar(deps) {
   const movableItem=i=>canEdit()&&MOVABLE.includes(i.status)&&(i.status!=="approved"||canScheduleApproved());
   function label(i){if(schedulerMode()!=="internal")return i.status==="approved"&&i.scheduled_at?"Đã duyệt · chưa xác nhận Meta":statusLabels[i.status]||i.status;const j=publishJobs.get(i.id);if(i.status==="approved"&&i.scheduled_at&&!j&&!unqueued.has(i.id))return "Đã duyệt · chưa rõ hàng đợi";return calendarLabel(i.status,i.scheduled_at,j)||statusLabels[i.status]||i.status;}
   function mergeJob(r){if(r?.job){publishJobs.set(r.job.content_id,r.job);unqueued.delete(r.job.content_id);}}
-  async function saveDate(item,scheduled_at){if(item.status!=="approved"||schedulerMode()==="legacy")return api("reschedule_content",{id:item.id,scheduled_at});if(!canScheduleApproved()||!scheduled_at||!rescheduleApproved)throw Error("Owner cần đặt lịch trong hàng đợi đăng tự động.");const r=await rescheduleApproved(item,scheduled_at);mergeJob(r);return r;}
+  async function saveDate(item,scheduled_at){if(item.status!=="approved")return api("reschedule_content",{id:item.id,scheduled_at});if(schedulerMode()==="legacy"&&rescheduleLegacyApproved)return rescheduleLegacyApproved(item,scheduled_at);if(!canScheduleApproved()||!scheduled_at||!rescheduleApproved)throw Error("Owner cần đặt lịch trong hàng đợi đăng tự động.");const r=await rescheduleApproved(item,scheduled_at);mergeJob(r);return r;}
   let dragId = null;
   let root = null;
   let drawerHost = null;
