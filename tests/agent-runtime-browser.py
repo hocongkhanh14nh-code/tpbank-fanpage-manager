@@ -74,6 +74,29 @@ try:
         sel.select_option("contradiction")
         btn.click()
         expect(page.get_by_text("Bản nháp linh hoạt · Chờ duyệt đúng nghĩa nghiệp vụ · Không tự gửi",exact=True)).to_be_visible()
+        # Exact Preview 22 root redirects to its dedicated authenticated QA entry, not a live API.
+        preview = "https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app"
+        denied = "https://deploy-preview-220--tpbank-ai-fanpage-manager.netlify.app"
+        entry = browser.new_page(service_workers="block")
+        external = []
+        def serve_entry(r):
+            from urllib.parse import urlsplit
+            u = urlsplit(r.request.url)
+            if u.scheme + "://" + u.netloc not in (preview, denied):
+                external.append(r.request.url); r.abort(); return
+            path = root / (u.path.lstrip("/") or "index.html")
+            if not path.is_file(): r.fulfill(status=404, body="not found"); return
+            r.fulfill(path=str(path))
+        entry.route("**/*", serve_entry)
+        entry.goto(preview+"/")
+        expect(entry.get_by_role("heading",name="Trung tâm điều hành AI – Preview #22")).to_be_visible()
+        assert entry.url==preview+"/flexible-qa.html",entry.url
+        expect(entry.get_by_role("button",name="Đăng nhập Owner và tải nguồn")).to_be_enabled()
+        entry.goto(denied+"/")
+        expect(entry.get_by_text("Tên miền chưa được cấp phép.",exact=False)).to_be_visible()
+        expect(entry.get_by_role("button",name="Đăng nhập",exact=True)).to_be_disabled()
+        assert not external,external
+        entry.close()
         assert not errors, errors
         assert not blocked, "unexpected external request"
         browser.close()

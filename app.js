@@ -1094,7 +1094,10 @@ if (APP_ORIGIN_ALLOWED && "serviceWorker" in navigator) {
 }
 
 watchNetwork();
-if (!APP_ORIGIN_ALLOWED) {
+if (location.origin==="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app") {
+  // Preview 22 has its own Owner-only QA endpoint. Do not expand live app or isolated v52 allowlists.
+  location.replace("./flexible-qa.html");
+} else if (!APP_ORIGIN_ALLOWED) {
   renderLogin(UNSUPPORTED_ORIGIN_MESSAGE);
   for (const field of document.querySelectorAll(".login input, .login button[type=submit]")) field.disabled = true;
 } else {
