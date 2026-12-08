@@ -4,8 +4,8 @@ export function usageCode(u){
  if(!Number.isSafeInteger(u?.prompt_tokens)||u.prompt_tokens<0||u.prompt_tokens>131072||!Number.isSafeInteger(u?.completion_tokens)||u.completion_tokens<0||u.completion_tokens>512)return null;
  return "in="+u.prompt_tokens+";out="+u.completion_tokens;
 }
-export async function reconciliationSnapshot(rows){
- if(!Array.isArray(rows)||rows.length>100)return null;
+export async function reconciliationSnapshot(rows,keyFingerprint){
+ if(!Array.isArray(rows)||rows.length>100||typeof keyFingerprint!=="string"||!/^([a-f0-9]{64})$/.test(keyFingerprint))return null;
  const canonical=[],seen=new Set();
  let total=0,tokenInput=0,tokenOutput=0;
  for(const r of rows){
@@ -16,7 +16,7 @@ export async function reconciliationSnapshot(rows){
   canonical.push({id:r.request_id,begin,end,usage:r.usage_code});
  }
  canonical.sort((a,b)=>a.id.localeCompare(b.id));
- const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(canonical)))),v=>v.toString(16).padStart(2,"0")).join("");
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify({keyFingerprint,canonical})))),v=>v.toString(16).padStart(2,"0")).join("");
  return {digest,count:canonical.length,releaseVnd:total,inputTokens:tokenInput,outputTokens:tokenOutput,from:canonical.length?new Date(Math.min(...canonical.map(x=>x.begin))).toISOString():null,to:canonical.length?new Date(Math.max(...canonical.map(x=>x.end))).toISOString():null,ids:canonical.map(x=>x.id)};
 }
 export function mayReconcile(snapshot,request){

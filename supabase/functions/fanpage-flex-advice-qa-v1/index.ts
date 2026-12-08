@@ -11,11 +11,12 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let db:ReturnType<typeof postgres>|undefined;
 // Only successful, metered calls made by this Preview route qualify for bulk zero-cost reconciliation.
 // Historic, failed or unmetered calls remain held; no provider response or customer content is read.
-async function eligibleHolds(tx:any){
+async function eligibleHolds(tx:any,fp:string){
  return tx`select r.request_id,r.provider,r.model,r.state,r.ceiling_vnd,r.created_at,d.finished_at,d.state as draft_state,a.reason_code as usage_code
  from fanpage_care_v1.reservations r join fanpage_care_v1.public_drafts d on d.request_id=r.request_id
  join lateral (select reason_code from fanpage_care_v1.audit where entity=r.request_id and action='free_qa_usage_verified' order by id desc limit 1) a on true
  where r.provider='groq' and r.model=${MODEL} and r.state='uncertain' and d.state='complete' and r.ceiling_vnd=1000
+ and exists(select 1 from fanpage_care_v1.audit where entity=r.request_id and action='free_qa_key_bound' and reason_code=${fp})
  order by r.request_id limit 100`;
 }
 const publicSnapshot=(s:any)=>s?{digest:s.digest,count:s.count,releaseVnd:s.releaseVnd,inputTokens:s.inputTokens,outputTokens:s.outputTokens,from:s.from,to:s.to}:null;
@@ -39,11 +40,12 @@ Deno.serve(async(req)=>{
   const [m]=await db`select role,is_active from fanpage.members where user_id=${user.id}::uuid`;
   if(!m?.is_active||m.role!=="owner")return reply(403,{error:"Chỉ Owner."});
   if(b.action==="budget"||b.action==="reconcile_free"){
+   const fp=await fingerprint(Deno.env.get("CARE_GROQ_API_KEY")||"");if(!fp)return reply(409,{error:"Không xác minh được khóa dành riêng."});
    const result=await db.begin(async tx=>{
     const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
     if(actor?.role!=="owner"||!actor.is_active)return null;
     await tx`select id from fanpage_care_v1.controls where id for update`;
-    const snap=await reconciliationSnapshot(await eligibleHolds(tx));
+    const snap=await reconciliationSnapshot(await eligibleHolds(tx,fp),fp);
     if(!snap)return null;
     if(b.action==="budget")return {snapshot:publicSnapshot(snap),settledVnd:0,confirmation:"owner_billing_evidence_required"};
     if(!mayReconcile(snap,b))return null;
@@ -54,7 +56,7 @@ Deno.serve(async(req)=>{
      if(settle?.ok!==true)throw Error("reconciliation_atomic_failure");
      await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_zero_attested',${user.id}::uuid,${id}::uuid,'owner_confirmed_dedicated_account_zero_billing')`;
     }
-    return {snapshot:publicSnapshot(await reconciliationSnapshot(await eligibleHolds(tx))),settledVnd:snap.releaseVnd,confirmation:"owner_attestation"};
+    return {snapshot:publicSnapshot(await reconciliationSnapshot(await eligibleHolds(tx,fp),fp)),settledVnd:snap.releaseVnd,confirmation:"owner_attestation"};
    });
    return result?reply(200,{...result,sent:false}):reply(409,{error:"Chưa đủ bằng chứng đối soát hoặc danh sách đã thay đổi. Không giải phóng ngân sách."});
   }
@@ -113,7 +115,7 @@ Deno.serve(async(req)=>{
     // Preserve only exact approved text in legacy shared draft history. The unapproved rewrite is never persisted or sent.
     await tx`update fanpage_care_v1.public_drafts set state=${safe?"complete":"blocked"},draft=${safe?safe.approved_source:null},finished_at=now() where request_id=${requestId}::uuid and state='reserved'`;
     await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('draft_quality_fallback',${user.id}::uuid,${requestId}::uuid,${safe?.quality??"flexible_source_changed"})`;
-    if(safe){const usage=usageCode(out.usage);if(!usage)throw Error("usage_unverified");await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_usage_verified',${user.id}::uuid,${requestId}::uuid,${usage})`;}
+    if(safe){const usage=usageCode(out.usage);if(!usage)throw Error("usage_unverified");await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_usage_verified',${user.id}::uuid,${requestId}::uuid,${usage})`;await tx`insert into fanpage_care_v1.audit(action,actor,entity,reason_code) values('free_qa_key_bound',${user.id}::uuid,${requestId}::uuid,${fp})`;}
     return safe;
    });
    if(!result)return reply(422,{error:"Nguồn thay đổi. Bản nháp bị chặn."});
