@@ -2,7 +2,7 @@
 export const MODELS=Object.freeze({
  localPrimary:"qwen3.5:9b",localSecondary:"gemma4:e4b",
  cloudPrimary:"openai/gpt-oss-20b",cloudDeep:"openai/gpt-oss-120b",
- cloudFallback:"OpenAI API — model pending approval"
+ cloudFallback:"gpt-6-luna"
 });
 const roleNames=["director","analyst","planner","marketing","publisher","care","sales","compliance","monitor","auditor","rootcause","engineer","qa","security"];
 const sensitiveRoles=new Set(["care","sales","compliance","security"]);
@@ -41,3 +41,26 @@ export function estimateCloudCeiling(q,price,now=Date.now()){
  return int(ceiling,1,150000)?ceiling:null;
 }
 export function hybridReleaseGate(){return {allowed:false,reason:"independent_model_benchmark_provider_budget_environment_and_owner_confirmation_required"};}
+
+// OpenAI fallback is an explicit, separately reviewed public task candidate.
+// It never inherits the original failed request's credentials or authorization.
+export function buildProviderCandidate(e,provider){
+ const q=buildPublicRequest(e);if(!q)return null;
+ if(provider==="groq")return {provider,endpoint:"https://api.groq.com/openai/v1/chat/completions",body:{model:q.model,messages:q.messages,max_completion_tokens:512,stream:false,reasoning_effort:"low"}};
+ if(provider==="openai")return {provider,endpoint:"https://api.openai.com/v1/responses",body:{model:MODELS.cloudFallback,input:q.messages,max_output_tokens:512,store:false,reasoning:{effort:"none"}}};
+ return null;
+}
+export function fallbackCandidate(e,primaryStatus,allowFallback){
+ if(allowFallback!==true||primaryStatus!=="not_dispatched")return null;
+ return buildProviderCandidate(e,"openai");
+}
+export function estimateProviderCeiling(e,provider,price,now=Date.now()){
+ if(provider==="groq")return estimateCloudCeiling(e,price,now);
+ const r=buildProviderCandidate(e,provider);
+ if(!r||provider!=="openai"||!exact(price,["provider","model","inputVndPerMillion","outputVndPerMillion","bufferBps","verifiedUntil","approved","retentionVerified","hardCapVerified","dedicatedKeyVerified"])||price.provider!=="openai"||price.model!==r.body.model||price.approved!==true||price.retentionVerified!==true||price.hardCapVerified!==true||price.dedicatedKeyVerified!==true||typeof price.verifiedUntil!=="string"||!(Date.parse(price.verifiedUntil)>now))return null;
+ const int=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+ // Approval price must cover the highest applicable tier, including long context and tax/FX.
+ if(!int(price.inputVndPerMillion,1,10000000)||!int(price.outputVndPerMillion,1,10000000)||!int(price.bufferBps,10000,30000)||!Number.isFinite(now))return null;
+ const ceiling=Math.ceil((1050000*price.inputVndPerMillion+512*price.outputVndPerMillion)*price.bufferBps/1e10);
+ return int(ceiling,1,150000)?ceiling:null;
+}

@@ -49,5 +49,5 @@ function hybridPanel(el){
   const r=routeHybrid({mode:"synthetic",agent:agent.value,dataClass:data.value,complexity:deep.checked?"deep":"routine"});
   out.textContent=(r.status==="LOCAL_CANDIDATE"?"Chỉ nội bộ · "+r.model+" · kiểm tra chéo "+r.crossCheck:r.status==="CLOUD_CANDIDATE"?"Ứng viên Cloud công khai · "+r.model:r.status==="DETERMINISTIC"?"Quy tắc xác định, không cần AI":"Tạm chặn")+" · Không gọi API thật · Chưa kích hoạt.";
  }});
- return el("section",{class:"workspace-card"},el("h3",{text:"TPBANK HYBRID AI ENGINE V1.0"}),el("p",{class:"hint",text:"Qwen3.5-9B và Gemma 4 E4B: chưa chạy benchmark thật. Groq GPT-OSS 20B/120B và OpenAI: chưa xác minh tài khoản, đơn giá và ngân sách. Không có fallback Cloud cho dữ liệu khách hàng hoặc nội bộ."}),agent,data,el("label",{for:"hybrid-deep"},deep," Tác vụ chuyên sâu"),run,out);
+ return el("section",{class:"workspace-card"},el("h3",{text:"TPBANK HYBRID AI ENGINE V1.0"}),el("p",{class:"hint",text:"Qwen3.5-9B và Gemma 4 E4B: chưa chạy benchmark thật. Groq GPT-OSS 20B/120B và OpenAI GPT-6 Luna (ứng viên dự phòng): chưa xác minh tài khoản, đơn giá và ngân sách. Không có fallback Cloud cho dữ liệu khách hàng hoặc nội bộ."}),agent,data,el("label",{for:"hybrid-deep"},deep," Tác vụ chuyên sâu"),run,out);
 }
