@@ -42,3 +42,24 @@ jobs:
           docker cp backend-candidates/knowledge-hub-v2/realtime-production.review.sql "$PG_CONTAINER:/tmp/realtime-production.review.sql"
           docker cp tests/knowledge-hub-v2-realtime.local.sql "$PG_CONTAINER:/tmp/test.sql"
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d hub_fixture -f /tmp/test.sql
+
+  mobile-browser-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser tools and SDK
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium webkit
+          bash scripts/build-knowledge-hub-assets.sh
+      - name: Verify backend panel in Chromium and WebKit mobile viewport (synthetic transport only)
+        run: |
+          HUB_BROWSER=chromium python tests/care_preview_browser.py KnowledgeBackendPreview
+          HUB_BROWSER=webkit python tests/care_preview_browser.py KnowledgeBackendPreview
