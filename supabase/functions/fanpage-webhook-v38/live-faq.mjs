@@ -26,14 +26,21 @@ export function latestUnansweredInbound(d,e,page){
   String(prior?.from?.id)===e.sender&&typeof prior?.id==='string'&&prior.id!==latest.id&&
   Number.isFinite(a)&&Number.isFinite(b)&&a>b&&Math.abs(a-e.timestamp)<=60000;
 }
+// Verify the complete bounded customer-only history; never assume older pages are safe.
 export function firstInbound(d,e){
- if(!Array.isArray(d?.data)||d.data.length!==1||d.paging?.next)return false;
+ if(!Array.isArray(d?.data)||d.data.length!==1||d.paging?.next||!e?.sender||typeof e.key!=='string'||!Number.isFinite(e.timestamp))return false;
  const m=d.data[0]?.messages;
- if(!Array.isArray(m?.data)||m.data.length<1||m.data.length>2||m.paging?.next||String(m.data[0]?.id)!==e.key.slice(2)||String(m.data[0]?.from?.id)!==e.sender)return false;
- if(m.data.length===1)return true;
- // Complete history only: two inbound messages from the same verified customer, no Page/human message.
- const [latest,older]=m.data,a=Date.parse(latest.created_time),b=Date.parse(older.created_time);
- return String(older?.from?.id)===e.sender&&typeof older?.id==='string'&&older.id!==latest.id&&Number.isFinite(a)&&Number.isFinite(b)&&a>=b&&Math.abs(a-e.timestamp)<=60000;
+ if(!Array.isArray(m?.data)||m.data.length<1||m.data.length>25||m.paging?.next)return false;
+ const [latest]=m.data;
+ const a=Date.parse(latest?.created_time);
+ if(String(latest?.id)!==e.key.slice(2)||String(latest?.from?.id)!==e.sender||!Number.isFinite(a)||Math.abs(a-e.timestamp)>60000)return false;
+ const ids=new Set();let previous=a;
+ for(const item of m.data){
+  const at=Date.parse(item?.created_time);
+  if(typeof item?.id!=='string'||!item.id||ids.has(item.id)||String(item?.from?.id)!==e.sender||!Number.isFinite(at)||at>previous)return false;
+  ids.add(item.id);previous=at;
+ }
+ return true;
 }
 export function unansweredComment(d,e,post,page){
  return typeof e.post==='string'&&e.post.startsWith(page+'_')&&COMMENT_ID.test(e.post)&&e.parent===e.post&&String(post?.id)===e.post&&String(post?.from?.id)===page&&String(d?.id)===e.target&&String(d?.from?.id)===e.sender&&d?.message===e.text&&!d?.parent?.id&&d?.is_hidden===false&&Array.isArray(d?.comments?.data)&&d.comments.data.length===0&&!d.comments.paging?.next;
@@ -113,7 +120,13 @@ export async function contextProof({version,page,appId,e,token,fetcher=fetch,pri
   };
   const [me,apps]=await Promise.all([get('me',{fields:'id'}),get(page+'/subscribed_apps',{fields:'id,subscribed_fields',limit:'100'})]);
   if(!metaReady(me,apps,page,appId,e.channel))return {ok:false,reason:'meta_identity_or_subscription_unverified'};
-  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit(2){id,from{id},created_time}',limit:'2'});const ok=priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);return {ok,reason:ok?'context_verified':'meta_messenger_history_unverified'};}
+  if(e.channel==='messenger'){const d=await get(page+'/conversations',{platform:'messenger',user_id:e.sender,fields:'id,messages.limit('+(priorHash?2:25)+'){id,from{id},created_time}',limit:'2'});const ok=priorHash?await continuedInbound(d,e,page,priorHash,hashOutbound):firstInbound(d,e);if(ok)return {ok:true,reason:'context_verified'};
+   const messages=d?.data?.[0]?.messages;
+   if(d?.data?.length!==1||d.paging?.next)return {ok:false,reason:'meta_messenger_conversation_unverified'};
+   if(!Array.isArray(messages?.data)||String(messages.data[0]?.id)!==e.key.slice(2))return {ok:false,reason:'meta_messenger_latest_event_unverified'};
+   if(messages.data.slice(1).some(m=>String(m?.from?.id)===page))return {ok:false,reason:'meta_messenger_prior_page_reply_unverified'};
+   if(messages.paging?.next)return {ok:false,reason:'meta_messenger_older_history_unverified'};
+   return {ok:false,reason:'meta_messenger_history_unverified'};}
   if(e.channel==='comment'&&e.post?.startsWith(page+'_')&&e.parent===e.post&&COMMENT_ID.test(e.target)&&COMMENT_ID.test(e.post)){
    const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:'id,from{id}'})]);
    const ok=unansweredComment(comment,e,post,page);return {ok,reason:ok?'context_verified':'meta_comment_context_unverified'};
