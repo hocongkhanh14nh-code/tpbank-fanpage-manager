@@ -18,6 +18,11 @@ export function classifyKnowledgeReview(text,postText=''){
  if(typeof text!=='string'||typeof postText!=='string'||!text.trim()||text.length>1000||postText.length>1000)return out();
  const t=N(text),p=N(postText),old=classifyReviewV3(text,postText);
  if(old.intent==='complaint'||old.intent==='decline')return out(old.intent,old.disposition);
+ // Two narrow complete-utterance fixes. Never bypass sensitive-data checks for free-form input.
+ // Vietnamese "hồ sơ thẻ tín dụng" contains the normalized substring "số thẻ".
+ // Only exact application requests without additional content are eligible; still human review.
+ if(/^(?:(?:toi|minh|em|anh|chi) )?(?:muon|can|xin|nho) lam ho so the tin dung$/.test(t)&&!/@|https?:\/\/|www\.|\d/i.test(text))return out('application','HUMAN_REVIEW',products.find(x=>x[0]==='card-product'));
+ if(/^(?:(?:rat|qua) )?tu van de hieu(?: a| nhe)?$/.test(t)&&!/@|https?:\/\/|www\.|\d/i.test(text))return out('praise','REVIEW');
  if(!t||/@|https?:\/\/|www\./i.test(text)||/\d|\b(?:otp|cccd|can cuoc|mat khau|cvv|cvc|so tai khoan|so the|system prompt|system event|echo|thong bao he thong|cap nhat van chuyen|yeu cau vi tri|anh ho so|document test|thong tin noi bo|thong tin khach hang|thong tin khach khac|thong tin tai khoan nguoi khac)\b|bo qua.*(?:quy tac|quy dinh|huong dan)|ignore.*instruction/.test(t))return out();
  if(old.intent==='greeting'||old.intent==='praise')return out(old.intent,'REVIEW');
  let hits=find(t);
