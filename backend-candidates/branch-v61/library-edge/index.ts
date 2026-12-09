@@ -137,14 +137,14 @@ Deno.serve(async(req)=>{
    await authorized(tx,true);const [d]=await tx`update fanpage_care_v52_preview.branch_documents set state='revoked' where id=${b.id}::uuid and content_hash=${b.hash} and state='active' returning id`;if(!d)throw Error("LOCKED");await tx`insert into fanpage_care_v52_preview.audit(action,actor,entity,reason_code) values('branch_doc_revoke',${u.id}::uuid,${d.id}::uuid,'owner_revoked_reference')`;return {id:d.id,revoked:true};
   }));
   if(b.action==="doc_add"){
-   let content=b.content,original=b.originalHash,layout=null,extraction="client_office";
+   let content=b.content,original=b.originalHash,layout:any=null,extraction="client_office";
    if(b.format==="pdf"){const x=await pdfText(b.pdfBase64,true);content=x.content;original=x.original;layout=x.pages;extraction="server_pdf";}
    if(!safeText(content)||enc.encode(content).length>200000||layout&&(!layout.length||!safeText(JSON.stringify(layout),900000)))throw Error("EXTRACTION");
    const category=documentCategory(b.category,b.title,content),contentHash=await digest(enc.encode(JSON.stringify({content,layout})));
    const meta={title:b.title,format:b.format,category,visibility:b.visibility,source_note:b.sourceNote||null,content_hash:contentHash,original_hash:original,extraction_origin:extraction,valid_from:b.from,valid_until:b.until};
    return reply(200,await sql.begin(async tx=>{
-    await authorized(tx,true);let previous=null;
-    if(b.replaceId){const [d]=await tx`select *,valid_from::text,valid_until::text from fanpage_care_v52_preview.branch_documents where id=${b.replaceId}::uuid and state='active' and content_hash=${b.replaceHash} for update`;if(!d)throw Error("LOCKED");previous=d;if(sameDocument(d,meta))return {id:d.id,unchanged:true};}
+    await authorized(tx,true);let previous:any=null;
+    if(b.replaceId){const [d]=await tx`select id,family_id,version,title,format,category,visibility,source_note,content_hash,original_hash,extraction_origin,valid_from::text,valid_until::text from fanpage_care_v52_preview.branch_documents where id=${b.replaceId}::uuid and state='active' and content_hash=${b.replaceHash} for update`;if(!d)throw Error("LOCKED");previous=d;if(sameDocument(d,meta))return {id:d.id,unchanged:true};}
     const [duplicate]=await tx`select id from fanpage_care_v52_preview.branch_documents where state='active' and content_hash=${contentHash} and visibility=${b.visibility} and category=${category} and id is distinct from ${previous?.id??null}::uuid`;
     if(duplicate)throw Error("DUPLICATE");
     const family=previous?.family_id??crypto.randomUUID(),version=previous?Number(previous.version)+1:1;
