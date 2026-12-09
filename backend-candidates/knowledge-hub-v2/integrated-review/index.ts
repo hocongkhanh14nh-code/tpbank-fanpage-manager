@@ -71,7 +71,7 @@ Deno.serve(async(req)=>{
   if(!initial)return reply(403,{error:"Chỉ Owner khi Preview cô lập."});
   if(b.action==="list")return reply(200,{rows:initial.map(k=>({id:k.id,version:k.version,question:k.question,answer:k.answer,url:k.source_url,hash:k.source_hash,sourceId:sources.find(s=>s.url===k.source_url)?.id,status:k.status,isLatest:k.is_latest,validUntil:k.valid_until,eligible:!!publicPrompt(k)&&validateDraft(k.answer)}))});
   const items=b.action==="refresh"?[{id:b.id,hash:b.hash}]:b.items;
-  const selected=[];
+  const selected:Array<{item:{id:string;hash:string};row:(typeof initial)[number];source:(typeof sources)[number]}>=[];
   for(const item of items){const row=initial.find(k=>k.id===item.id),source=sources.find(s=>s.url===row?.source_url);if(!exactCandidate(row,item,source)||!row?.is_latest||!source||!validateDraft(row.answer)||(b.action==="refresh"&&source.id!==b.source))return reply(409,{error:"Bản tri thức không còn đúng phiên bản danh mục."});selected.push({item,row,source});}
   if(new Set(selected.map(x=>x.row!.family_id)).size!==selected.length)return reply(409,{error:"Mỗi nhóm chỉ duyệt một phiên bản."});
   const snapshots=await Promise.allSettled(selected.map(x=>snapshot(x.source.url)));
