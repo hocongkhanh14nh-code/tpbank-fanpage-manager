@@ -9,7 +9,7 @@ const target=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_UR
 const targetKey=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sourceURL="https://viexnmacvbxfczdkswlj.supabase.co",targetURL="https://dxoxpgudpuespexthacv.supabase.co";
-const enabled=RUNTIME.enabled===true&&RUNTIME.sourceUrl===sourceURL&&RUNTIME.targetUrl===targetURL&&target===targetURL&&!!dbUrl&&!!targetKey&&/^sb_publishable_[A-Za-z0-9_-]+$/.test(RUNTIME.sourceKey)&&!!RUNTIME.approvedDecision;
+const enabled=false&&RUNTIME.enabled===true&&RUNTIME.sourceUrl===sourceURL&&RUNTIME.targetUrl===targetURL&&target===targetURL&&!!dbUrl&&!!targetKey&&/^sb_publishable_[A-Za-z0-9_-]+$/.test(RUNTIME.sourceKey)&&!!RUNTIME.approvedDecision;
 const flags={previewOnly:true,syntheticQueue:true,liveAssign:false,send:false};
 let db:ReturnType<typeof postgres>|undefined;
 Deno.serve(async(req)=>{

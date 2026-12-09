@@ -1,0 +1,7 @@
+BEGIN;
+DROP TRIGGER branch_no_rbo_lead ON fanpage_care_v52_preview.lead_reviews;
+DROP TRIGGER branch_no_rbo_roster ON fanpage_care_v52_preview.rbo_roster;
+DROP TRIGGER branch_no_rbo_link ON fanpage_rbo_link_preview_v1.verified_link;
+DROP TRIGGER branch_no_rbo_fixture ON fanpage_rbo_link_preview_v1.fixture_queue;
+DROP FUNCTION fanpage_care_v52_preview.branch_no_rbo_lead(),fanpage_care_v52_preview.branch_no_rbo_write();
+COMMIT;
