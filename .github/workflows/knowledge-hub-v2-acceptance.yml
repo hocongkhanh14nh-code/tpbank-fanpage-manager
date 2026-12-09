@@ -32,8 +32,15 @@ jobs:
       - name: Source and policy regression
         run: |
           node --check customer-service-v1/knowledge-backend-preview.mjs
+          node --check customer-service-v1/integrated-knowledge-panel.mjs
+          node --test tests/knowledge-hub-v2-integrated-review.test.mjs
           node tests/knowledge-hub-v2.mock.test.mjs
           node tests/knowledge-hub-v2-backend-candidate.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - name: Check integrated Preview review Edge entry
+        run: deno check --no-config backend-candidates/knowledge-hub-v2/integrated-review/index.ts
       - name: Actual PostgreSQL candidate with synthetic role fixtures
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

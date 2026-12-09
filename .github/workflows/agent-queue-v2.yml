@@ -39,5 +39,7 @@ jobs:
         run: |
           docker cp backend-candidates/agent-queue-v2/preview.review.sql "$PG_CONTAINER:/tmp/queue.sql"
           docker cp backend-candidates/agent-queue-v2/preview.rollback.sql "$PG_CONTAINER:/tmp/rollback.sql"
+          docker cp backend-candidates/agent-queue-v2/preview.rbo-evidence.review.sql "$PG_CONTAINER:/tmp/queue-rbo.sql"
+          docker cp backend-candidates/agent-queue-v2/preview.rbo-evidence.rollback.sql "$PG_CONTAINER:/tmp/queue-rbo-rollback.sql"
           docker cp tests/agent-queue-v2.local.sql "$PG_CONTAINER:/tmp/test.sql"
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d queue_fixture -f /tmp/test.sql

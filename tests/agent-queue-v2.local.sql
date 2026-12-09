@@ -36,5 +36,20 @@ BEGIN
  BEGIN PERFORM fanpage_agent_queue_v2_preview.tick(a); RAISE EXCEPTION 'unsafe tick'; EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'preview_locked' THEN RAISE; END IF; END;
  IF (SELECT count(*) FROM fanpage_publish_v45.jobs)<>1 OR (SELECT count(*) FROM fanpage_care_v52_preview.research_queue)<>3 THEN RAISE EXCEPTION 'source mutation'; END IF;
 END $test$;
+UPDATE fanpage_care_v52_preview.controls SET live_enabled=false;
+CREATE SCHEMA fanpage_rbo_link_preview_v1;
+CREATE TABLE fanpage_rbo_link_preview_v1.candidate(staff_code text primary key,state text,capacity integer);
+CREATE TABLE fanpage_rbo_link_preview_v1.verified_link(staff_code text primary key,revoked_at timestamptz);
+INSERT INTO fanpage_rbo_link_preview_v1.candidate VALUES('KHCN-RBO07','pending_link',5),('KHCN-RBO08','pending_link',5);
+INSERT INTO fanpage_rbo_link_preview_v1.verified_link VALUES('KHCN-RBO07',null),('KHCN-RBO08',now());
+\i /tmp/queue-rbo.sql
+DO $test$ DECLARE r uuid:=gen_random_uuid(); BEGIN
+ IF fanpage_agent_queue_v2_preview.enqueue(r,'system_preview_setup')<>r THEN RAISE EXCEPTION 'new run'; END IF;
+ PERFORM fanpage_agent_queue_v2_preview.tick(r); PERFORM fanpage_agent_queue_v2_preview.tick(r);
+ IF NOT EXISTS(SELECT 1 FROM fanpage_agent_queue_v2_preview.tasks WHERE run_id=r AND agent='sales' AND state='blocked' AND result_code='RBO_PREVIEW_VERIFIED_LIVE_BLOCKED' AND metric=1) THEN RAISE EXCEPTION 'incorrect preview roster evidence'; END IF;
+ IF has_function_privilege('authenticated','fanpage_agent_queue_v2_preview.tick(uuid)','EXECUTE') THEN RAISE EXCEPTION 'privilege leak'; END IF;
+ IF (SELECT count(*) FROM fanpage_rbo_link_preview_v1.verified_link)<>2 THEN RAISE EXCEPTION 'roster mutated'; END IF;
+END $test$;
+\i /tmp/queue-rbo-rollback.sql
 \i /tmp/rollback.sql
 DO $test$ BEGIN IF EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='fanpage_agent_queue_v2_preview') THEN RAISE EXCEPTION 'rollback failed'; END IF; END $test$;
