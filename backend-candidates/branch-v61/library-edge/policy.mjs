@@ -12,6 +12,7 @@ export function validRequest(b){
  if(exact(b,["action"])&&["list","sync"].includes(b.action))return true;
  if(exact(b,["action","id"])&&["source_get","doc_get"].includes(b.action))return uuid(b.id);
  if(exact(b,["action","query"])&&b.action==="search")return safeText(b.query,120);
+ if(exact(b,["action","query","channel"])&&b.action==="route_test")return typeof b.query==="string"&&b.query.length>0&&b.query.length<=200&&["messenger","comment"].includes(b.channel);
  if(exact(b,["action","id","hash","confirm"])&&b.action==="doc_revoke")return uuid(b.id)&&hash(b.hash)&&b.confirm===true;
  if(!b||b.action!=="doc_add")return false;
  const base=["action","title","format","category","visibility","sourceNote","from","until","replaceId","replaceHash","confirm"];

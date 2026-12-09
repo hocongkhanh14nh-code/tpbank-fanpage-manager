@@ -147,3 +147,5 @@ renderEnvironment();renderJournal();
 const backendEntry=document.getElementById('hub-backend-link');if(backendEntry)backendEntry.hidden=!isProduction();
 
 const ocrEntry=document.getElementById('ocr-entry');if(ocrEntry)ocrEntry.hidden=!isProduction();
+
+const branchPreviewEntry=document.getElementById("branch-preview-link");if(branchPreviewEntry)branchPreviewEntry.hidden=location.origin!=="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app";

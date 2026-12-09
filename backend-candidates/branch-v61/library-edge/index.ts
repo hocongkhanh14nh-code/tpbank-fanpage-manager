@@ -4,6 +4,7 @@ import {parse} from "npm:parse5@7.3.0";
 import {sources,sourceMatches} from "./source-catalog.mjs";
 import {sourceFingerprint} from "./source-fingerprint-v4.mjs";
 import {safeText} from "./operations-policy.mjs";
+import {routeBranchQuery} from "./branch-router.mjs";
 import {pageGeometry} from "./pdf-layout.mjs";
 import {ORIGIN,PROJECT,uuid,validRequest,ownerAllowed,officialUrl,documentCategory,projectReferenceTree,referenceStatus,sameDocument} from "./policy.mjs";
 const url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
@@ -126,6 +127,9 @@ Deno.serve(async(req)=>{
    await authorized(tx);
    const [row]=b.action==="source_get"?await tx`select id,topic,version,source_url,final_url,content,checked_at,fresh_until,content_hash,transport_hash,current,held from fanpage_care_v52_preview.branch_source_versions where id=${b.id}::uuid and current`:await tx`select id,version,title,format,content,layout,visibility,category,source_note,valid_from::text,valid_until::text,content_hash from fanpage_care_v52_preview.branch_documents where id=${b.id}::uuid and state='active'`;
    if(!row)throw Error("MISSING");return {row};
+  }));
+  if(b.action==="route_test")return reply(200,await sql.begin(async tx=>{
+   await authorized(tx);const rows=await tx`select id,topic,version,source_url,final_url,content_hash,transport_hash,checked_at,fresh_until,current,held from fanpage_care_v52_preview.branch_source_versions where current order by topic limit 9`;return {result:routeBranchQuery(b.query,b.channel,rows),syntheticOnly:true};
   }));
   if(b.action==="search")return reply(200,await sql.begin(async tx=>{
    await authorized(tx);const q=b.query.trim();
