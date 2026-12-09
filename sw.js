@@ -1,7 +1,7 @@
 // Service worker của Fanpage Manager.
 // Chỉ lưu khung ứng dụng (HTML, CSS, JS, biểu tượng) để mở nhanh và cài được lên điện thoại.
 // KHÔNG lưu bất kỳ dữ liệu bài viết, phiên đăng nhập hay phản hồi máy chủ nào: mọi yêu cầu tới Supabase đi thẳng ra mạng.
-const CACHE = "fm-shell-integrated-ai-v2-r2";
+const CACHE = "fm-shell-integrated-ai-v2-sla-r3";
 const SHELL = [
   "./",
   "./index.html",
@@ -13,6 +13,10 @@ const SHELL = [
   "./agent-marketing-brief.mjs",
   "./agent-marketing-workflow.mjs",
   "./agent-handoff-review.mjs",
+  "./agent-business-sla.mjs",
+  "./agent-owner-calendar.mjs",
+  "./agent-owner-handoff.mjs",
+  "./agent-owner-sla-panel.mjs",
   "./hybrid-ai-policy.mjs",
   "./flexible-advice-policy.mjs",
   "./flexible-advice-fixture.mjs",

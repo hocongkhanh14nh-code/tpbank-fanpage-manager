@@ -1,6 +1,6 @@
 import {AGENTS,incidentPlan,mayExecute,budgetAvailable} from "./agent-command-policy.mjs";
 import {runAll} from "./agent-runtime.mjs";
-import {proposeHandoff} from "./agent-handoff-review.mjs";
+import {ownerSlaPanel} from "./agent-owner-sla-panel.mjs";
 import {routeHybrid} from "./hybrid-ai-policy.mjs";
 import {prepareFlexibleDraft,reviewFlexibleDraft,sourceFallback} from "./flexible-advice-policy.mjs";
 import {now as adviceNow,request as adviceRequest,records as adviceRecords,candidate as adviceCandidate} from "./flexible-advice-fixture.mjs";
@@ -72,15 +72,7 @@ function flexibleAdvicePanel(el){
  return el("section",{class:"workspace-card"},el("h3",{text:"FLEXIBLE ADVICE — tư vấn linh hoạt có căn cứ"}),el("p",{class:"hint",text:"Chỉ dữ liệu giả lập. Cho phép diễn đạt và phối hợp nguồn; giữ điều kiện nguyên văn; kiểm duyệt theo bằng chứng. Không khẳng định đúng ngữ nghĩa chỉ từ mã tham chiếu. Không gọi Groq hoặc gửi tin."}),el("div",{class:"agent-controls"},role,test,go),out);
 }
 
-function handoffReviewPanel(el){
- const out=el("p",{role:"status",text:"Chưa thử nghiệm."});
- const consent=el("input",{type:"checkbox",checked:false,id:"handoff-sim-consent"});
- const button=el("button",{type:"button",class:"btn btn-primary",text:"Thử phân công RBO giả lập",onclick:()=>{
- const r=proposeHandoff({mode:"synthetic",channel:"messenger",intent:"consultation",product:"auto_loan",consent:consent.checked,consentCurrent:consent.checked,contextVerified:true,humanTakeover:false,duplicate:false},[{id:"sim-rbo-a",active:true,approvedForSimulation:true,available:true,specialties:["auto_loan"],capacity:5,open:2,relationship:false},{id:"sim-rbo-b",active:true,approvedForSimulation:true,available:true,specialties:["auto_loan"],capacity:5,open:1,relationship:false}],{approvedForSimulation:true,minutes:30},Date.now());
- out.textContent=r.status==="REVIEW"?"Ứng viên "+r.candidate+" · SLA thử nghiệm 30 phút · Không phân công thật.":"Tạm chặn · "+r.reason+" · Không gửi hoặc phân công.";
- }});
- return el("section",{class:"workspace-card"},el("h3",{text:"Sales AI — kiểm tra chuyển giao RBO"}),el("p",{text:"Chỉ nhân sự giả lập. Không đại diện danh sách thật, SLA thật hoặc quyền chuyển giao."}),el("label",{for:"handoff-sim-consent"},consent," Có đồng ý trong kịch bản mẫu"),button,out);
-}
+function handoffReviewPanel(el){return ownerSlaPanel(el);}
 
 // V2 presentation only: retain the existing synthetic runtime and safety checks.
 export function commandCenter(el){
