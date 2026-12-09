@@ -15,3 +15,11 @@ export function reviewReleaseEvidence(e){
  if(!exact(e,gates)||gates.some(k=>typeof e[k]!=="boolean"))return hold("invalid_evidence");
  return {status:gates.every(k=>e[k])?"ATTESTATIONS_ONLY":"HOLD",missing:gates.filter(k=>!e[k]),releaseAllowed:false,liveActivationAllowed:false};
 }
+
+// Branch scope revised by Owner, 2026-12-09. Existing legacy evidence remains readable.
+export const BRANCH_RELEASE_GATES=Object.freeze(["analyticsAuthorized","marketingSourcesVerified","marketingMetaReview","marketingAssetReview","officialKnowledgeSyncE2E","documentImportE2E","generalSupportE2E","noRboAssignmentE2E","repairRollbackE2E","securityApproval","exactCommitQA","ownerAcceptance"]);
+export function reviewBranchReleaseEvidence(e){
+ if(!exact(e,BRANCH_RELEASE_GATES)||BRANCH_RELEASE_GATES.some(k=>typeof e[k]!=="boolean"))return hold("invalid_branch_evidence");
+ const missing=BRANCH_RELEASE_GATES.filter(k=>!e[k]);
+ return {status:missing.length?"HOLD":"ATTESTATIONS_ONLY",missing,releaseAllowed:false,liveActivationAllowed:false,scope:"branch_no_rbo"};
+}
