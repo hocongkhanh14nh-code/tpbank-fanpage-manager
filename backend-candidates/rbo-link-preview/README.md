@@ -1,2 +1,6 @@
-# Source identity adapter (Preview candidate)
-Only verifies a source account and the existing pending candidate, with mock tests. Do not deploy or activate based on this code alone. Configure trusted server-side source project URL and publishable key; never expose source tokens to AI, logs, or other services. No account creation or grant. Remaining: private candidate reader, environment lock, exact approval, hosted staff authentication, separate RBO authorization/queue, SLA, negative and E2E tests. No real identifiers or records are committed.
+# RBO cross-project Preview candidate
+No production changes, customer records, new auth accounts, or role grants.
+- Existing pending candidates remain unchanged; separate verification ledger keyed by approved staff code. Source auth and self profile must be verified on every staff request. Owner is separately verified by trusted target adapter; no client role claim is accepted.
+- Synthetic-only queue uses fixed products, HOT/WARM/SERVICE 15/30/60 minute simulation calendar, atomic row locks, max 5 open fixtures, owner-only assignment/revocation and self-only state transitions. Revoked links cannot self-reactivate.
+- Before hosted activation: verify exact SHA and disposable SQL CI; confirm private DB schema and access; configure pinned source auth/target owner adapters, trusted staff sign-in with source project, reviewed Preview lock and calendar, independent auth-negative tests and browser E2E on permitted staff device. Do not collect or transfer passwords through Fanpage backend or ask users to paste access tokens.
+- Candidate SQL is not a hosted migration. Keep Netlify builds skipped until exact acceptance and one integrated preview. Do not remove legacy Preview #15 access or alter live operations.
