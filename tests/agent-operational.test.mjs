@@ -86,9 +86,9 @@ test("Marketing V1.3 workflow has ten steps, three viable concepts and caption-o
 import {readFileSync} from "node:fs";
 test("PWA caches both new imported shell modules and bumps cache version",()=>{
  const sw=readFileSync(new URL("../sw.js",import.meta.url),"utf8");
- assert.match(sw,/const CACHE = "fm-shell-integrated-ai-v2-r2";/);
+ assert.match(sw,/const CACHE = "fm-shell-integrated-ai-v2-sla-r3";/);
  assert.ok(!sw.includes('const CACHE = "fm-shell-agent-ops-preview-r2";'));
- for(const path of ["agent-marketing-workflow.mjs","agent-handoff-review.mjs"]){assert.ok(sw.includes('"./'+path+'"'));assert.ok(readFileSync(new URL("../"+path,import.meta.url),"utf8").length>0);}
+ for(const path of ["agent-marketing-workflow.mjs","agent-handoff-review.mjs","agent-business-sla.mjs","agent-owner-calendar.mjs","agent-owner-handoff.mjs","agent-owner-sla-panel.mjs"]){assert.ok(sw.includes('"./'+path+'"'));assert.ok(readFileSync(new URL("../"+path,import.meta.url),"utf8").length>0);}
 });
 
 test("internal scheduling readiness does not require a legacy Meta booking",()=>{const r=operationalReport({...row,legacy_remote_scheduled:0},stamp,{total:0,verified_future:0,overdue:0});const p=fivePriorities(r)[0];assert.equal(p.state,"REVIEW");assert.match(p.reason,/hàng đợi nội bộ/);assert.equal(r.releaseAllowed,false);assert.equal(fivePriorities(operationalReport({...row,legacy_remote_scheduled:0,overdue_queued:1},stamp,{total:0,verified_future:0,overdue:0}))[0].state,"HOLD");});

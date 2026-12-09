@@ -42,3 +42,5 @@ test("candidate blocks queued legacy jobs before any provider preflight, but kee
 
 import {validWarningApprovalNote,ownerApprovalPolicy} from '../../supabase/functions/fanpage-publish-live-v45/approval.js';
 test('WARNING requires an actual owner reason, not a recovery marker',()=>{const prefix='[OWNER_OVERRIDE WARNING] ';for(const note of [null,'unprefixed explanation',prefix,prefix+'[OWNER_RECONFIRMED_QUEUE]',prefix+'[OWNER_RECONFIRMED_QUEUE] short'])assert.equal(validWarningApprovalNote(note),false);assert.equal(validWarningApprovalNote(prefix+'[OWNER_RECONFIRMED_QUEUE] verified content and image'),true);assert.equal(validWarningApprovalNote(prefix+'verified content and image'),true);assert.equal(ownerApprovalPolicy('FAIL',true).allowed,false);});
+
+test('old publishing module delegates exclusively to internal UI',()=>{const s=readFileSync(new URL('../../publish-live-v45.js',import.meta.url),'utf8');assert.match(s,/export \{livePublishing\} from '\.\/publish-live-internal\.js'/);assert.doesNotMatch(s,/queue_approved|Gửi qua Meta/);});
