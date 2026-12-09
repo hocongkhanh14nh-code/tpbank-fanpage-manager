@@ -4,6 +4,10 @@ on:
     paths:
       - 'backend-candidates/rbo-link-preview/**'
       - '.github/workflows/rbo-link-preview.yml'
+      - 'customer-service-v1/rbo-*-preview.*'
+      - 'customer-service-v1/rbo-preview-client.mjs'
+      - 'customer-service-v1/rbo-owner-panel.mjs'
+      - 'flexible-qa.js'
 permissions:
   contents: read
 jobs:
@@ -26,6 +30,16 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test backend-candidates/rbo-link-preview/*.test.mjs tests/rbo-source-proof-preview.test.mjs tests/agent-owner-sla-integration.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - name: Typecheck actual isolated entry and browser modules
+        run: |
+          deno check --no-config backend-candidates/rbo-link-preview/edge/index.ts
+          node --check customer-service-v1/rbo-preview-client.mjs
+          node --check customer-service-v1/rbo-link-preview.mjs
+          node --check customer-service-v1/rbo-owner-panel.mjs
+          node --input-type=module --check < flexible-qa.js
       - name: Actual disposable SQL lifecycle
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
