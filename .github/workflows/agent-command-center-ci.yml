@@ -74,7 +74,7 @@ jobs:
           deno-version: v2.9.8
       - name: Parse actual Owner Edge entry (no deployment)
         run: deno check --no-config supabase/functions/fanpage-agent-ops-qa-v1/index.ts
-      - run: node --test tests/agent-owner-sla-integration.test.mjs tests/knowledge-intent-review-v4.test.mjs tests/rbo-source-proof-preview.test.mjs
+      - run: node --test tests/agent-owner-sla-integration.test.mjs tests/knowledge-intent-review-v4.test.mjs tests/rbo-source-proof-preview.test.mjs backend-candidates/rbo-link-preview/source-http.test.mjs
       - run: node tests/agent-command-policy.test.mjs
       - run: node tests/agent-command-monitor.test.mjs
       - run: node --test tests/agent-runtime.test.mjs tests/agent-preview-store-repair.test.mjs tests/agent-repair-runner.test.mjs tests/agent-readiness.test.mjs tests/hybrid-ai.test.mjs tests/hybrid-cloud-preview.test.mjs tests/cloud-first-server.test.mjs tests/provider-entitlement.test.mjs tests/groq-free-readiness.test.mjs tests/flexible-advice.test.mjs tests/flexible-advice-server.test.mjs tests/flexible-hosted-qa.test.mjs tests/free-budget-policy.test.mjs tests/agent-operational.test.mjs

@@ -1,0 +1,2 @@
+# Source identity adapter (Preview candidate)
+Only verifies a source account and the existing pending candidate, with mock tests. Do not deploy or activate based on this code alone. Configure trusted server-side source project URL and publishable key; never expose source tokens to AI, logs, or other services. No account creation or grant. Remaining: private candidate reader, environment lock, exact approval, hosted staff authentication, separate RBO authorization/queue, SLA, negative and E2E tests. No real identifiers or records are committed.
