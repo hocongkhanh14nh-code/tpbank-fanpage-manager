@@ -3,7 +3,7 @@ DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM fanpage_care_v52_preview.controls WHERE 
 CREATE TABLE fanpage_care_v52_preview.branch_source_attempts (
  day_vn date NOT NULL, topic text NOT NULL CHECK(topic IN ('account-product','account-shopname','auto-product','business-product','card-product','deposit-product','home-product','qr-product','softpos-product')),
  started_at timestamptz NOT NULL DEFAULT clock_timestamp(), state text NOT NULL DEFAULT 'requested' CHECK(state IN ('requested','verified','unavailable')),
- finished_at timestamptz, reason text, PRIMARY KEY(day_vn,topic)
+ finished_at timestamptz, reason text, transport_hash text, content_hash text, PRIMARY KEY(day_vn,topic)
 );
 CREATE TABLE fanpage_care_v52_preview.branch_source_versions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),topic text NOT NULL,version int NOT NULL CHECK(version>0),
@@ -19,7 +19,7 @@ CREATE TABLE fanpage_care_v52_preview.branch_documents (
  title text NOT NULL CHECK(char_length(title) BETWEEN 1 AND 180), format text NOT NULL CHECK(format IN ('docx','xlsx','pdf')), category text NOT NULL CHECK(category IN ('merchant','auto','home','business','deposit','card','account','service','other')),
  visibility text NOT NULL CHECK(visibility IN ('public_reference','internal_reference')),source_note text CHECK(char_length(source_note)<=500),
  content text NOT NULL CHECK(octet_length(content) BETWEEN 1 AND 200000),layout jsonb CHECK(layout IS NULL OR (jsonb_typeof(layout)='array' AND octet_length(layout::text)<=900000)),
- content_hash text NOT NULL CHECK(content_hash~'^[a-f0-9]{64}$'),original_hash text NOT NULL CHECK(original_hash~'^[a-f0-9]{64}$'),
+ content_hash text NOT NULL CHECK(content_hash~'^[a-f0-9]{64}$'),original_hash text NOT NULL CHECK(original_hash~'^[a-f0-9]{64}$'), extraction_origin text NOT NULL CHECK(extraction_origin IN ('client_office','server_pdf')),
  valid_from date NOT NULL, valid_until date NOT NULL CHECK(valid_until>=valid_from), state text NOT NULL DEFAULT 'active' CHECK(state IN ('active','superseded','revoked')),
  created_by uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(), UNIQUE(family_id,version)
 );
@@ -29,7 +29,7 @@ ALTER TABLE fanpage_care_v52_preview.branch_source_attempts ENABLE ROW LEVEL SEC
 ALTER TABLE fanpage_care_v52_preview.branch_source_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fanpage_care_v52_preview.branch_documents ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON fanpage_care_v52_preview.branch_source_attempts,fanpage_care_v52_preview.branch_source_versions,fanpage_care_v52_preview.branch_documents FROM PUBLIC,anon,authenticated,service_role;
-CREATE FUNCTION fanpage_care_v52_preview.branch_claim_sources() RETURNS TABLE(topic text) LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+CREATE FUNCTION fanpage_care_v52_preview.branch_claim_sources() RETURNS TABLE(topic text, claim_day date, claimed_at timestamptz) LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE d date:=(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date; n integer;
 BEGIN
  PERFORM 1 FROM fanpage_care_v52_preview.controls WHERE id AND learning AND verify_online AND NOT live_enabled AND simulation_master FOR UPDATE;
@@ -41,7 +41,7 @@ BEGIN
  WHERE NOT EXISTS(SELECT 1 FROM fanpage_care_v52_preview.source_checks s WHERE s.day_vn=d AND s.source_id=m.source_id)
  AND NOT EXISTS(SELECT 1 FROM fanpage_care_v52_preview.branch_source_attempts a WHERE a.day_vn=d AND a.topic=m.source_id)
  ORDER BY m.source_id LIMIT LEAST(3,9-n)
- RETURNING branch_source_attempts.topic;
+ RETURNING branch_source_attempts.topic,branch_source_attempts.day_vn,branch_source_attempts.started_at;
 END $$;
 -- Legacy monitor and new sync must share the same nine logical checks/day.
 CREATE OR REPLACE FUNCTION fanpage_care_v52_preview.request_source_checks_v3() RETURNS integer
