@@ -66,7 +66,7 @@ Deno.serve(async(req)=>{
    const [member]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid`;
    const [control]=await tx`select live_enabled,simulation_master from fanpage_care_v52_preview.controls where id`;
    if(!ownerAllowed(member,control))return null;
-   const rows=await tx`select k.id,k.family_id,k.version,k.category,k.visibility,k.question,k.answer,k.source_url,k.source_hash,k.status,k.valid_until,k.valid_from,k.scope,k.approved_by,not exists(select 1 from fanpage_care_v52_preview.knowledge n where n.family_id=k.family_id and n.version>k.version) as is_latest from fanpage_care_v52_preview.knowledge k where k.visibility='public' order by k.created_at desc limit 50`;
+   const rows=await tx`select k.id,k.family_id,k.version,k.category,k.visibility,k.question,k.answer,k.source_url,k.source_hash,k.status,k.valid_until,k.valid_from,k.scope,k.approved_by,not exists(select 1 from fanpage_care_v52_preview.knowledge n where n.family_id=k.family_id and n.version>k.version) as is_latest from fanpage_care_v52_preview.knowledge k where k.visibility='public' and not exists(select 1 from fanpage_care_v52_preview.knowledge n where n.family_id=k.family_id and n.version>k.version) order by k.created_at desc limit 50`;
    return rows.filter(k=>sources.some(s=>s.url===k.source_url));
   });
   if(!initial)return reply(403,{error:"Chỉ Owner khi Preview cô lập."});
@@ -75,7 +75,8 @@ Deno.serve(async(req)=>{
   const items=b.action==="refresh"?[{id:b.id,hash:b.hash}]:b.items;
   const selected:Array<{item:{id:string;hash:string};row:(typeof initial)[number];source:(typeof sources)[number]}>=[];
   for(const item of items){const row=initial.find(k=>k.id===item.id),source=sources.find(s=>s.url===row?.source_url);if(!exactCandidate(row,item,source)||!row?.is_latest||!source||!validateDraft(row.answer)||(b.action==="refresh"&&source.id!==b.source))return reply(409,{error:"Bản tri thức không còn đúng phiên bản danh mục."});selected.push({item,row,source});}
-  if(new Set(selected.map(x=>x.row!.family_id)).size!==selected.length)return reply(409,{error:"Mỗi nhóm chỉ duyệt một phiên bản."});
+  if(new Set(selected.map(x=>x.row!.family_id)).size!==selected.length||new Set(selected.map(x=>x.source.id)).size!==selected.length)return reply(409,{error:"Mỗi nhóm chỉ duyệt một phiên bản."});
+  if(!isRefresh){const legacy=selected.filter(x=>x.row?.scope?.source_fingerprint_scheme!==FINGERPRINT_SCHEME);if(legacy.length)return reply(409,{error:"Cần làm mới dấu vân tay theo V4 trước khi duyệt.",issues:legacy.map(x=>({sourceId:x.source.id,code:"SOURCE_REBASE_REQUIRED"}))});}
   const snapshots=await Promise.allSettled(selected.map(x=>snapshot(x.source.url)));
   const failures=selected.flatMap((x,i)=>{const s=snapshots[i];const code=s.status!=="fulfilled"?"SOURCE_UNAVAILABLE":(!isRefresh&&x.row?.scope?.source_fingerprint_scheme!==FINGERPRINT_SCHEME)?"SOURCE_REBASE_REQUIRED":(!isRefresh&&!matchingEvidence(x.row?.scope,x.item.hash,s.value))?"SOURCE_CHANGED":null;return code?[{sourceId:x.source.id,code}]:[];});
   if(failures.length)return reply(409,{error:"Nguồn chưa khớp. Không duyệt mục nào; làm mới phiên bản rồi kiểm tra lại.",issues:failures});
@@ -83,7 +84,7 @@ Deno.serve(async(req)=>{
   const outcome=await sql.begin(async tx=>{
    const [actor]=await tx`select role,is_active from fanpage.members where user_id=${user.id}::uuid for share`;
    const [control]=await tx`select live_enabled,simulation_master,learning,verify_online from fanpage_care_v52_preview.controls where id for update`;
-   if(!ownerAllowed(actor,control)||!validReviewRequest(b))return null;
+   if(!ownerAllowed(actor,control)||!control.learning||!control.verify_online||!validReviewRequest(b))return null;
    const locked=[];
    for(const x of selected){const [k]=await tx`select * from fanpage_care_v52_preview.knowledge where id=${x.item.id}::uuid for update`;if(!exactCandidate(k,x.item,x.source)||(!isRefresh&&!matchingEvidence(k.scope,k.source_hash,proofs[locked.length])))return null;const [newer]=await tx`select id from fanpage_care_v52_preview.knowledge where family_id=${k.family_id}::uuid and version>${k.version} limit 1`;if(newer)return null;locked.push(k);}
    // Never overwrite a newer source observation.
@@ -91,6 +92,8 @@ Deno.serve(async(req)=>{
     const s=selected[i].source,p=proofs[i];
     const [q]=await tx`select fingerprint_scheme,snapshot_hash,checked_at from fanpage_care_v52_preview.research_queue where source_id=${s.id} for update`;
     if(q&&q.fingerprint_scheme===FINGERPRINT_SCHEME&&q.checked_at&&new Date(q.checked_at).getTime()>Date.parse(p.checkedAt))return null;
+    const [m]=await tx`select content_hash,checked_at from fanpage_care_v52_preview.source_checks where source_id=${s.id} and source_url=${s.url} and fingerprint_scheme=${FINGERPRINT_SCHEME} and state<>'requested' and checked_at>=${p.checkedAt}::timestamptz order by checked_at desc,case when content_hash is null then 0 else 1 end,request_id desc limit 1`;
+    if(m&&m.content_hash!==p.hash)return null;
    }
    if(isRefresh){
     if(!control.learning||!control.verify_online)return null;
@@ -104,7 +107,7 @@ Deno.serve(async(req)=>{
       await tx`insert into fanpage_care_v52_preview.audit(action,actor,entity,reason_code) values('knowledge_proposed',${user.id}::uuid,${r.id}::uuid,'integrated_owner_source_refresh_v4')`;
       count++;
      }
-     await tx`insert into fanpage_care_v52_preview.research_queue(source_id,source_url,reason,snapshot_hash,checked_at,refreshed_at,fingerprint_scheme,transport_hash,transport_kind) values(${s.id},${s.url},'awaiting_review',${p.hash},${p.checkedAt}::timestamptz,now(),${FINGERPRINT_SCHEME},${p.rawHash},'http_bytes') on conflict(source_id) do update set source_url=excluded.source_url,reason=excluded.reason,snapshot_hash=excluded.snapshot_hash,checked_at=excluded.checked_at,refreshed_at=now(),fingerprint_scheme=excluded.fingerprint_scheme,transport_hash=excluded.transport_hash,transport_kind=excluded.transport_kind`;
+     await tx`insert into fanpage_care_v52_preview.research_queue(source_id,source_url,reason,snapshot_hash,checked_at,refreshed_at,fingerprint_scheme,transport_hash,transport_kind,final_url) values(${s.id},${s.url},'awaiting_review',${p.hash},${p.checkedAt}::timestamptz,now(),${FINGERPRINT_SCHEME},${p.rawHash},'http_bytes',${p.finalUrl}) on conflict(source_id) do update set source_url=excluded.source_url,reason=excluded.reason,snapshot_hash=excluded.snapshot_hash,checked_at=excluded.checked_at,refreshed_at=now(),fingerprint_scheme=excluded.fingerprint_scheme,transport_hash=excluded.transport_hash,transport_kind=excluded.transport_kind,final_url=excluded.final_url`;
     }
     return {count,unchanged:count===0};
    }
@@ -115,7 +118,7 @@ Deno.serve(async(req)=>{
     await tx`update fanpage_care_v52_preview.knowledge set status='approved',approved_by=${user.id}::uuid,approved_at=now(),valid_from=now(),valid_until=${until}::timestamptz,scope=scope||'{"conditions_verified":true,"general":true,"provisional_dates":false,"review_required":false,"source_monitor_hold":false}'::jsonb||jsonb_build_object('approval_source_transport_sha256',${p.rawHash}::text,'approval_source_checked_at',${p.checkedAt}::text) where id=${k.id}::uuid`;
     await tx`update fanpage_care_v52_preview.learning_proposals set status='approved',reviewed_by=${user.id}::uuid,reviewed_at=now() where source_id=${k.id}::uuid and status='pending'`;
     await tx`insert into fanpage_care_v52_preview.audit(action,actor,entity,reason_code) values('knowledge_approve',${user.id}::uuid,${k.id}::uuid,'integrated_owner_human_review')`;
-    await tx`insert into fanpage_care_v52_preview.research_queue(source_id,source_url,reason,snapshot_hash,checked_at,refreshed_at,fingerprint_scheme,transport_hash,transport_kind) values(${s.id},${s.url},'covered',${p.hash},${p.checkedAt}::timestamptz,now(),${FINGERPRINT_SCHEME},${p.rawHash},'http_bytes') on conflict(source_id) do update set source_url=excluded.source_url,reason=excluded.reason,snapshot_hash=excluded.snapshot_hash,checked_at=excluded.checked_at,refreshed_at=now(),fingerprint_scheme=excluded.fingerprint_scheme,transport_hash=excluded.transport_hash,transport_kind=excluded.transport_kind`;
+    await tx`insert into fanpage_care_v52_preview.research_queue(source_id,source_url,reason,snapshot_hash,checked_at,refreshed_at,fingerprint_scheme,transport_hash,transport_kind,final_url) values(${s.id},${s.url},'covered',${p.hash},${p.checkedAt}::timestamptz,now(),${FINGERPRINT_SCHEME},${p.rawHash},'http_bytes',${p.finalUrl}) on conflict(source_id) do update set source_url=excluded.source_url,reason=excluded.reason,snapshot_hash=excluded.snapshot_hash,checked_at=excluded.checked_at,refreshed_at=now(),fingerprint_scheme=excluded.fingerprint_scheme,transport_hash=excluded.transport_hash,transport_kind=excluded.transport_kind,final_url=excluded.final_url`;
    }
    return {count:locked.length,unchanged:false};
   });

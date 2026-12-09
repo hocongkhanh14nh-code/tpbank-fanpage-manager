@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'backend-candidates/knowledge-hub-v2/**'
+      - 'backend-candidates/source-monitor-v4/**'
+      - 'tests/source-fingerprint-v4.test.mjs'
       - 'customer-service-v1/knowledge*'
       - 'tests/knowledge-hub-v2*'
       - '.github/workflows/knowledge-hub-v2-acceptance.yml'
@@ -33,7 +35,7 @@ jobs:
         run: |
           node --check customer-service-v1/knowledge-backend-preview.mjs
           node --check customer-service-v1/integrated-knowledge-panel.mjs
-          node --test tests/knowledge-hub-v2-integrated-review.test.mjs
+          node --test tests/knowledge-hub-v2-integrated-review.test.mjs tests/source-fingerprint-v4.test.mjs
           node tests/knowledge-hub-v2.mock.test.mjs
           node tests/knowledge-hub-v2-backend-candidate.test.mjs
       - uses: denoland/setup-deno@v2
@@ -51,6 +53,8 @@ jobs:
           done
           docker cp tests/knowledge-hub-v2-signal.local.sql "$PG_CONTAINER:/tmp/test.sql"
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d hub_fixture -f /tmp/test.sql
+          docker cp backend-candidates/source-monitor-v4/source-monitor-preview.fixture.sql "$PG_CONTAINER:/tmp/monitor-v4.sql"
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d hub_fixture -f /tmp/monitor-v4.sql
 
   mobile-browser-contract:
     runs-on: ubuntu-24.04

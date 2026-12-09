@@ -12,7 +12,7 @@ export function costCeiling(config,now=Date.now()){
  return integer(upper,1,150000)?upper:null;
 }
 export function publicPrompt(k,now=Date.now()){
- if(!k||k.visibility!=="public"||k.status!=="approved"||!k.approved_by||k.scope?.conditions_verified!==true||k.scope?.general!==true||!["product","faq","service"].includes(k.category)||!(Date.parse(k.valid_from)<=now&&now<Date.parse(k.valid_until)))return null;
+ if(!k||k.visibility!=="public"||k.status!=="approved"||!k.approved_by||k.scope?.conditions_verified!==true||k.scope?.general!==true||k.scope?.source_monitor_hold===true||k.scope?.review_required===true||!["product","faq","service"].includes(k.category)||!(Date.parse(k.valid_from)<=now&&now<Date.parse(k.valid_until)))return null;
  if(typeof k.source_url!=="string"||!/^https:\/\/(?:www\.)?tpb\.vn\/[^\s\\]*$/i.test(k.source_url))return null;
  if(typeof k.question!=="string"||typeof k.answer!=="string"||!k.question.trim()||!k.answer.trim()||k.question.length>1000||k.answer.length>3000)return null;
  const text=(k.question+" "+k.answer).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/gi,"d").toLowerCase();
