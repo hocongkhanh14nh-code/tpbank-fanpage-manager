@@ -102,4 +102,4 @@ const queueButtons=[["list","Đọc hàng đợi"],["enqueue","Tạo đợt 14 v
 });
 const queuePanel=node("section","");queuePanel.append(node("h3","Hàng đợi thực thi Preview có lưu vết"),node("p","Nhiệm vụ kiểm tra tổng hợp thật; chạy theo lệnh Owner, tối đa bốn việc/lượt. Các tác vụ cần phê duyệt bị chặn. Không lưu hội thoại, không gọi Groq, không chuyển lịch Meta."),...queueButtons,queueResult);
 el("ops").append(queuePanel);
-const rboPanel=makeRboOwnerPanel({node,token:()=>token,epoch:()=>epoch});el("ops").append(rboPanel.box);const knowledgePanel=makeIntegratedKnowledgePanel({node,token:()=>token,epoch:()=>epoch});el("ops").append(knowledgePanel.box);
+const rboPanel=makeRboOwnerPanel({node,token:()=>token,epoch:()=>epoch});el("ops").append(rboPanel.box);const knowledgePanel=makeIntegratedKnowledgePanel({node,token:()=>token,epoch:()=>epoch,onExpired:()=>{reset();el("status").textContent="Phiên Owner đã hết hạn. Vui lòng đăng nhập lại; không có thao tác duyệt tự động.";el("signin").scrollIntoView({block:"start"});}});el("ops").append(knowledgePanel.box);

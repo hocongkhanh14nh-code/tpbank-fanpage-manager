@@ -35,7 +35,7 @@ jobs:
         run: |
           node --check customer-service-v1/knowledge-backend-preview.mjs
           node --check customer-service-v1/integrated-knowledge-panel.mjs
-          node --test tests/knowledge-hub-v2-integrated-review.test.mjs tests/source-fingerprint-v4.test.mjs
+          node --test tests/knowledge-hub-v2-integrated-review.test.mjs tests/source-fingerprint-v4.test.mjs tests/knowledge-hub-v2-review-ui.test.mjs
           node tests/knowledge-hub-v2.mock.test.mjs
           node tests/knowledge-hub-v2-backend-candidate.test.mjs
       - uses: denoland/setup-deno@v2

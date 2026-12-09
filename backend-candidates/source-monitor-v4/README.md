@@ -4,3 +4,5 @@ Activation requires captured actual official response pairs within approved quot
 
 ## Follow-up hardening
 SQL collector is negative evidence only. Only a host-verified Edge fetch establishes affirmative evidence, including final_url. A matching later SQL observation cannot extend Edge freshness; a mismatched/unavailable later observation blocks and audits a hold. Response freshness uses pg_net response creation time, not delayed collection time. Approval checks newer conflicting monitor evidence inside the serialized transaction. Old scheme approvals are rejected before a GET. Latest rows are selected before limiting history. Explicit hold and review_required block provider use. HTTP 401 clears stale selection; no automatic approval retry. This does not claim to remove unobserved HTML volatility.
+
+Expiry and account-switch UI: stale request epoch cannot clear a newer session; current HTTP 401 resets local Owner state and guides reauthentication. Never retries a mutation. Three synthetic UI contract cases added; not actual Safari acceptance. CI fixture creates missing disposable roles inside rolled-back transaction only.
