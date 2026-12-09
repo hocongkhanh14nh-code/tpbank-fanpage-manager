@@ -5,6 +5,7 @@ on:
     paths:
       - 'tests/e2e/**'
       - 'scripts/cloud-first-*'
+      - 'backend-candidates/internal-publishing-cutover/**'
       - 'hybrid-ai-policy.mjs'
       - 'supabase/functions/fanpage-webhook-v38/**'
       - 'supabase/functions/fanpage-publish-live-v45/**'

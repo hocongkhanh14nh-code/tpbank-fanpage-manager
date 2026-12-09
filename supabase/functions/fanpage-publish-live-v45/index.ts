@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
-import {PAGE,preflight,originalImages,publicationLinked} from "./policy.js";
+import {PAGE,preflight} from "./policy.js";
 import {effectiveCompliance,ownerApprovalPolicy,validWarningApprovalNote} from "./approval.js";
 import {createProvider} from "./meta.js";
 import {INTERNAL_REASON,scheduleWindow,queueChange} from "./internal-publish-policy.mjs";
@@ -42,15 +42,20 @@ async function prepare(job:any){
  const photos=[];for(const {asset,size} of data.sizes){if(!Number.isSafeInteger(size)||size<16||size>8388608)throw Error("INVALID_IMAGES");const r=await store.from(asset.bucket).download(asset.path);if(r.error||!r.data||r.data.size!==size)throw Error("IMAGE_UNVERIFIED");const bytes=new Uint8Array(await r.data.arrayBuffer()),type=mime(bytes);if(!type||await digest(bytes)!==asset.sha256)throw Error("IMAGE_HASH_MISMATCH");photos.push({blob:new Blob([bytes],{type})});}
  return {message:data.row.body,at:data.check.at,photos,account:data.account,uid:data.row.approved_by,internal:internalJob(job)};
 }
+// Do not advertise an internal queue or reserve a new publication without the DB guard.
+async function cutoverReady(tx:any){
+ const [r]=await tx`SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=to_regclass('fanpage.content_items') AND t.tgname='require_internal_reschedule' AND t.tgfoid=to_regprocedure('fanpage_publish_v45.require_internal_reschedule()') AND t.tgenabled IN ('O','A') AND t.tgdeferrable AND t.tginitdeferred AND NOT t.tgisinternal) AS ready`;
+ return r?.ready===true;
+}
 async function reserve(){
  return sql().begin(async(tx:any)=>{
-  const cfg=await config(tx);
+  const cfg=await config(tx);const ready=await cutoverReady(tx);
   await tx`UPDATE fanpage_publish_v45.settings SET last_tick=now(),last_tick_result='running' WHERE singleton`;
   // An interrupted reserve has made no provider write. Sending/cancelling is ambiguous.
   const expired=await tx`UPDATE fanpage_publish_v45.jobs SET state=CASE WHEN state='reserved' THEN 'blocked' ELSE 'uncertain' END,reason=CASE WHEN reason LIKE 'INTERNAL_%' THEN 'INTERNAL_WORKER_INTERRUPTED' ELSE 'WORKER_INTERRUPTED' END,revision=revision+1,updated_at=now(),next_check_at=now() WHERE state IN ('reserved','sending','canceling') AND updated_at<now()-interval '5 minutes' RETURNING id,state`;
   for(const r of expired)await audit(tx,r.id,r.state,"WORKER_INTERRUPTED");
   if((await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE state IN ('reserved','sending','canceling') LIMIT 1`).length)return null;
-  const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE (state='queued' AND ${cfg.auto_enabled}::boolean AND (reason IS DISTINCT FROM 'INTERNAL_QUEUE' OR next_check_at<=now())) OR (state IN ('scheduled','uncertain','cancel_requested') AND next_check_at<=now()) ORDER BY CASE state WHEN 'cancel_requested' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,next_check_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`;
+  const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE (state='queued' AND ${cfg.auto_enabled&&ready}::boolean AND (reason IS DISTINCT FROM 'INTERNAL_QUEUE' OR next_check_at<=now())) OR (state IN ('scheduled','uncertain','cancel_requested') AND next_check_at<=now()) ORDER BY CASE state WHEN 'cancel_requested' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,next_check_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`;
   const j=rows[0];if(!j)return null;
   if(j.state==="queued"||j.state==="cancel_requested"){const state=j.state==="queued"?"reserved":"canceling";const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid RETURNING *`;await audit(tx,j.id,state,"WORKER_RESERVED");return r;}
   // Only one reader per time interval; reads are safe to repeat.
@@ -120,6 +125,8 @@ const errs:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được 
 errs.METRICOOL_HANDOFF_ACTIVE=[409,"Bài đã được giữ cho Metricool. Hãy đối soát trước khi thu hồi duyệt hoặc đổi kênh."];
 errs.META_JOB_ACTIVE=[409,"Bài còn giao dịch Meta chưa được xác nhận hủy."];
 errs.METRICOOL_SCHEDULE_EXPIRED=[409,"Giờ đăng đã qua hoặc chưa hợp lệ. Hãy kiểm tra lịch trước khi chuyển."];
+errs.LEGACY_HANDOFF_CLOSED=[409,"Không tạo lượt chuyển lịch cũ mới. Hãy đối soát lịch hiện hữu."];
+errs.CUTOVER_BLOCKED=[409,"Chưa có chốt chặn cơ sở dữ liệu cho Scheduler nội bộ. Không tạo tác vụ đăng mới."];
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"",cors={"Access-Control-Allow-Origin":origin===ORIGIN?ORIGIN:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
@@ -153,36 +160,20 @@ Deno.serve(async(req:Request)=>{
    const rows=b.content_id?await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE content_id=${b.content_id}::uuid ORDER BY created_at DESC LIMIT 50`:await tx`SELECT * FROM fanpage_publish_v45.jobs ORDER BY created_at DESC LIMIT 50`;
    const unqueued=await tx`SELECT i.id,i.title,i.scheduled_at,i.updated_at,i.status FROM fanpage.content_items i WHERE i.status='approved' AND i.platform='facebook' AND i.content_type='post' AND i.scheduled_at IS NOT NULL AND (${b.content_id??null}::uuid IS NULL OR i.id=${b.content_id??null}::uuid) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.jobs j WHERE j.content_id=i.id) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL) ORDER BY i.scheduled_at ASC LIMIT 200`;
    const [handoff]=b.content_id?await tx`SELECT id,claimed_at FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${b.content_id}::uuid AND released_at IS NULL`:[];
-   return {scheduler_mode:"internal_v1",settings:cfg,items:rows.map(publicJob),unqueued,metricool_handoff:handoff??null};
+   return {scheduler_mode:(await cutoverReady(tx))?"internal_v1":"internal_blocked",settings:cfg,items:rows.map(publicJob),unqueued,metricool_handoff:handoff??null};
   }
-  if(b.action==="claim_metricool_handoff"){
-   if(b.confirm!==true||!UUID.test(b.id||"")||!UUID.test(b.handoff_id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at)))throw Error("INVALID");
-   const [item]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
-   if(!item)throw Error("NOT_FOUND");
-   if(!item.version_ok)throw Error("STALE");
-   if(item.status!=="approved"||item.platform!=="facebook"||item.content_type!=="post"||!item.approved_at||typeof item.body!=="string"||!item.body.trim()||publicationLinked(item))throw Error("LOCKED");
-   const [current]=await tx`SELECT id,claimed_by FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${item.id}::uuid AND released_at IS NULL`;
-   if(current&&(current.id!==b.handoff_id||current.claimed_by!==uid))throw Error("METRICOOL_HANDOFF_ACTIVE");
-   const scheduled=Date.parse(item.scheduled_at);
-   if(!Number.isFinite(scheduled)||scheduled<=Date.now())throw Error("METRICOOL_SCHEDULE_EXPIRED");
-   const [approval]=await tx`SELECT id, action, reviewer_id, note FROM fanpage.approval_events WHERE content_id=${item.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;
-   if(approval?.action!=="approved"||!item.approved_by||approval.reviewer_id!==item.approved_by)throw Error("LOCKED");
-   const compliance=effectiveCompliance(item.metadata);
-   if(compliance==="FAIL"||compliance==="NONE")throw Error("COMPLIANCE_BLOCKED");
-    if(compliance==="WARNING"&&!validWarningApprovalNote(approval.note))throw Error("ACK_REQUIRED");
-   const assets=originalImages(item);
-   if(!assets.length||assets.length>4)throw Error("INVALID_IMAGES");
-   const [metaJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state<>'cancelled' LIMIT 1`;
-   if(metaJob)throw Error("META_JOB_ACTIVE");
-   if(!current)await tx`INSERT INTO fanpage_publish_v45.metricool_handoffs (id,content_id,approval_id,claimed_by) VALUES (${b.handoff_id}::uuid,${item.id}::uuid,${approval.id}::uuid,${uid}::uuid)`;
-   return {handoff_id:b.handoff_id,content_id:item.id,updated_at:iso(item.updated_at)};
-  }
+  // Existing handoff metadata remains readable via status. No new legacy claims.
+  if(b.action==="claim_metricool_handoff")throw Error("LEGACY_HANDOFF_CLOSED");
   if(b.action==="set_enabled"){
    if(b.confirm!==true||typeof b.enabled!=="boolean")throw Error("INVALID");await config(tx);
+   if(b.enabled&&!(await cutoverReady(tx)))throw Error("CUTOVER_BLOCKED");
    await tx`UPDATE fanpage_publish_v45.settings SET auto_enabled=${b.enabled},enabled_at=CASE WHEN ${b.enabled} THEN now() ELSE enabled_at END,enabled_by=${uid}::uuid WHERE singleton`;
    if(!b.enabled){const rows=await tx`UPDATE fanpage_publish_v45.jobs SET state='blocked',reason='OWNER_STOP',revision=revision+1,updated_at=now() WHERE state='queued' RETURNING id`;for(const r of rows)await audit(tx,r.id,"blocked","OWNER_STOP");}return {enabled:b.enabled};
   }
-  if(["reschedule_queue","approve_queue","queue_approved"].includes(b.action)&&b.expected_scheduler_mode!=="internal_v1")throw Error("INVALID");
+  if(["reschedule_queue","approve_queue","queue_approved"].includes(b.action)){
+   if(b.expected_scheduler_mode!=="internal_v1")throw Error("INVALID");
+   if(!(await cutoverReady(tx)))throw Error("CUTOVER_BLOCKED");
+  }
   if(b.action==="reschedule_queue"){
    if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.scheduled_at!=="string")throw Error("INVALID");
    const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");
