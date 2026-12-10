@@ -72,7 +72,7 @@ with sync_playwright() as playwright:
     assert owner.get_by_role("button", name="Tải danh sách 12 RBO").count() == 0
     assert owner.get_by_role("button", name="Giao hồ sơ giả lập").count() == 0
     owner.get_by_label("Câu hỏi giả lập").fill("Tôi cần hỗ trợ")
-    owner.get_by_label("Kênh", exact=True).select_option("comment")
+    owner.locator("#integrated-knowledge select:has(option[value=comment])").select_option("comment")
     owner.get_by_role("button", name="Thử tra cứu CSKH").click()
     owner.get_by_text("Cần nhân viên hỗ trợ chung.", exact=False).wait_for()
     owner.locator("#logout").click()
