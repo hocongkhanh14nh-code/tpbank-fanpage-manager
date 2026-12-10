@@ -10,8 +10,8 @@ import {renderCare,lifecyclePanel,policyPanel} from "./care-center.js";
 import {automationPanel} from "./auto-control.js";
 import {schedulePanel} from "./publishing-v43.js";
 import {publishingLab} from "./publish-qa-v44.js";
-import {livePublishing} from "./publish-live-v45.js";
-import {metricoolHandoff} from "./metricool-handoff.js";
+import {livePublishing as internalPublishing} from "./publish-live-internal.js";
+import {schedulerModeOf} from "./scheduler-capability.mjs";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
 import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
@@ -25,7 +25,8 @@ const CARE_STATUS_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v1-p
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
 const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
-const ISOLATED_PREVIEW=["https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"].includes(location.origin);
+const RELEASE_PREVIEW=location.origin==="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app";
+const ISOLATED_PREVIEW=RELEASE_PREVIEW||["https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"].includes(location.origin);
 // Candidate supports only the canonical Production and isolated Preview origins, plus the existing local QA harness.
 const APP_ORIGIN_ALLOWED=LIVE_ORIGIN||ISOLATED_PREVIEW||location.origin==="http://127.0.0.1:4173";
 const UNSUPPORTED_ORIGIN_MESSAGE="Tên miền chưa được cấp phép. Hãy mở ứng dụng từ địa chỉ Production hoặc Preview #16 chính thức.";
@@ -241,12 +242,16 @@ async function rawApi(action, payload = {}, url = FN_URL) {
 
 const readCache = new Map(), readPending = new Map();
 let dataEpoch = 0, sessionEpoch = 0, refreshSeq = 0;
+let schedulerMode="unknown";
+async function readSchedulerMode(){if(!LIVE_ORIGIN||role()!=="owner")return "unknown";const epoch=sessionEpoch;try{const r=await api("status",{},LIVE_PUBLISH_URL);return epoch===sessionEpoch?schedulerModeOf(r):"unknown";}catch{return "unknown";}}
+async function publishCall(action,payload){if(action!=="status"&&action!=="history"){const current=await readSchedulerMode();if(current!=="internal"||schedulerMode!=="internal")throw Error("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi. Tải lại ứng dụng trước khi thao tác.");}return api(action,schedulerMode==="internal"&&["approve_queue","queue_approved","reschedule_queue"].includes(action)?{...payload,expected_scheduler_mode:"internal_v1"}:payload,LIVE_PUBLISH_URL);}
+function livePublishing(deps){return schedulerMode==="internal"?internalPublishing(deps):deps.el("p",{id:deps.item?"live-publish-item":"live-publish-v45",class:"hint",text:"Chưa xác minh Scheduler nội bộ. Luồng chuyển lịch cũ đã ngừng; không gửi bài."});}
 function invalidateReads() { dataEpoch++; readCache.clear(); readPending.clear(); }
 async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","reschedule_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes)invalidateReads();
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes)invalidateReads();}
@@ -262,7 +267,7 @@ async function api(action,payload={},url=FN_URL) {
   try{return await task;}finally{if(readPending.get(key)===task)readPending.delete(key);}
 }
 function signOutLocal(message) {
-  sessionEpoch++; refreshSeq++; invalidateReads();
+  sessionEpoch++; refreshSeq++; invalidateReads(); schedulerMode="unknown";
   const token = state.session?.access_token;
   state.session = null; state.me = null; state.items = []; state.selectedId = null; state.counts = null;
   calendar.reset();
@@ -310,6 +315,7 @@ function renderLogin(message = "") {
       el("h1", { text: "Fanpage Manager" }),
       el("p", { class: "lead", text: "Quản lý nội dung TPBank Phú Quốc" }),
       form,
+      RELEASE_PREVIEW ? el("a",{class:"btn btn-ghost",href:"./flexible-qa.html",text:"Kho tri thức / nghiệm thu AI (Preview #22)"}) : null,
       el("p", { class: "foot", text: "Mật khẩu chỉ gửi tới máy chủ đăng nhập Supabase, không lưu trong ứng dụng. Quên mật khẩu: nhờ Owner đặt lại trong Supabase. Không gửi mật khẩu qua chat." }),
       ios ? el("p", { class: "foot", text: "Cài lên iPhone: mở bằng Safari, bấm Chia sẻ rồi chọn “Thêm vào MH chính”." }) : null,
     )));
@@ -339,6 +345,9 @@ async function startApp() {
     )));
     return;
   }
+  const modeEpoch=sessionEpoch;
+  const mode=await readSchedulerMode();if(modeEpoch!==sessionEpoch||!state.session||!state.me)return;
+  schedulerMode=mode;
   state.filter = "pending_approval";
   renderShell();
   // Quay về từ Facebook (OAuth callback): ?meta=<kết quả>. Xoá tham số khỏi thanh địa chỉ rồi mở màn Facebook.
@@ -365,6 +374,11 @@ const calendar = createCalendar({
   el, api: (...a) => api(...a), config: CONFIG, toast: (m) => toast(m), toastAction: (...a) => toastAction(...a),
   complianceOf, str, statusLabels: STATUS, canEdit: () => canSubmit(),
   openInReview: (id) => openInReview(id),
+  canScheduleApproved:()=>!LIVE_ORIGIN||role()==="owner"&&schedulerMode==="internal",
+  schedulerMode:()=>LIVE_ORIGIN?schedulerMode:"legacy",
+  rescheduleLegacyApproved:async(item,scheduled_at)=>{if(LIVE_ORIGIN)throw Error("Chỉ đổi lịch bài đã duyệt qua Scheduler nội bộ.");return api("reschedule_content",{id:item.id,scheduled_at});},
+  publishStatus:()=>LIVE_ORIGIN&&role()==="owner"&&schedulerMode==="internal"?api("status",{},LIVE_PUBLISH_URL):null,
+  rescheduleApproved:async(item,scheduled_at)=>{const r=await publishCall("reschedule_queue",{id:item.id,scheduled_at,expected_updated_at:item.updated_at,confirm:true});if(r.job?.state!=="queued"||r.job.content_id!==item.id)throw Error("Chưa xác nhận hàng đợi. Tải lại trước khi thao tác tiếp.");return r;},
   renderCalendarImages: (item) => renderImagePreview(item,parseMeta(item.metadata)),renderCalendarThumb:editorialThumb,
   calendarImageCount: (item) => mediaAssets(item).filter(a=>validAsset(item.id,a)).length,
   calendarMediaEditor: (item,onItem,onFinish) => batchMediaPanel({el,items:[item],selectedId:item.id,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin,onItem:updated=>{mergeItem(updated);onItem(updated);},onFinish}),
@@ -533,7 +547,7 @@ async function showView(name,{keepFilter=false}={}) {
     if(role()!=="owner"){replaceNodes(target,controls);return;}
     const rendered=renderCare({el,target,readLive,controlPanel:controls,call:(action,payload={})=>api(action,payload,CARE_FN_URL)});
     // Reserve the final position synchronously. Never prepend after asynchronous requests complete.
-    if(LIVE_ORIGIN){target.append(livePublishing({el,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onOpen:id=>openInReview(id)}));}
+    if(LIVE_ORIGIN){target.append(livePublishing({el,call:publishCall,onOpen:id=>openInReview(id)}));}
     if(["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin))target.append(publishingLab({el,call:(action,payload={})=>api(action,payload,PUBLISH_QA_URL)}));
     await rendered;
     if(viewSeq!==refreshSeq||viewEpoch!==sessionEpoch||state.view!=="care"||!target.isConnected)return;
@@ -549,7 +563,7 @@ async function openInReview(id) {
 function renderIsolatedCare(target){
  const status=el("p",{role:"status",class:"hint",text:"Đang tải trạng thái mô phỏng…"}),switches=el("div",{}),metrics=el("div",{class:"workspace-metrics premium-care-metrics"});let busy=false;
  const link=(label,href,primary=false)=>el("a",{class:"btn "+(primary?"btn-primary":"btn-ghost"),href,text:label});
- replaceNodes(target,el("header",{id:"care-heading",class:"workspace-heading care-heading"},el("h2",{text:"Chăm sóc KH AI"}),link("Mở Trung tâm nghiệp vụ AI","./customer-service-v1/operations.html",true)),el("section",{class:"workspace-card",id:"automation-control"},el("h3",{text:"Điều khiển phản hồi mô phỏng"}),status,metrics,switches),el("section",{class:"workspace-card"},el("h3",{text:"Công cụ nghiệp vụ"}),el("div",{class:"care-actions"},link("Nhật ký & trạng thái","./customer-service-v1/status.html"),link("Kho tri thức AI","./customer-service-v1/knowledge.html"),link("Báo cáo chất lượng","./customer-service-v1/operations.html"))),el("section",{class:"workspace-card publish-panel"},el("h3",{text:"Xuất bản tự động Facebook"}),el("p",{class:"hint",text:"Preview cô lập: không gửi bài thật. Lịch và hàng đợi Production không bị tác động."})));
+ replaceNodes(target,el("header",{id:"care-heading",class:"workspace-heading care-heading"},el("h2",{text:"Chăm sóc KH AI"}),link("Mở Trung tâm nghiệp vụ AI",RELEASE_PREVIEW?"./flexible-qa.html":"./customer-service-v1/operations.html",true)),el("section",{class:"workspace-card",id:"automation-control"},el("h3",{text:"Điều khiển phản hồi mô phỏng"}),status,metrics,switches),el("section",{class:"workspace-card"},el("h3",{text:"Công cụ nghiệp vụ"}),el("div",{class:"care-actions"},link("Nhật ký & trạng thái",RELEASE_PREVIEW?"./flexible-qa.html":"./customer-service-v1/status.html"),link("Kho tri thức AI",RELEASE_PREVIEW?"./flexible-qa.html#integrated-knowledge":"./customer-service-v1/knowledge.html"),link("Báo cáo chất lượng",RELEASE_PREVIEW?"./flexible-qa.html":"./customer-service-v1/operations.html"))),el("section",{class:"workspace-card publish-panel"},el("h3",{text:"Xuất bản tự động Facebook"}),el("p",{class:"hint",text:"Preview cô lập: không gửi bài thật. Lịch và hàng đợi Production không bị tác động."})));
  async function load(){try{const data=await api("status",{},CARE_STATUS_FN_URL);if(!status.isConnected||state.view!=="care")return;if(data.simulation_only!==true||data.live_dispatch_integrated!==false||data.controls?.live_enabled!==false)throw Error("Không xác minh được môi trường cô lập.");const c=data.controls;status.textContent="Mô phỏng · Không gửi tin thật";switches.replaceChildren(...[["simulation_master","Công tắc tổng"],["messenger","Tin nhắn Messenger"],["comment","Bình luận Facebook"]].map(([k,label])=>{const on=c[k]===true;return el("div",{class:"workspace-row"},el("strong",{text:label}),el("button",{class:"btn premium-switch "+(on?"btn-state-on":"btn-state-off"),type:"button",disabled:!data.owner||busy,"aria-label":label+" "+(on?"đang bật":"đang tắt"),"aria-pressed":String(on),text:on?"BẬT":"TẮT",onclick:async()=>{if(busy||!data.owner)return;busy=true;try{await api("controls_save",{master:k==="simulation_master"?!on:c.simulation_master,messenger:k==="messenger"?!on:c.messenger,comment:k==="comment"?!on:c.comment,fallback:c.allow_fallback,revision:c.revision,confirm:true},CARE_STATUS_FN_URL);}catch(e){status.textContent=e.message;return;}finally{busy=false;}await load();}}));}));metrics.replaceChildren(...[["Trạng thái AI",c.simulation_master?"BẬT":"TẮT"],["Messenger",c.messenger?"BẬT":"TẮT"],["Bình luận",c.comment?"BẬT":"TẮT"],["FAQ hiệu lực",data.knowledge?.effective??"—"]].map(([l,n])=>el("div",{class:"workspace-metric"},el("small",{text:l}),el("strong",{text:String(n)}))));}catch(e){if(status.isConnected)status.textContent=e.message;}}
  void load();
 }
@@ -889,9 +903,8 @@ function renderDetail() {
     renderDraftEditor(item),
     policyPanel(el,item),
     renderActions(item, c.level, str(c.data?.notes)),
-    role()==="owner"&&LIVE_ORIGIN&&item.status==="approved"?metricoolHandoff({el,item,assets:mediaAssets(item),callStatus:()=>api("status",{content_id:item.id},LIVE_PUBLISH_URL),claim:handoffId=>api("claim_metricool_handoff",{id:item.id,handoff_id:handoffId,expected_updated_at:item.updated_at,confirm:true},LIVE_PUBLISH_URL),sign:asset=>mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path}),origin:new URL(CONFIG.supabaseUrl).origin}):null,
-    role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:(a,p)=>api(a,p,LIVE_PUBLISH_URL),onRefresh:()=>{invalidateReads();void refresh();}}):null,
-    role()==="owner"&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:LIVE_ORIGIN,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
+    role()==="owner"&&LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?livePublishing({el,item,call:publishCall,onRefresh:()=>{invalidateReads();void refresh();}}):null,
+    role()==="owner"&&!LIVE_ORIGIN&&["approved","scheduled","published"].includes(item.status)?schedulePanel({el,item,live:LIVE_ORIGIN,call:(action,payload)=>api(action,payload,CARE_FN_URL),preflightCall: ["https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","http://127.0.0.1:4173"].includes(location.origin)?(action,payload)=>api(action,payload,PUBLISH_PREFLIGHT_URL):null}):null,
     role()==="owner"?lifecyclePanel({el,item,call:(action,payload)=>api(action,payload,CARE_FN_URL),onChanged:async(updated,label)=>{mergeItem(updated);toast(label+" thành công.");await refresh();}}):null));
 }
 
@@ -955,9 +968,7 @@ function renderActions(item, level, warningText = "") {
     const ownerOverride=canOwnerOverride();
     const ackBox=level==="WARNING"?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
     const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
-    const autoBox=LIVE_ORIGIN&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&item.scheduled_at?el("input",{type:"checkbox",id:"auto-queue-v45"}):null;
-    if(autoBox)autoBox.checked=false;
-    const autoRow=autoBox?el("label",{class:"ack",for:"auto-queue-v45"},autoBox," Gửi trực tiếp qua Meta App cũ (không khuyến nghị). Mặc định chỉ duyệt để chuyển qua Metricool; không chọn đồng thời hai kênh."):null;
+    const internalQueue=LIVE_ORIGIN&&schedulerMode==="internal"&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&!!item.scheduled_at;
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
@@ -970,22 +981,21 @@ function renderActions(item, level, warningText = "") {
     };
     note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
     if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
-    if(autoBox)autoBox.addEventListener("change",()=>{confirmBox.hidden=true;approve.textContent=autoBox.checked?"Duyệt & đặt lịch":"Chỉ duyệt";});
-    if(autoBox)approve.textContent="Chỉ duyệt";
+    if(internalQueue)approve.textContent="Duyệt & đặt lịch";
     const ask = (decision) => {
       update();
       if (decision === "approve" ? approve.disabled : reject.disabled) return;
       error.hidden = true;
-      const queue=decision==="approve"&&autoBox?.checked===true;
-      const label = queue?"Xác nhận duyệt và đưa bài này vào hàng đợi đặt lịch Facebook thật? Không gửi lại nếu Meta chưa xác nhận.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
+      const queue=decision==="approve"&&internalQueue;
+      const label = queue?"Xác nhận duyệt và đưa bài vào hàng đợi nội bộ? Chỉ đăng khi đến giờ.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
       const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
       const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
       yes.addEventListener("click", async () => {
         yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
         try {
-          const res = queue?await api("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true},LIVE_PUBLISH_URL):ownerOverride ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,decision,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
+          const res = queue?await publishCall("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true}):ownerOverride ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,decision,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
           if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận được giao dịch hàng đợi. Tải lại trạng thái, không gửi lại.");
-          toast(queue?"Đã duyệt và đưa vào hàng đợi Meta cũ. Chưa xác nhận lịch.":decision === "approve" ? "Đã duyệt nội dung — Owner có thể chuyển sang Metricool. Chưa có lịch đăng." : "Đã từ chối bài.");
+          toast(queue?"Đã duyệt và vào hàng đợi nội bộ. Chưa đăng.":decision === "approve" ? "Đã duyệt nội dung. Chưa có lịch đăng." : "Đã từ chối bài.");
           mergeItem(res.item);
           await refresh();
         } catch (err) {
@@ -1001,7 +1011,7 @@ function renderActions(item, level, warningText = "") {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    appendNodes(box,ackRow, autoRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    appendNodes(box,ackRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
@@ -1037,8 +1047,8 @@ function renderActions(item, level, warningText = "") {
 
   const why = item.status === "pending_approval"
     ? "Bài đang chờ người duyệt. Tài khoản của bạn không có quyền duyệt."
-    : item.status === "approved" ? "Bài đã duyệt nội bộ. Chưa có xác nhận đã hẹn giờ trên Facebook. Hãy đối soát lịch Meta."
-    : item.status === "scheduled" ? "Trạng thái nội bộ: Đã hẹn giờ. Cần đối soát Meta." : item.status === "published" ? "Trạng thái nội bộ: Đã đăng. Cần đối soát Meta."
+    : item.status === "approved" ? "Bài đã duyệt nội dung. Kiểm tra trạng thái hàng đợi đăng tự động."
+    : item.status === "scheduled" ? "Lịch từ xa cũ: cần đối soát, không tạo lịch mới hoặc đăng lại." : item.status === "published" ? "Trạng thái nội bộ: Đã đăng. Kiểm tra bằng chứng bài trên Facebook."
     : "Không có thao tác nào cho bài này với quyền hiện tại.";
   box.append(el("p", { class: "hint", text: why }));
   return box;

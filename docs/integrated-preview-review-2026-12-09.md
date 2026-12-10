@@ -1,0 +1,6 @@
+# Preview #22 integrated review – 2026-12-09
+- Public source snapshots obtained on the authorized Preview project: 9 pending topics, 6 new proposals, prior QR version retained but held on hash change. No live knowledge rows changed. Source hashes do not establish policy validity.
+- Owner-only same-origin review endpoint requires current source hash, exact curated text, current active Owner, isolated preview lock, explicit selection/confirmation and date. No auto-approval. No model calls, messages, production writes.
+- Source correction: account-product uses https://tpb.vn/quy-dinh-su-dung and no longer duplicates Shopname. Shopname historic source is not proof of current offer; reviewer must verify current conditions.
+- Agent queue upgrade labels verified Preview RBO separately from live roster; keeps live assignment BLOCKED. Old run history unchanged. Rollback replaces only the inspection function.
+- Still required: exact-SHA CI and hosted smoke, live source monitor mapping reconciliation, real independent conversation QA, remaining staff authentication, SLA WARM/SERVICE actual workflow, brand/content and security approvals, owner signoff. Do not release on aggregate or self-test evidence alone.

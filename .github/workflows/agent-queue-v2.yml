@@ -1,0 +1,45 @@
+name: Agent queue V2 isolated PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'backend-candidates/agent-queue-v2/**'
+      - 'supabase/functions/fanpage-agent-queue-v2-preview/**'
+      - 'tests/agent-queue-v2.local.sql'
+      - 'flexible-qa.js'
+      - '.github/workflows/agent-queue-v2.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: queue_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d queue_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - name: Check actual Edge TypeScript
+        run: deno check --no-config supabase/functions/fanpage-agent-queue-v2-preview/index.ts
+      - name: Actual isolated SQL lifecycle and rollback
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp backend-candidates/agent-queue-v2/preview.review.sql "$PG_CONTAINER:/tmp/queue.sql"
+          docker cp backend-candidates/agent-queue-v2/preview.rollback.sql "$PG_CONTAINER:/tmp/rollback.sql"
+          docker cp backend-candidates/agent-queue-v2/preview.rbo-evidence.review.sql "$PG_CONTAINER:/tmp/queue-rbo.sql"
+          docker cp backend-candidates/agent-queue-v2/preview.rbo-evidence.rollback.sql "$PG_CONTAINER:/tmp/queue-rbo-rollback.sql"
+          docker cp tests/agent-queue-v2.local.sql "$PG_CONTAINER:/tmp/test.sql"
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d queue_fixture -f /tmp/test.sql

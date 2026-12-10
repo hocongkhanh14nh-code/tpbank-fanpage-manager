@@ -53,6 +53,8 @@ def handle(route):
         return ok({})
     if url.endswith("/fanpage-owner-v36") and a == "owner_permissions":
         return ok({"owner_override": True, "manage_reviewers": True})
+    if url.endswith("/fanpage-publish-live-v45") and a == "status":
+        return ok({"settings":{"auto_enabled":False,"last_tick":None},"items":[],"unqueued":[]})
     if url.endswith("/meta-connect"):
         if a == "status":
             return ok({"api_version":"meta-connect v1","config":{"app_id":"1563133192319503","graph_version":"v26.0","redirect_uri":SB+"/functions/v1/meta-connect/callback","deauthorize_url":"x","data_deletion_url":"y","server_secret_configured":S["secret"],"login_mode":"facebook_login","scopes":["pages_show_list","pages_read_engagement","pages_manage_posts"]},"accounts":S["accounts"],"pending_selection":S["pending"],"can_manage":True})
@@ -127,6 +129,7 @@ with sync_playwright() as p:
         tokens_leak = [c for c in S["calls"] if "access_token" in json.dumps(c[2])]
         ls = page.evaluate("JSON.stringify(Object.keys(localStorage))")
         check(f"[{vp_name}] Không gửi/lưu token Meta ở trình duyệt", not tokens_leak and "meta" not in ls.lower(), ls)
+        check(f"[{vp_name}] Scheduler chỉ đọc trạng thái trong luồng kết nối Facebook", all(c[1]=="status" for c in S["calls"] if c[0]=="fanpage-publish-live-v45"))
         check(f"[{vp_name}] Không lỗi JavaScript, CSP hoặc tải tài nguyên", not errors, "; ".join(errors[:6]))
         ctx.close()
     b.close()

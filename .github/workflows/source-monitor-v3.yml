@@ -1,0 +1,35 @@
+name: Preview source monitor v3 isolated PostgreSQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend-candidates/source-monitor-v3/**'
+      - '.github/workflows/source-monitor-v3.yml'
+permissions:
+  contents: read
+jobs:
+  postgres-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: source_monitor_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d source_monitor_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run disposable PostgreSQL fixture (no network service or real records)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/source-monitor
+          docker cp backend-candidates/source-monitor-v3/. "$PG_CONTAINER:/tmp/source-monitor/"
+          docker exec -w /tmp/source-monitor "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d source_monitor_fixture -f source-monitor-preview.fixture.sql

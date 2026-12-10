@@ -34,7 +34,7 @@ export async function continuedInbound(d,e,page,expected,hash){
 export function handoffReason(text){
  const c=classify(text);
  if(c==='urgent')return 'urgent_support_review';
- if(c==='lead')return 'rbo_consent_required';
+ if(c==='lead')return 'branch_staff_support';
  if(c==='restricted'||c==='personalized')return 'financial_policy_review';
  if(c==='sensitive'||c==='injection')return 'privacy_or_security_review';
  return 'no_approved_public_answer';
