@@ -1,3 +1,4 @@
+import {makeBranchLibraryPanel} from './branch-library.mjs';
 import {allowedOrigin,isProduction,endpoint,renderEnvironment} from './environment.mjs';
 import {CONFIG} from '../config.js';
 import {getSession,requireSession,clearSession,login} from './preview-auth.mjs';
@@ -14,14 +15,20 @@ const dateVN=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',ye
 const notice=(s)=>{$('notice').textContent=s;};
 function select(id,items,label,placeholder){const e=$(id);e.replaceChildren();if(placeholder){const o=node('option',placeholder);o.value='';e.append(o);}for(const item of items){const o=node('option',label(item));o.value=typeof item==='string'?item:item.id;e.append(o);}}
 function btn(label,fn,secondary=false){const b=node('button',label,secondary?'secondary':undefined);b.type='button';b.addEventListener('click',fn);return b;}
-function showSession(){const signed=!!getSession();$('login-panel').hidden=signed;$('session-actions').hidden=!signed;$('workspace').hidden=!signed||!state;if(!signed){state=null;owner=false;for(const id of ['metrics','doc-list','policy-list','lead-list','report','proposals','evidence-results','source-checks','meta-proof','meta-results','acceptance-results','batch-prep-results','research-queue','feedback-summary','policy-lookup-results','meta-batch-result'])$(id).replaceChildren();$('policy-text').value='';$('policy-scope').value='';$('file').value='';resetOcr();notice('Đăng nhập để sử dụng trung tâm nghiệp vụ.');}}
+const branchLibrary=isProduction()?makeBranchLibraryPanel({
+ node,production:true,token:()=>getSession()?.access_token,
+ epoch:()=>getSession()?.access_token,
+ onExpired:()=>{clearSession();showSession();}
+}):null;
+if(branchLibrary){branchLibrary.box.hidden=true;$('docs').prepend(branchLibrary.box);}
+function showSession(){const signed=!!getSession();$('login-panel').hidden=signed;$('session-actions').hidden=!signed;$('workspace').hidden=!signed||!state;if(!signed){if(branchLibrary){branchLibrary.clear();branchLibrary.box.hidden=true;}state=null;owner=false;for(const id of ['metrics','doc-list','policy-list','lead-list','report','proposals','evidence-results','source-checks','meta-proof','meta-results','acceptance-results','batch-prep-results','research-queue','feedback-summary','policy-lookup-results','meta-batch-result'])$(id).replaceChildren();$('policy-text').value='';$('policy-scope').value='';$('file').value='';resetOcr();notice('Đăng nhập để sử dụng trung tâm nghiệp vụ.');}}
 async function api(action,extra={}){const s=requireSession();const r=await fetch(CONFIG.supabaseUrl+'/functions/v1/'+endpoint('operations'),{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify({action,...extra}),cache:'no-store',signal:AbortSignal.timeout(45000)});if(r.status===401){clearSession();state=null;showSession();}const d=await r.json();if(!r.ok)throw Error(d.error||'HTTP '+r.status);if(d.sent!==false)throw Error('Không xác nhận được chế độ an toàn.');return d;}
 async function run(fn){if(busy)return;busy=true;const v=++epoch;notice('Đang xử lý...');try{await fn(v);}catch(e){if(v===epoch)notice(e instanceof Error?e.message:'Không xử lý được.');}finally{busy=false;showSession();}}
 async function refresh(){const d=await api('overview');if(!getSession())return;if(d.live_send!==false||d.external_calls!==0)throw Error('Preview chưa xác nhận được chốt an toàn.');state=d;owner=d.owner===true;draw();syncOfficial();notice('Đã đọc dữ liệu thực tế.');}
 function mutate(action,payload,question){return run(async()=>{if(!owner)throw Error('Chỉ Owner được thực hiện.');if(!confirm(question)){notice('Đã hủy thao tác.');return;}await api(action,{...payload,confirm:true});await refresh();notice('Đã lưu thay đổi trên Preview.');});}
 const record=(title,description)=>{const a=node('article','','record');a.append(node('h3',title),node('p',description,'meta'));return a;};
 function empty(id,rows,msg){$(id).replaceChildren();if(!rows.length)$(id).append(node('p',msg,'hint'));}
-function draw(){showSession();$('workspace').hidden=false;for(const id of ['upload-panel','policy-create','report-refresh','meta-test','batch-prep'])$(id).hidden=!owner||(id==='meta-test'&&isProduction());
+function draw(){showSession();if(branchLibrary){branchLibrary.box.hidden=!owner;if(!owner)branchLibrary.clear();}$('workspace').hidden=false;for(const id of ['upload-panel','policy-create','report-refresh','meta-test','batch-prep'])$(id).hidden=!owner||(id==='meta-test'&&isProduction());
  const d=state;$('file').accept=ocrEnabled()?'.docx,.xlsx,.pdf,.txt,.csv,.png,.jpg,.jpeg,.webp':'.docx,.xlsx,.pdf,.txt,.csv';const metrics=[['Tri thức công khai',d.approvedPublicKnowledge],['Tài liệu',d.docs.length],['Chính sách chờ duyệt',d.policies.filter(p=>p.status==='pending').length],['Đề xuất cải tiến',d.proposals.filter(p=>p.status==='pending').length]];
  $('metrics').replaceChildren(...metrics.map(([label,val])=>{const a=node('article');a.append(node('strong',String(val)),node('span',label,'meta'));return a;}));
  empty('doc-list',d.docs,'Chưa có tài liệu được nhập.');

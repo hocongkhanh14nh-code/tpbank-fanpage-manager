@@ -11,5 +11,5 @@ const data=(m)=>({data:[{messages:{data:m,paging:{next:'older'}}}]});
 const hash=async id=>id==='bot-mid'?h:'b'.repeat(64);
 test('only consecutive bot-confirmed response',async()=>assert.equal(await continuedInbound(data([a,b]),e,'123',h,hash),true));
 for(const pair of [[a,{...b,id:'human-mid'}],[{...a,id:'other'},b],[a,{...b,from:{id:'789'}}],[b,a],[a],[a,{...b,created_time:new Date(now+1000).toISOString()}]])test('block incorrect conversation '+JSON.stringify(pair),async()=>assert.equal(await continuedInbound(data(pair),e,'123',h,hash),false));
-test('bounded triage',()=>{assert.equal(handoffReason('tôi muốn đăng ký'), 'rbo_consent_required');assert.equal(handoffReason('lãi suất vay'), 'financial_policy_review');assert.equal(handoffReason('tôi bị mất tiền'), 'urgent_support_review');});
+test('bounded triage',()=>{assert.equal(handoffReason('tôi muốn đăng ký'), 'branch_staff_support');assert.equal(handoffReason('lãi suất vay'), 'financial_policy_review');assert.equal(handoffReason('tôi bị mất tiền'), 'urgent_support_review');});
 test('receipt available only from confirmed send',async()=>{const s=await sendOnce({version:'v26.0',page:'123',event:e,answer:rec.answer,token:'fixture',fetcher:async()=>new Response(JSON.stringify({message_id:'bot-mid'}))});assert.equal(s.messageId,'bot-mid');});

@@ -9,6 +9,11 @@ async function digest(bytes:Uint8Array<ArrayBuffer>){
 class KnowledgeError extends Error {
  constructor(public code:string){super(code);}
 }
+export function sourceFailureReason(error:unknown){
+ if(error instanceof KnowledgeError)return error.code.toLowerCase();
+ if(error instanceof Error&&["SOURCE_REFERENCE_LIMIT","SOURCE_TREE_LIMIT","SOURCE_REFERENCE_EMPTY"].includes(error.message))return error.message.toLowerCase();
+ return "source_unavailable";
+}
 function safeOfficialUrl(value:string,base?:string){
  let u:URL;try{u=new URL(value,base);}catch{throw new KnowledgeError("SOURCE_REDIRECT_INVALID");}
  if(u.protocol!=="https:"||!["tpb.vn","www.tpb.vn"].includes(u.hostname)||u.username||u.password||u.port)throw new KnowledgeError("SOURCE_REDIRECT_BLOCKED");

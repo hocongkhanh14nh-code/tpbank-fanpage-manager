@@ -108,7 +108,8 @@ export async function sourceEvidenceDetails(k,fetcher=fetch){
 export async function sourceEvidence(k,fetcher=fetch){const {exact,existence}=await sourceEvidenceDetails(k,fetcher);return {exact,existence};}
 export async function sourceProofDetails(k,fetcher=fetch){return (await sourceEvidenceDetails(k,fetcher)).reason;}
 export async function sourceProof(k,fetcher=fetch){return (await sourceEvidence(k,fetcher))?.exact===true;}
-export async function contextProof({version,page,appId,e,token,fetcher=fetch,priorHash=null,hashOutbound=null}){
+/** @param {{version:string,page:string,appId:string,e:any,token:string,fetcher?:typeof fetch,priorHash?:string|null,hashOutbound?:((id:string)=>Promise<string>)|null,includePostText?:boolean}} options */
+export async function contextProof({version,page,appId,e,token,fetcher=fetch,priorHash=null,hashOutbound=null,includePostText=false}){
  try{
   if(!ID.test(page)||!ID.test(appId)||!/^v\d+\.\d+$/.test(version))return {ok:false,reason:'meta_invalid_context_config'};
   const get=async(path,params)=>{
@@ -128,8 +129,10 @@ export async function contextProof({version,page,appId,e,token,fetcher=fetch,pri
    if(messages.paging?.next)return {ok:false,reason:'meta_messenger_older_history_unverified'};
    return {ok:false,reason:'meta_messenger_history_unverified'};}
   if(e.channel==='comment'&&e.post?.startsWith(page+'_')&&e.parent===e.post&&COMMENT_ID.test(e.target)&&COMMENT_ID.test(e.post)){
-   const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:'id,from{id}'})]);
-   const ok=unansweredComment(comment,e,post,page);return {ok,reason:ok?'context_verified':'meta_comment_context_unverified'};
+   const [comment,post]=await Promise.all([get(e.target,{fields:'id,from{id},message,parent{id},is_hidden,comments.limit(1){id}'}),get(e.post,{fields:includePostText?'id,from{id},message':'id,from{id}'})]);
+   const ok=unansweredComment(comment,e,post,page);
+   if(ok&&includePostText&&typeof post.message==='string'&&post.message.length<=1000)return {ok,reason:'context_verified',postText:post.message};
+   return {ok,reason:ok?'context_verified':'meta_comment_context_unverified'};
   }
   return {ok:false,reason:'meta_event_context_invalid'};
  }catch{return {ok:false,reason:'meta_context_read_failed'};}
