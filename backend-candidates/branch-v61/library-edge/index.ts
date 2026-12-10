@@ -1,105 +1,44 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-import {parse} from "npm:parse5@7.3.0";
-import {sources,sourceMatches} from "./source-catalog.mjs";
-import {sourceFingerprint} from "./source-fingerprint-v4.mjs";
+import {sources} from "./source-catalog.mjs";
+import {snapshot} from "./source-snapshot.ts";
 import {safeText} from "./operations-policy.mjs";
 import {routeBranchQuery} from "./branch-router.mjs";
-import {pageGeometry} from "./pdf-layout.mjs";
-import {ORIGIN,PROJECT,uuid,validRequest,ownerAllowed,officialUrl,documentCategory,projectReferenceTree,referenceStatus,sameDocument} from "./policy.mjs";
+import {pdfText} from "./pdf-text.ts";
+import {ORIGIN,PROJECT,uuid,validRequest,ownerAllowed,officialUrl,documentCategory,referenceStatus,sameDocument} from "./policy.mjs";
 const url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
 let db:ReturnType<typeof postgres>|undefined;
 const enc=new TextEncoder();
-async function digest(bytes:Uint8Array){return [...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(x=>x.toString(16).padStart(2,"0")).join("");}
-class KnowledgeError extends Error {
- constructor(public code:string){super(code);}
-}
-function safeOfficialUrl(value:string,base?:string){
- let u:URL;try{u=new URL(value,base);}catch{throw new KnowledgeError("SOURCE_REDIRECT_INVALID");}
- if(u.protocol!=="https:"||!["tpb.vn","www.tpb.vn"].includes(u.hostname)||u.username||u.password||u.port)throw new KnowledgeError("SOURCE_REDIRECT_BLOCKED");
- return u.href;
-}
-async function snapshot(source:string){
- if(!sources.some(s=>s.url===source))throw new KnowledgeError("SOURCE_NOT_ALLOWED");
- let current=safeOfficialUrl(source),r:Response|undefined;
- const signal=AbortSignal.timeout(12000);
- try{
-  for(let hop=0;hop<=4;hop++){
-   r=await fetch(current,{redirect:"manual",signal,headers:{Accept:"text/html","Accept-Language":"vi-VN,vi;q=0.9"}});
-   if(![301,302,303,307,308].includes(r.status))break;
-   const target=r.headers.get("location");await r.body?.cancel().catch(()=>{});
-   if(!target||hop===4)throw new KnowledgeError("SOURCE_REDIRECT_LIMIT");
-   current=safeOfficialUrl(target,current);
-  }
- }catch(e){if(e instanceof KnowledgeError)throw e;throw new KnowledgeError(signal.aborted?"SOURCE_TIMEOUT":"SOURCE_NETWORK");}
- if(r?.status!==200)throw new KnowledgeError("SOURCE_HTTP_"+(r?.status??0));
- if(!r.body||!(r.headers.get("content-type")||"").toLowerCase().includes("text/html"))throw new KnowledgeError("SOURCE_CONTENT_TYPE");
- const reader=r.body.getReader();let n=0;const chunks:Uint8Array[]=[];
- try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>2_000_000)throw new KnowledgeError("SOURCE_TOO_LARGE");chunks.push(value);}}catch(e){if(e instanceof KnowledgeError)throw e;throw new KnowledgeError(signal.aborted?"SOURCE_TIMEOUT":"SOURCE_READ_FAILED");}finally{await reader.cancel().catch(()=>{});}
- const bytes=new Uint8Array(n);let pos=0;for(const c of chunks){bytes.set(c,pos);pos+=c.length;}
- if(n===0)throw new KnowledgeError("SOURCE_EMPTY");
- // Validate expected product evidence; do not hash a generic home, CAPTCHA, or error page.
- let proof;try{proof=await sourceFingerprint(bytes);}catch{throw new KnowledgeError("SOURCE_INVALID_UTF8");}
- if(!sourceMatches(source,proof.text.normalize("NFC")))throw new KnowledgeError("SOURCE_PRODUCT_NOT_FOUND");
- const content=projectReferenceTree(parse(proof.text));
- if(new TextEncoder().encode(content).length>200000||!sourceMatches(source,content))throw new KnowledgeError("SOURCE_REFERENCE_UNVERIFIED");
- // Raw digest retained separately. Projection is only reference text; no product policy or dispatch permission.
- return {content,contentHash:await digest(new TextEncoder().encode(content)),rawHash:proof.rawHash,finalUrl:current,checkedAt:new Date().toISOString()};
-}
-
-async function pdfText(b64:string,withLayout=false){
- if(typeof b64!=="string"||b64.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))throw Error("INVALID");
- let bytes:Uint8Array;try{bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));}catch{throw Error("INVALID");}
- if(bytes.byteLength>2097152||new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")throw Error("INVALID");
- const original=await digest(bytes);
- let pdf;try{
- const {getDocumentProxy,extractText}=await import("npm:unpdf@1.6.2");
- pdf=await getDocumentProxy(bytes,{isEvalSupported:false,disableFontFace:true,useSystemFonts:false,useWorkerFetch:false,stopAtErrors:true,maxImageSize:1000000});
- if(pdf.numPages<1||pdf.numPages>30)throw Error("LIMIT");
- const result=await extractText(pdf,{mergePages:false});
- if(!Array.isArray(result.text)||result.text.some(x=>typeof x!=="string"||!x.trim()))throw Error("EXTRACTION");
- const content=result.text.map((x,i)=>"[Trang "+(i+1)+"]\n"+x).join("\n\n");
- const pages=[];
- if(withLayout){
-  if(pdf.numPages>10)throw Error("LIMIT");
-  for(let i=1;i<=pdf.numPages;i++){
-   const page=await pdf.getPage(i);
-   try{const text=await page.getTextContent();pages.push(pageGeometry(text.items,page.getViewport({scale:1}),i));}finally{page.cleanup();}
-  }
-  if(JSON.stringify(pages).length>900000)throw Error("LIMIT");
- }
- return {content,original,pages};
- }finally{if(pdf)await pdf.destroy().catch(()=>{});}
-}
-
+async function digest(bytes:Uint8Array){return [...new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(bytes)))].map(x=>x.toString(16).padStart(2,"0")).join("");}
+type SourceClaim = {topic:string; claim_day:string; claimed_at:string};
 async function readBody(req:Request){const reader=req.body?.getReader();if(!reader)throw Error("INVALID");const parts:Uint8Array[]=[];let n=0;try{while(true){const {value,done}=await reader.read();if(done)break;n+=value.byteLength;if(n>3_000_000)throw Error("LIMIT");parts.push(value);}}finally{await reader.cancel().catch(()=>{});}const bytes=new Uint8Array(n);let pos=0;for(const c of parts){bytes.set(c,pos);pos+=c.length;}return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}
-Deno.serve(async(req)=>{
- const origin=req.headers.get("origin")||"",headers={"Access-Control-Allow-Origin":origin===ORIGIN?ORIGIN:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin","Content-Type":"application/json"};
- const reply=(status:number,d:Record<string,unknown>)=>new Response(JSON.stringify({...d,scope:"branch_library_preview",sent:false,liveWrites:0,providerCalls:0}),{status,headers});
- if(origin!==ORIGIN)return reply(403,{error:"Chỉ Preview #22."});if(req.method==="OPTIONS")return new Response(null,{status:204,headers});if(req.method!=="POST")return reply(405,{error:"POST only"});
- if(url!==PROJECT||!dbUrl||!key)return reply(503,{error:"Môi trường khóa."});
- const auth=req.headers.get("authorization")||"";if(auth.length>8200||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))return reply(401,{error:"Cần đăng nhập Owner."});
- try{
-  const r=await fetch(url+"/auth/v1/user",{headers:{apikey:key,Authorization:auth},redirect:"error",signal:AbortSignal.timeout(7500)});if(!r.ok)return reply(401,{error:"Phiên hết hạn."});
-  const u=await r.json();if(!uuid(u?.id)||!u.email_confirmed_at||u.is_anonymous===true||(u.banned_until&&Date.parse(u.banned_until)>Date.now()))return reply(401,{error:"Phiên hết hạn."});
-  const b=await readBody(req);if(!validRequest(b))return reply(400,{error:"Yêu cầu hoặc tài liệu chưa hợp lệ."});
-  db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});const sql=db;
-  const authorized=async(tx:any,write=false)=>{
-   const [m]=await tx`select role,is_active from fanpage.members where user_id=${u.id}::uuid for share`;
-   const [c]=write?await tx`select * from fanpage_care_v52_preview.controls where id for update`:await tx`select * from fanpage_care_v52_preview.controls where id for share`;
-   if(!ownerAllowed(m,c))throw Error("FORBIDDEN");return c;
-  };
-  await sql.begin(tx=>authorized(tx));
-  if(b.action==="sync"){
-   const claims=await sql.begin(async tx=>{const c=await authorized(tx,true);if(!c.learning||!c.verify_online)return [];return await tx`select topic,claim_day::text,claimed_at from fanpage_care_v52_preview.branch_claim_sources()`;});
+function getDatabase(){
+ if(!dbUrl)throw Error("FORBIDDEN");
+ return db??=postgres(dbUrl,{ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
+}
+async function authorizeScheduledSync(tx:postgres.TransactionSql){
+ const [c]=await tx`select simulation_master,live_enabled,learning,verify_online from fanpage_care_v52_preview.controls where id for update`;
+ if(c?.simulation_master!==true||c.live_enabled!==false)throw Error("FORBIDDEN");
+ return c;
+}
+const schedulerSecret=Deno.env.get("FANPAGE_BRANCH_SYNC_SECRET")||"";
+async function schedulerAuthenticated(header:string|null){
+ if(!/^[a-f0-9]{64}$/.test(schedulerSecret)||!header||!/^[a-f0-9]{64}$/.test(header))return false;
+ const actual=await digest(enc.encode(header));
+ const expected=await digest(enc.encode(schedulerSecret));
+ let mismatch=0;
+ for(let i=0;i<expected.length;i++)mismatch|=actual.charCodeAt(i)^expected.charCodeAt(i);
+ return mismatch===0;
+}
+async function syncSources(sql:postgres.Sql,authorized:(tx:postgres.TransactionSql)=>Promise<postgres.Row>){
+   const claims=await sql.begin(async (tx):Promise<SourceClaim[]>=>{const c=await authorized(tx);if(!c.learning||!c.verify_online)return [];return await tx<SourceClaim[]>`select topic,claim_day::text,claimed_at::text from fanpage_care_v52_preview.branch_claim_sources()`;});
    const results=await Promise.allSettled(claims.map(x=>{const s=sources.find(z=>z.id===x.topic);if(!s)throw Error("SOURCE");return snapshot(s.url);}));
    const count=await sql.begin(async tx=>{
-    const c=await authorized(tx,true);if(!c.learning||!c.verify_online)throw Error("FORBIDDEN");let verified=0;
+    const c=await authorized(tx);if(!c.learning||!c.verify_online)throw Error("FORBIDDEN");let verified=0;
     for(let i=0;i<claims.length;i++){
      const a=claims[i],result=results[i],s=sources.find(z=>z.id===a.topic)!;
-     const [attempt]=await tx`select started_at,state from fanpage_care_v52_preview.branch_source_attempts where day_vn=${a.claim_day}::date and topic=${a.topic} for update`;
-     if(!attempt||attempt.state!=="requested"||new Date(attempt.started_at).getTime()!==new Date(a.claimed_at).getTime())continue;
+     const [attempt]=await tx`select started_at::text,state from fanpage_care_v52_preview.branch_source_attempts where day_vn=${a.claim_day}::date and topic=${a.topic} for update`;
+     if(!attempt||attempt.state!=="requested"||attempt.started_at!==a.claimed_at)continue;
      const [later]=await tx`select 1 from fanpage_care_v52_preview.branch_source_attempts where topic=${a.topic} and started_at>${a.claimed_at}::timestamptz limit 1`;
      if(later){await tx`update fanpage_care_v52_preview.branch_source_attempts set state='unavailable',finished_at=clock_timestamp(),reason='superseded' where day_vn=${a.claim_day}::date and topic=${a.topic}`;continue;}
      if(result.status!=="fulfilled"){await tx`update fanpage_care_v52_preview.branch_source_attempts set state='unavailable',finished_at=clock_timestamp(),reason='source_unavailable' where day_vn=${a.claim_day}::date and topic=${a.topic}`;await tx`update fanpage_care_v52_preview.branch_source_versions set held=true where topic=${a.topic} and current`;continue;}
@@ -115,7 +54,33 @@ Deno.serve(async(req)=>{
      }
      await tx`update fanpage_care_v52_preview.branch_source_attempts set state='verified',finished_at=clock_timestamp(),transport_hash=${x.rawHash},content_hash=${x.contentHash},reason=null where day_vn=${a.claim_day}::date and topic=${a.topic}`;verified++;
     }return verified;
-   });return reply(200,{attempted:claims.length,verified:count,approvalRequired:false});
+   });return {attempted:claims.length,verified:count,approvalRequired:false};
+}
+Deno.serve(async(req)=>{
+ const origin=req.headers.get("origin")||"",headers={"Access-Control-Allow-Origin":origin===ORIGIN?ORIGIN:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin","Content-Type":"application/json"};
+ const reply=(status:number,d:Record<string,unknown>)=>new Response(JSON.stringify({...d,scope:"branch_library_preview",sent:false,liveWrites:0,providerCalls:0}),{status,headers});
+ if(new URL(req.url).pathname.endsWith("/scheduled-sync")){
+  if(req.method!=="POST")return reply(405,{error:"POST only"});
+  if(origin||url!==PROJECT||!await schedulerAuthenticated(req.headers.get("x-branch-sync-secret")))return reply(403,{error:"Không đủ quyền."});
+  try{return reply(200,await syncSources(getDatabase(),authorizeScheduledSync));}
+  catch{return reply(503,{error:"Chưa hoàn tất đồng bộ."});}
+ }
+ if(origin!==ORIGIN)return reply(403,{error:"Chỉ Preview #22."});if(req.method==="OPTIONS")return new Response(null,{status:204,headers});if(req.method!=="POST")return reply(405,{error:"POST only"});
+ if(url!==PROJECT||!dbUrl||!key)return reply(503,{error:"Môi trường khóa."});
+ const auth=req.headers.get("authorization")||"";if(auth.length>8200||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth))return reply(401,{error:"Cần đăng nhập Owner."});
+ try{
+  const r=await fetch(url+"/auth/v1/user",{headers:{apikey:key,Authorization:auth},redirect:"error",signal:AbortSignal.timeout(7500)});if(!r.ok)return reply(401,{error:"Phiên hết hạn."});
+  const u=await r.json();if(!uuid(u?.id)||!u.email_confirmed_at||u.is_anonymous===true||(u.banned_until&&Date.parse(u.banned_until)>Date.now()))return reply(401,{error:"Phiên hết hạn."});
+  const b=await readBody(req);if(!validRequest(b))return reply(400,{error:"Yêu cầu hoặc tài liệu chưa hợp lệ."});
+  const sql=getDatabase();
+  const authorized=async(tx:postgres.TransactionSql,write=false)=>{
+   const [m]=await tx`select role,is_active from fanpage.members where user_id=${u.id}::uuid for share`;
+   const [c]=write?await tx`select * from fanpage_care_v52_preview.controls where id for update`:await tx`select * from fanpage_care_v52_preview.controls where id for share`;
+   if(!ownerAllowed(m,c))throw Error("FORBIDDEN");return c;
+  };
+  await sql.begin(tx=>authorized(tx));
+  if(b.action==="sync"){
+   return reply(200,await syncSources(sql,tx=>authorized(tx,true)));
   }
   if(b.action==="list")return reply(200,await sql.begin(async tx=>{
    await authorized(tx);

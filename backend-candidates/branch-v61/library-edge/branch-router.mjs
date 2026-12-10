@@ -1,7 +1,8 @@
-// Shared candidate router. Never sends a message or assigns a person. Only exact low-risk public topic requests can return a fresh source link.
+// Shared candidate router. Only low-risk public product queries can return a fresh source link.
 import {normalize,classify} from "./policy-core.mjs";
 import {referenceStatus,supportDecision} from "./policy.mjs";
 import {sources} from "./source-catalog.mjs";
+import {classifyV2} from "./intent-v2.mjs";
 const clean=v=>normalize(v).replace(/[?!.,:;]+/g," ").replace(/\s+/g," ").trim();
 const aliases={
  "account-product":["tai khoan thanh toan la gi","tpbank co tai khoan thanh toan khong","tim hieu tai khoan thanh toan tpbank"],
@@ -15,13 +16,18 @@ const aliases={
  "softpos-product":["softpos la gi","softpos tpbank la gi","tim hieu softpos"]
 };
 const titles={"account-product":"tài khoản thanh toán","account-shopname":"Shopname","auto-product":"vay mua ô tô","business-product":"vay kinh doanh","card-product":"thẻ tín dụng","deposit-product":"tiết kiệm","home-product":"vay mua nhà","qr-product":"QR Vạn năng","softpos-product":"SoftPOS"};
-export function routeBranchQuery(query,channel,rows,now=Date.now()){
+const topicByIntent={auto:"auto-product",business:"business-product",qr:"qr-product",deposit:"deposit-product"};
+export function routeBranchQuery(query,channel,rows,now=Date.now(),verifiedPostText=""){
  const hold=reason=>({...supportDecision(reason),answer:null,reference:null,customerDispatchAuthorized:false});
  if(!["messenger","comment"].includes(channel)||typeof query!=="string"||!query.trim()||query.length>200)return hold("invalid_query");
  const kind=classify(query),q=clean(query);
  if(kind!=="general"||/[\d@<>]|https?:|www\.|\b(?:phi|lai|mien phi|mien giam|han muc|bao nhieu|dieu kien|ky han|thu tuc|uu dai|khuyen mai|ho so)\b/i.test(q))return hold(kind==="general"?"policy_or_uncertain":kind);
  if(!Array.isArray(rows)||rows.length>9)return hold("invalid_reference_index");
- const matched=sources.filter(s=>clean(s.question)===q||(aliases[s.id]||[]).includes(q));
+ let matched=sources.filter(s=>clean(s.question)===q||(aliases[s.id]||[]).includes(q));
+ if(!matched.length){
+  const intent=classifyV2(query,channel==="comment"?verifiedPostText:"");
+  if(intent.intent==="product_information")matched=sources.filter(s=>s.id===topicByIntent[intent.product]);
+ }
  if(matched.length!==1)return hold("uncertain");
  const s=matched[0],items=rows.filter(r=>r.topic===s.id&&r.source_url===s.url&&referenceStatus(r,now)==="source_verified_reference");
  if(items.length!==1)return hold(items.length?"conflicting_sources":"source_unavailable");

@@ -113,7 +113,7 @@ test("readiness worklist uses actual aggregate shape without promoting to live t
  const c={live_rbo_prelim:0,preview_rbo_prelim:1,internal_queued:0,verified_published_all:4,old_scheduled:3,uncertain:0};
  const w=readinessWorklist(rows,c);
  assert.equal(w.knowledge[0].action,"VERIFY_MATCH");assert.equal(w.knowledge[1].action,"REVIEW_PUBLIC_SOURCE_VERSION");assert.equal(w.knowledge[2].action,"RESEARCH_OFFICIAL_SOURCE");
- assert.equal(w.tasks.length,14);assert.ok(w.tasks.every(t=>!t.execute));assert.equal(w.tasks.find(t=>t.agent==="sales").action,"CONFIGURE_ROSTER");assert.equal(w.tasks.find(t=>t.agent==="publisher").action,"RECONCILE_ONLY");assert.equal(w.releaseAllowed,false);assert.equal(w.assign,false);assert.equal(w.send,false);assert.equal(w.liveWrites,0);assert.equal(readinessWorklist(rows.slice(1),c),null);
+ assert.equal(w.tasks.length,14);assert.ok(w.tasks.every(t=>!t.execute));assert.equal(w.tasks.find(t=>t.agent==="sales").action,"VERIFY_GENERAL_SUPPORT_NO_ASSIGNMENT");assert.equal(w.tasks.find(t=>t.agent==="publisher").action,"RECONCILE_ONLY");assert.equal(w.releaseAllowed,false);assert.equal(w.assign,false);assert.equal(w.send,false);assert.equal(w.liveWrites,0);assert.equal(readinessWorklist(rows.slice(1),c),null);
 });
 test("Edge entry has a single intact read-only transaction and no duplicated response tail",()=>{
  const s=readFileSync(new URL("../supabase/functions/fanpage-agent-ops-qa-v1/index.ts",import.meta.url),"utf8");

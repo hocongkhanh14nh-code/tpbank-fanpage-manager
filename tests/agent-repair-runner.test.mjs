@@ -14,11 +14,25 @@ test("repair runner default read-only; applies minimal patch in disposable check
   const p=await prepareRepair({rootURL});assert.equal(p.status,"candidate");assert.equal(p.applied,false);assert.equal(await readFile(join(root,"sw.js"),"utf8"),original);
   const a=await prepareRepair({rootURL,apply:true});assert.equal(a.applied,true);assert.equal(a.autoMerge,false);
   assert.equal((await prepareRepair({rootURL})).status,"no_change");
-  await rm(join(root,"sw.js"));await symlink(join(root,"agent-runtime.mjs"),join(root,"sw.js"));
-  assert.equal((await prepareRepair({rootURL,apply:true})).status,"hold");
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
+test("repair runner refuses a linked manifest",async(t)=>{
+ const root=await mkdtemp(join(tmpdir(),"agent-repair-link-"));
+ const rootURL=pathToFileURL(root+"/");
+ try{
+  const target=join(root,"target.js");
+  await writeFile(target,"// fixture\n");
+  try{
+   await symlink(target,join(root,"sw.js"));
+  }catch(error){
+   if(error.code!=="EPERM"&&error.code!=="EACCES")throw error;
+   t.skip("This environment does not allow symlink creation");
+   return;
+  }
+  assert.equal((await prepareRepair({rootURL,apply:true})).status,"hold");
+ }finally{await rm(root,{recursive:true,force:true});}
+});
 test("manifest entry is not proof source exists; rollback restores exact original in disposable workspace",async()=>{
  const root=await mkdtemp(join(tmpdir(),"agent-rollback-"));const rootURL=pathToFileURL(root+"/");
  try{
