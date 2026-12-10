@@ -1,0 +1,72 @@
+name: AI Engineering safe repair draft
+on:
+  schedule:
+    - cron: '29 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-safe-shell-repair
+  cancel-in-progress: false
+jobs:
+  identify:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && vars.AGENT_SAFE_REPAIR_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          set -euo pipefail
+          node --test tests/agent-repair-runner.test.mjs
+          node scripts/agent-repair-runner.mjs > "$RUNNER_TEMP/repair-plan.json"
+          if node -e 'const p=require(process.argv[1]);process.exit(p.status==="candidate"?0:1)' "$RUNNER_TEMP/repair-plan.json"; then
+            echo 'candidate=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'candidate=false' >> "$GITHUB_OUTPUT"
+          fi
+  draft:
+    needs: identify
+    if: needs.identify.outputs.candidate == 'true' && github.ref == 'refs/heads/main' && vars.AGENT_SAFE_REPAIR_ENABLED == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: true
+      - name: Regenerate and independently verify the exact candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/agent-repair-runner.mjs --apply-candidate
+          test "$(git diff --name-only)" = "sw.js"
+          git diff --check
+          node --check sw.js
+          node --test tests/agent-repair-runner.test.mjs tests/agent-preview-store-repair.test.mjs
+          node scripts/agent-command-monitor.mjs --local
+      - name: Create a draft PR only; never push main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only)" = "sw.js"
+          branch="auto-repair/shell-${GITHUB_SHA:0:12}"
+          git check-ref-format "refs/heads/$branch"
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            echo "Candidate branch already exists; hold for review."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- sw.js
+          git commit -m 'Propose safe shell manifest repair'
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --draft --base main --head "$branch" --title 'AI Engineering: safe shell repair candidate' --body 'Only an allowlisted shell manifest patch. No auto-merge or Production. Owner approval of the exact release and independent CI are mandatory.'

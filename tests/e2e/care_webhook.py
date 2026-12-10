@@ -49,7 +49,8 @@ class Webhook(unittest.TestCase):
         self.assertEqual(writes()[-1]['channel'],'comment')
     def test_05_human_context_and_sensitive_no_send(self):
         n=len(writes());self.assertEqual(post(msg('905','m905','Xin chào'))[0],200)
-        self.assertEqual(count("reason='meta_messenger_history_unverified'"),1)
+        self.assertEqual(count("reason='meta_messenger_prior_page_reply_unverified'"),1)
+        self.assertEqual(len(writes()),n) # Human Page reply must prevent automatic send.
         self.assertEqual(post(msg('906','m906','OTP 123456'))[0],200)
         self.assertEqual(count("reason='privacy_or_security_review'"),1);self.assertEqual(len(writes()),n)
     def test_06_switch_and_fallback_disabled(self):
@@ -71,10 +72,37 @@ class Webhook(unittest.TestCase):
         self.assertEqual(count("state='uncertain'"),1)
         self.assertEqual(qa.sql(f"select enabled::text from {S}.faq_live_controls;"),'false')
         self.assertEqual(post(d)[0],200);self.assertEqual(len(writes()),n+1)
+    def test_09_branch_both_channels_and_stale_ref(self):
+        qa.sql((ROOT/'backend-candidates/branch-v61/library-production.review.sql').read_text())
+        qa.sql("""update fanpage_branch_care.controls set library_enabled=true,verify_online=true,messenger=true,comment=true;
+        update fanpage_care_v1.faq_live_controls set enabled=true,branch_reference_enabled=true;
+        insert into fanpage_branch_care.branch_source_versions(topic,version,source_url,final_url,content,content_hash,transport_hash,checked_at,fresh_until) values
+        ('qr-product',1,'https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang','https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang','[p]'||chr(10)||'QR Vạn năng - Trải nghiệm thanh toán đa nền tảng, đa quốc gia Siêu NHANH và chuyển tiền SIÊU TIỆN chỉ với 01 mã QR duy nhất.'||chr(10)||'[/p]'||chr(10)||'INTERNAL FIXTURE MUST NOT BE SENT',encode(sha256(convert_to('[p]'||chr(10)||'QR Vạn năng - Trải nghiệm thanh toán đa nền tảng, đa quốc gia Siêu NHANH và chuyển tiền SIÊU TIỆN chỉ với 01 mã QR duy nhất.'||chr(10)||'[/p]'||chr(10)||'INTERNAL FIXTURE MUST NOT BE SENT','UTF8')),'hex'),repeat('d',64),now()-interval '1 hour',now()+interval '1 hour'),
+        ('deposit-product',1,'https://tpb.vn/so-sanh-san-pham/tiet-kiem','https://tpb.vn/so-sanh-san-pham/tiet-kiem','PUBLIC FIXTURE MUST NOT BE COPIED',repeat('e',64),repeat('f',64),now()-interval '1 hour',now()+interval '1 hour');""")
+        n=len(writes())
+        self.assertEqual(post(msg('910','m910','Tìm hiểu tiết kiệm điện tử'))[0],200)
+        payload=comment('993','123_93','Mã này làm gì?')
+        self.assertEqual(post(payload)[0],200)
+        self.assertEqual(post(payload)[0],200)
+        self.assertEqual(len(writes()),n+2)
+        self.assertEqual(count("state='sent' and reason='branch_verified_public_reference'"),2)
+        self.assertIn('tpb.vn/so-sanh-san-pham/tiet-kiem',writes()[-2]['text'])
+        self.assertIn('tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang',writes()[-1]['text'])
+        self.assertIn('hỗ trợ thanh toán từ nhiều nền tảng và nhiều quốc gia qua một mã QR',writes()[-1]['text'])
+        self.assertNotIn('hình thức lĩnh lãi định kỳ',writes()[-2]['text'])
+        self.assertNotIn('FIXTURE',writes()[-1]['text']+writes()[-2]['text'])
+        self.assertEqual(post(comment('994','123_94','Mã này làm gì?'))[0],200)
+        self.assertEqual(count("reason='meta_comment_context_unverified'"),1)
+        qa.sql("update fanpage_branch_care.branch_source_versions set held=true where topic='deposit-product';")
+        self.assertEqual(post(msg('911','m911','Tìm hiểu tiết kiệm điện tử'))[0],200)
+        self.assertEqual(count("state='handoff' and reason='branch_staff_support'"),1)
+        self.assertEqual(len(writes()),n+2)
 if __name__=='__main__':
     qa.ENV=qa.status_env(os.environ['QA_SUPABASE_DIR']);seed()
     with tempfile.TemporaryDirectory(prefix='care-webhook-local-') as tmp:
-        dst=pathlib.Path(tmp);shutil.copytree(ROOT/'supabase/functions/fanpage-webhook-v38',dst,dirs_exist_ok=True)
+        dst=pathlib.Path(tmp)/'fanpage-webhook-v38'
+        shutil.copytree(ROOT/'supabase/functions/fanpage-webhook-v38',dst)
+        shutil.copytree(ROOT/'supabase/functions/_shared/branch-library',dst.parent/'_shared/branch-library')
         f=dst/'index.ts';s=f.read_text().replace('import "jsr:@supabase/functions-js/edge-runtime.d.ts";','').replace('ssl:"require"','ssl:false')
         s,n=re.subn(r'Deno\.serve\(', 'Deno.serve({hostname:"127.0.0.1",port:8810},',s,count=1);assert n==1;f.write_text(s)
         LOG=dst/'fake-writes.jsonl';LOG.write_text('')
@@ -95,8 +123,10 @@ globalThis.fetch=async(input,init={})=>{
  if(path.endsWith('/me'))return out({id:'123'});
  if(path.endsWith('/subscribed_apps'))return out({data:[{id:'456',subscribed_fields:['messages','feed']}]});
  if(path.endsWith('/conversations')){const sender=u.searchParams.get('user_id');const a=[{id:'m'+sender,from:{id:sender},created_time:new Date().toISOString()}];if(sender==='905')a.push({id:'human',from:{id:'123'},created_time:new Date(Date.now()-1000).toISOString()});return out({data:[{messages:{data:a}}]});}
- if(path.endsWith('/123_8'))return out({id:'123_8',from:{id:'123'}});
+ if(path.endsWith('/123_8'))return out({id:'123_8',from:{id:'123'},message:'Tìm hiểu QR Vạn năng'});
  if(path.endsWith('/123_91'))return out({id:'123_91',from:{id:'991'},message:'Xin chào',is_hidden:false,comments:{data:[]}});
+ if(path.endsWith('/123_93'))return out({id:'123_93',from:{id:'993'},message:'Mã này làm gì?',is_hidden:false,comments:{data:[]}});
+ if(path.endsWith('/123_94'))return out({id:'123_94',from:{id:'994'},message:'Mã này làm gì?',is_hidden:false,comments:{data:[{id:'existing-reply'}]}});
  throw Error('unexpected fake route');
 };
 await import('./index.ts');
@@ -105,7 +135,7 @@ await import('./index.ts');
         env.update(SUPABASE_DB_URL=qa.ENV['DB_URL'],META_APP_SECRET=SECRET,META_APP_ID='456')
         subprocess.run(['deno','cache',str(wrapper),str(f)],env=env,check=True)
         with open(dst/'edge.log','w') as log:
-            proc=subprocess.Popen(['deno','run','--cached-only','--no-check','--allow-env','--allow-read='+str(dst),'--allow-write='+str(LOG),'--allow-net=127.0.0.1:54322,127.0.0.1:8810',str(wrapper)],env=env,stdout=log,stderr=log)
+            proc=subprocess.Popen(['deno','run','--cached-only','--no-check','--allow-env','--allow-read='+str(dst.parent),'--allow-write='+str(LOG),'--allow-net=127.0.0.1:54322,127.0.0.1:8810',str(wrapper)],env=env,stdout=log,stderr=log)
             try:
                 for _ in range(60):
                     if proc.poll() is not None:raise RuntimeError('local webhook exited')

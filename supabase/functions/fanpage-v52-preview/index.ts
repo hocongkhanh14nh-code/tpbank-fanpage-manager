@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 import {MAX_FILE,MAX_BATCH,UUID,HASH,formatOf} from "./media-policy.js";
-const ORIGIN=new Set(["https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"]), BUCKET="fanpage-v52-preview-media";
+const ORIGIN=new Set(["https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"]), BUCKET="fanpage-v52-preview-media";
 const url=Deno.env.get("SUPABASE_URL")||"", dbUrl=Deno.env.get("SUPABASE_DB_URL")||"", service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
 const anon=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
 const ROLES=["owner","admin","editor","approver","analyst","lead_manager"],EDITORS=["owner","admin","editor"],MANAGERS=["owner","admin"];

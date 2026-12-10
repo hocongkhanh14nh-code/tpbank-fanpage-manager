@@ -5,9 +5,9 @@ const key=s=>normalize(s).replace(/[?!.,:;]+/g,' ').replace(/\s+/g,' ').trim();
 const aliases={
  'qr-product':['qr van nang la gi','qr van nang tpbank','tpbank co qr van nang khong','tim hieu qr van nang'],
  'softpos-product':['softpos la gi','softpos tpbank la gi','tpbank co softpos khong','tim hieu softpos'],
- 'auto-product':['tpbank co vay mua o to khong','tpbank co cho vay mua o to khong','tim hieu san pham vay mua o to'],
+ 'auto-product':['tpbank co vay mua o to khong','tpbank co cho vay mua o to khong','tim hieu san pham vay mua o to','toi can tu van vay mua o to','can tu van vay mua o to'],
  'home-product':['tpbank co vay mua nha khong','tpbank co cho vay mua nha khong','tim hieu san pham vay mua nha'],
- 'business-product':['tpbank co vay kinh doanh khong','tpbank co cho vay kinh doanh khong','tim hieu san pham vay kinh doanh'],
+ 'business-product':['tpbank co vay kinh doanh khong','tpbank co cho vay kinh doanh khong','tim hieu san pham vay kinh doanh','tpbank co cho vay kd ko','tpbank co vay kd ko','tpbank co cho vay kinh doanh ko'],
  'card-product':['tpbank co the tin dung khong','tpbank co the tin dung quoc te khong','tim hieu the tin dung tpbank'],
  'deposit-product':['tpbank co tiet kiem khong','tim hieu san pham tiet kiem tpbank']
 };
@@ -34,7 +34,7 @@ export async function continuedInbound(d,e,page,expected,hash){
 export function handoffReason(text){
  const c=classify(text);
  if(c==='urgent')return 'urgent_support_review';
- if(c==='lead')return 'rbo_consent_required';
+ if(c==='lead')return 'branch_staff_support';
  if(c==='restricted'||c==='personalized')return 'financial_policy_review';
  if(c==='sensitive'||c==='injection')return 'privacy_or_security_review';
  return 'no_approved_public_answer';

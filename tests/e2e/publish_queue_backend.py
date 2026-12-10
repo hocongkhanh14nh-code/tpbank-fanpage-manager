@@ -15,6 +15,7 @@ def seed():
     assert qa.sql("select count(*) from pg_namespace where nspname in ('fanpage','fanpage_publish_v45');")=='0'
     qa.sql((ROOT/'tests/e2e/publish_queue_schema.sql').read_text())
     qa.sql((ROOT/'supabase/migrations/20261208081500_metricool_handoff_guard.sql').read_text())
+    qa.sql((ROOT/'backend-candidates/internal-publishing-cutover/guard.review.sql').read_text())
     for role in ('owner','approver','unassigned'):
         email='qa-'+role+'@example.com';pw=secrets.token_urlsafe(24)
         c,u=qa.request(qa.API+'/auth/v1/admin/users',{'email':email,'password':pw,'email_confirm':True},{'Authorization':'Bearer '+qa.ENV['SERVICE_ROLE_KEY'],'apikey':qa.ENV['SERVICE_ROLE_KEY']})
@@ -30,8 +31,18 @@ def item(status='pending_approval',level='PASS',date="now()+interval '2 hours'")
     qa.sql(f"insert into fanpage.content_items(id,title,body,status,scheduled_at,media_assets,metadata,approved_by,approved_at) values('{id}','QA article','Synthetic text only','{status}',{date},'{media}'::jsonb,'{meta}'::jsonb,{approved});")
     if status=='approved':qa.sql(f"insert into fanpage.approval_events(content_id,action,reviewer_id,note) values('{id}','approved','{owner}','QA initial approval');")
     version=qa.sql(f"select to_char(updated_at at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') from fanpage.content_items where id='{id}';")
-    return dict(id=id,expected_updated_at=version,note='QA confirmation',acknowledge_override=True,confirm=True)
+    return dict(id=id,expected_updated_at=version,note='QA confirmation',acknowledge_override=True,confirm=True,expected_scheduler_mode='internal_v1')
 class Queue(unittest.TestCase):
+    def test_00_missing_guard_blocks_new_queue(self):
+        qa.sql("alter table fanpage.content_items disable trigger require_internal_reschedule;")
+        try:
+            d=item()
+            self.assertEqual(api('owner','status')['scheduler_mode'],'internal_blocked')
+            self.assertEqual(api('owner','approve_queue',409,**d)['code'],'CUTOVER_BLOCKED')
+            self.assertEqual(api('owner','set_enabled',409,enabled=True,confirm=True)['code'],'CUTOVER_BLOCKED')
+            self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'0')
+        finally:
+            qa.sql("alter table fanpage.content_items enable trigger require_internal_reschedule;")
     def test_01_future_approval_atomic_and_single_job(self):
         d=item();id=d['id'];r=api('owner','approve_queue',**d)
         self.assertEqual(r['job']['state'],'queued')
@@ -57,7 +68,8 @@ class Queue(unittest.TestCase):
         api('owner','approve_queue',409,**d)
         self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{id}';"),'pending_approval')
         api('owner','set_enabled',enabled=True,confirm=True)
-        old=item('approved',date="now()+interval '5 minutes'");api('owner','queue_approved',409,**old)
+        old=item('approved',date="now()-interval '5 minutes'");api('owner','queue_approved',409,**old)
+        soon=item('approved',date="now()+interval '5 minutes'");self.assertEqual(api('owner','queue_approved',**soon)['job']['state'],'queued')
         warn=item('approved','WARNING');api('owner','queue_approved',400,**{**warn,'acknowledge_override':False})
         self.assertEqual(qa.sql(f"select coalesce(sum(attempts),0) from {S}.jobs;"),'0')
     def test_04_two_distinct_posts_queue_independently(self):
@@ -72,17 +84,17 @@ class Queue(unittest.TestCase):
             api('owner','approve_queue',409,**d)
             self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
         self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id in ('{a['id']}','{b['id']}') and state='queued';"),'2')
-    def test_05_metricool_claim_locks_approved_snapshot_and_is_idempotent(self):
+    def test_05_legacy_handoff_closed_existing_handoff_stays_locked(self):
         post=item('approved')
         content_id=post['id']
         handoff_id=str(uuid.uuid4())
         claim={**post,'handoff_id':handoff_id}
         api('approver','claim_metricool_handoff',403,**claim)
-        api('owner','claim_metricool_handoff',409,**{**claim,'expected_updated_at':'2000-01-01T00:00:00Z'})
-        self.assertEqual(api('owner','claim_metricool_handoff',**claim)['handoff_id'],handoff_id)
-        self.assertEqual(api('owner','claim_metricool_handoff',**claim)['handoff_id'],handoff_id)
-        conflict=api('owner','claim_metricool_handoff',409,**{**claim,'handoff_id':str(uuid.uuid4())})
-        self.assertEqual(conflict['code'],'METRICOOL_HANDOFF_ACTIVE')
+        self.assertEqual(api('owner','claim_metricool_handoff',409,**claim)['code'],'LEGACY_HANDOFF_CLOSED')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.metricool_handoffs where content_id='{content_id}';"),'0')
+        # Historical claim seeded only in disposable QA, never through the retired API.
+        qa.sql(f"insert into {S}.metricool_handoffs(id,content_id,approval_id,claimed_by) select '{handoff_id}',content_id,id,reviewer_id from fanpage.approval_events where content_id='{content_id}' and action='approved';")
+        self.assertEqual(api('owner','claim_metricool_handoff',409,**claim)['code'],'LEGACY_HANDOFF_CLOSED')
         self.assertEqual(api('owner','queue_approved',409,**post)['code'],'METRICOOL_HANDOFF_ACTIVE')
         current=api('owner','status',content_id=content_id)
         self.assertEqual(current['unqueued'],[])
@@ -93,7 +105,7 @@ class Queue(unittest.TestCase):
         exception when check_violation then
           if sqlerrm <> 'METRICOOL_HANDOFF_ACTIVE' then raise; end if;
         end $$;""")
-    def test_06_only_one_channel_can_claim_an_approved_post(self):
+    def test_06_only_internal_channel_can_claim_an_approved_post(self):
         post=item('approved')
         content_id=post['id']
         def request(action,extra):
@@ -102,11 +114,55 @@ class Queue(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             metricool=pool.submit(request,'claim_metricool_handoff',{'handoff_id':str(uuid.uuid4())})
             meta=pool.submit(request,'queue_approved',{})
-            self.assertEqual(sorted([metricool.result(),meta.result()]),[200,409])
+            self.assertEqual([metricool.result(),meta.result()],[409,200])
         self.assertEqual(qa.sql(f"""select
             (select count(*) from {S}.jobs where content_id='{content_id}')+
             (select count(*) from {S}.metricool_handoffs where content_id='{content_id}' and released_at is null);
         """),'1')
+    def test_07_mode_required_no_partial_write(self):
+        d=item()
+        self.assertEqual(api('owner','status')['scheduler_mode'],'internal_v1')
+        missing={k:v for k,v in d.items() if k!='expected_scheduler_mode'}
+        api('owner','approve_queue',400,**missing)
+        api('owner','approve_queue',400,**{**d,'expected_scheduler_mode':'legacy'})
+        self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{d['id']}';"),'pending_approval')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'0')
+    def test_08_reschedule_transaction_preserves_job_identity(self):
+        d=item('approved')
+        at=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=3)).isoformat()
+        first=api('owner','reschedule_queue',**{**d,'scheduled_at':at})
+        self.assertEqual(first['job']['state'],'queued')
+        self.assertEqual(first['job']['reason'],'INTERNAL_QUEUE')
+        api('owner','reschedule_queue',409,**{**d,'scheduled_at':at})
+        new_version=qa.sql(f"""select to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') from fanpage.content_items where id='{d['id']}';""")
+        later=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=4)).isoformat()
+        second=api('owner','reschedule_queue',**{**d,'expected_updated_at':new_version,'scheduled_at':later})
+        self.assertEqual(first['job']['id'],second['job']['id'])
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs j join fanpage.content_items i on i.id=j.content_id where i.id='{d['id']}' and j.snapshot={S}.snapshot(i);"),'1')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}' and attempts=0 and next_check_at=(select scheduled_at from fanpage.content_items where id='{d['id']}');"),'1')
+    def test_09_legacy_direct_reschedule_rejected_draft_edit_allowed(self):
+        post=item('approved')
+        id=post['id']
+        qa.sql(f"""do $$ begin
+          update fanpage.content_items set scheduled_at=scheduled_at+interval '1 day' where id='{id}';
+          set constraints all immediate;
+          raise exception 'Expected internal reschedule lock';
+        exception when check_violation then
+          if sqlerrm <> 'INTERNAL_RESCHEDULE_REQUIRED' then raise; end if;
+        end $$;""")
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{id}';"),'0')
+        draft=item('draft')
+        qa.sql(f"update fanpage.content_items set scheduled_at=scheduled_at+interval '1 day' where id='{draft['id']}';")
+        self.assertEqual(qa.sql(f"select status from fanpage.content_items where id='{draft['id']}';"),'draft')
+    def test_10_simultaneous_approvals_only_one_job(self):
+        d=item()
+        def request():
+            return qa.request(EDGE,{'action':'approve_queue',**d},{'Origin':ORIGIN,'Authorization':'Bearer '+TOKENS['owner'],'apikey':qa.ENV['ANON_KEY']})[0]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(request);b=pool.submit(request)
+            self.assertEqual(sorted([a.result(),b.result()]),[200,409])
+        self.assertEqual(qa.sql(f"select count(*) from {S}.jobs where content_id='{d['id']}';"),'1')
 if __name__=='__main__':
     qa.ENV=qa.status_env(os.environ['QA_SUPABASE_DIR']);seed()
     with tempfile.TemporaryDirectory(prefix='publish-queue-local-') as tmp:

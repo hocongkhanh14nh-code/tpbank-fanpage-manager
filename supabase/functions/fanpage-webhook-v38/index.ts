@@ -5,6 +5,7 @@ import {classify} from "./policy.js";
 import {eligibleFaq,switches,sourceEvidenceDetails,contextProof} from "./live-faq.mjs";
 import {fallbackAllowed,chooseReply} from "./safe-fallback.mjs";
 import {priorBot,handoffReason} from "./followup.mjs";
+import {routeBranchExplanation,branchInputAllowed} from "../_shared/branch-library/branch-router.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
 const secret=Deno.env.get("META_APP_SECRET")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
 let db:any;
@@ -94,6 +95,11 @@ async function dispatch(a:any,e:any,r:any){
 
 // Live FAQ is a separate, explicitly restricted mode; no customer text is stored or sent to a model.
 async function liveRows(tx:any){return tx`SELECT id,version,question,answer,source_url,source_hash,status,category,visibility,approved_by,scope,valid_from,valid_until FROM fanpage_care_v1.knowledge WHERE visibility='public' AND status='approved' AND valid_from<=now() AND valid_until>now() AND scope->>'conditions_verified'='true' AND scope->>'general'='true' ORDER BY id LIMIT 201`;}
+async function branchChannelEnabled(tx:any, controls:any, channel:string) {
+ if(controls.branch_reference_enabled!==true)return false;
+ const [config]=await tx`select library_enabled,verify_online,messenger,comment from fanpage_branch_care.controls where id for share`;
+ return config?.library_enabled===true&&config.verify_online===true&&config[channel]===true;
+}
 async function liveReserve(a:any,e:any,permit:boolean){
  const page=String(a.external_page_id),key=await hmacHex(secret,"receipt-v38:"+page+":"+e.key),actor=await hmacHex(secret,"faq-live-actor:"+page+":"+e.channel+":"+e.sender);
  return sql().begin(async(tx:any)=>{
@@ -109,17 +115,18 @@ async function liveReserve(a:any,e:any,permit:boolean){
   const inserted=await tx`INSERT INTO fanpage_preview_v37.webhook_receipts(event_key,channel,category,outcome) VALUES(${key},${e.channel},'faq','handoff') ON CONFLICT(event_key) DO NOTHING RETURNING event_key`;
   if(!inserted.length)return {managed:true};
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
+  const branch=!k&&branchInputAllowed(e.text,e.channel)&&await branchChannelEnabled(tx,c,e.channel);
   const fallback=v1.allow_fallback===true&&fallbackAllowed(e);
   const [previous]=await tx`select state,generation,outbound_hash,updated_at from fanpage_care_v1.faq_live_dispatches where actor_hash=${actor} order by created_at desc,event_key limit 1`;
   const priorHash=e.channel==="messenger"&&c.contextual_followup===true?priorBot(previous,c.generation):null;
   let state="handoff",reason=handoffReason(e.text);
-  if(k||fallback){
+  if(k||branch||fallback){
    const [n]=await tx`select count(*) filter(where created_at>=now()-interval '1 hour')::int hourly,count(*)::int daily,count(*) filter(where actor_hash=${actor})::int per_actor from fanpage_care_v1.faq_live_dispatches where state in ('reserved','sent','failed','uncertain') and created_at>=now()-interval '24 hours'`;
    if(!permit||n.hourly>=20||n.daily>=100||n.per_actor>=(priorHash?3:1)){state="rate_limited";reason="bounded_live_faq_rate";}
-   else{state="reserved";reason=k?"awaiting_live_proof":"awaiting_fallback_proof";}
+   else{state="reserved";reason=k?"awaiting_live_proof":branch?"awaiting_branch_reference":"awaiting_fallback_proof";}
   }
   await tx`insert into fanpage_care_v1.faq_live_dispatches(event_key,actor_hash,channel,knowledge_id,state,reason,generation,legacy_revision) values(${key},${actor},${e.channel},${k?.id??null}::uuid,${state},${reason},${c.generation},${legacy.revision})`;
-  return {managed:true,job:state==="reserved"?{key,knowledge:k,generation:c.generation,revision:legacy.revision,priorHash,actor}:null};
+  return {managed:true,job:state==="reserved"?{key,knowledge:k,branch,generation:c.generation,revision:legacy.revision,priorHash,actor}:null};
  });
 }
 function sameApprovedFaq(current:any, expected:any){
@@ -144,9 +151,10 @@ async function liveDispatch(a:any,e:any,job:any){
   if(!current||String(current.external_page_id)!==page||!scopeReady(current.granted_scopes,e.channel)){await finish("handoff","meta_scope_unverified");return;}
   const k=eligibleFaq(e,await liveRows(tx),Date.now(),c.public_query_variants===true);
   if(job.knowledge?!sameApprovedFaq(k,job.knowledge):!!k){await finish("handoff","approval_changed");return;}
-  const reply=chooseReply({event:e,knowledge:k,verifiedSource:proofSource?.exact===true,verifiedExistence:proofSource?.existence===true,allowFallback:v1.allow_fallback===true});
-  if(!reply){await finish("handoff",k?(proofSource?.reason??"source_unverified_or_changed"):handoffReason(e.text));return;}
-  if(reply.mode==="fallback"){
+  let reply:{mode:string;answer:string;reason?:string}|null=job.branch?null:chooseReply({event:e,knowledge:k,verifiedSource:proofSource?.exact===true,verifiedExistence:proofSource?.existence===true,allowFallback:v1.allow_fallback===true});
+  if(job.branch&&!await branchChannelEnabled(tx,c,e.channel)){await finish("handoff","branch_reference_disabled");return;}
+  if(!job.branch&&!reply){await finish("handoff",k?(proofSource?.reason??"source_unverified_or_changed"):handoffReason(e.text));return;}
+  if(reply?.mode==="fallback"){
    const [priorFallback]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} and created_at>now()-interval '24 hours' and (reason in ('fallback_source_unverified','fallback_no_approved_answer','awaiting_fallback_proof') or state='uncertain') limit 1`;
    if(priorFallback){await finish("handoff","fallback_already_attempted");return;}
   }
@@ -155,16 +163,24 @@ async function liveDispatch(a:any,e:any,job:any){
   const appId=Deno.env.get("META_APP_ID")||"1563133192319503";
   const [newer]=await tx`select 1 from fanpage_care_v1.faq_live_dispatches n join fanpage_care_v1.faq_live_dispatches j on j.event_key=${job.key} where n.actor_hash=${job.actor} and n.created_at>j.created_at limit 1`;if(newer){await finish("handoff","newer_event_received");return;}
   if(job.priorHash){const [previous]=await tx`select state,generation,outbound_hash,updated_at from fanpage_care_v1.faq_live_dispatches where actor_hash=${job.actor} and event_key<>${job.key} order by created_at desc,event_key limit 1`;if(c.contextual_followup!==true||priorBot(previous,c.generation)!==job.priorHash){await finish("handoff","conversation_changed");return;}}
-  const proof=await contextProof({version,page,appId,e,token:tok,priorHash:job.priorHash,hashOutbound:(id:string)=>hmacHex(secret,"faq-live-outbound:"+page+":"+id)});
+  const proof=await contextProof({version,page,appId,e,token:tok,priorHash:job.priorHash,includePostText:job.branch===true,hashOutbound:(id:string)=>hmacHex(secret,"faq-live-outbound:"+page+":"+id)});
   if(!proof.ok){await finish("handoff",proof.reason);return;}
+  if(job.branch){
+   const rows=await tx`select id,topic,version,source_url,final_url,content_hash,transport_hash,checked_at,fresh_until,current,held,
+    case when content_hash=encode(sha256(convert_to(content,'UTF8')),'hex') then content else null end as content
+    from fanpage_branch_care.branch_source_versions where current order by topic limit 10 for share`;
+   const decision=routeBranchExplanation(e.text,e.channel,rows,Date.now(),proof.postText??"");
+   if(decision.route==="official_reference"&&decision.answer)reply={mode:"reference",reason:"branch_verified_public_reference",answer:"Trợ lý TPBank Phú Quốc: "+decision.answer};
+  }
+  if(!reply){await finish("handoff","branch_staff_support");return;}
   // Re-check source approval under shared row lock and strict event freshness immediately before send.
   if(k){const [locked]=await tx`select * from fanpage_care_v1.knowledge where id=${k.id}::uuid for share`;
    const final=eligibleFaq(e,[locked].filter(Boolean),Date.now(),c.public_query_variants===true);
    if(!sameApprovedFaq(final,k)){await finish("handoff","approval_changed");return;}}
   if(!fresh(e.timestamp)||e.timestamp>Date.now()||reply.mode==="fallback"&&(v1.allow_fallback!==true||!fallbackAllowed(e))){await finish("handoff","approval_changed");return;}
   const sent=await sendOnce({version,page,event:e,answer:reply.answer,token:tok});
-  await finish(sent.state,sent.state==="sent"&&reply.mode!=="faq"?reply.reason:sent.reason,sent.code??null);
-  if(sent.state==="sent"&&e.channel==="messenger"&&sent.messageId){await tx`update fanpage_care_v1.faq_live_dispatches set outbound_hash=${await hmacHex(secret,"faq-live-outbound:"+page+":"+sent.messageId)} where event_key=${job.key} and state='sent'`;}
+  await finish(sent.state,sent.state==="sent"&&reply.mode!=="faq"?(reply.reason??sent.reason):sent.reason,sent.code??null);
+  if(sent.state==="sent"&&e.channel==="messenger"&&"messageId" in sent&&typeof sent.messageId==="string"){await tx`update fanpage_care_v1.faq_live_dispatches set outbound_hash=${await hmacHex(secret,"faq-live-outbound:"+page+":"+sent.messageId)} where event_key=${job.key} and state='sent'`;}
   if(sent.state!=="sent"){
    await tx`update fanpage_care_v1.faq_live_controls set enabled=false,generation=generation+1,updated_at=now(),stop_reason='meta_send_failed_or_uncertain' where id`;
    await tx`insert into fanpage_care_v1.audit(action,actor,reason_code) values('faq_live_circuit_breaker',null,'meta_send_failed_or_uncertain')`;

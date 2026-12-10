@@ -65,7 +65,7 @@ async function word(zip){
     if(el.localName==="t")pieces.push(el.textContent);
     else if(el.localName==="tab")pieces.push("\t");else if(el.localName==="br")pieces.push("\n");
    }
-   const t=pieces.join("").trim();if(t)lines.push(t);
+   const t=pieces.join("").trim();if(t){const loc=[];for(let n=para.parentNode;n&&n!==d;n=n.parentNode){if(n.namespaceURI!==W||!["tc","tr","tbl"].includes(n.localName))continue;const peers=Array.from(n.parentNode?.children||[]).filter(x=>x.namespaceURI===W&&x.localName===n.localName);let marker=n.localName+":"+(peers.indexOf(n)+1);if(n.localName==="tc"){const prop=own(n,W,"tcPr")[0];for(const key of ["gridSpan","vMerge"]){const child=prop&&own(prop,W,key)[0];if(child)marker+=" "+key+"="+(child.getAttributeNS(W,"val")||"continue");}}loc.unshift(marker);}lines.push((loc.length?"["+loc.join("/") +"] ":"")+t);}
   }
  }
  return finish(lines);
@@ -79,7 +79,7 @@ async function excel(zip){
   if(r.getAttribute("Type").endsWith("/worksheet"))byId.set(r.getAttribute("Id"),targetPath(r.getAttribute("Target")));
  }
  let shared=[];if(zip.entries.has("xl/sharedStrings.xml")){const d=await zip.read("xl/sharedStrings.xml");shared=all(d,S,"si").map(x=>textRuns(x,S));}
- const lines=[];let cellCount=0;
+ const lines=[];let cellCount=0;const formats=new Map(),xf=[];if(zip.entries.has("xl/styles.xml")){const st=await zip.read("xl/styles.xml");for(const n of all(st,S,"numFmt"))formats.set(n.getAttribute("numFmtId"),n.getAttribute("formatCode"));const cells=all(st,S,"cellXfs")[0];if(cells)for(const x of own(cells,S,"xf"))xf.push(x.getAttribute("numFmtId")||"0");}
  for(const sh of all(book,S,"sheet")){
   const name=sh.getAttribute("name")||"Sheet",state=sh.getAttribute("state")||"visible",path=byId.get(sh.getAttributeNS(R,"id"));
   if(!path||!/^xl\/worksheets\/[A-Za-z0-9_.-]+\.xml$/.test(path))bad("Không tìm thấy worksheet hợp lệ.");
@@ -95,10 +95,11 @@ async function excel(zip){
     else if(type==="b")val=value==="1"?"TRUE":value==="0"?"FALSE":value;
     else if(type==="e")val="[Lỗi ô: "+value+"]";
     if(formula)val=value?"[Giá trị lưu sẵn của công thức] "+val:"[Công thức chưa có giá trị lưu sẵn]";
-    if(val)cells.push(ref+": "+val);
+    if(val){const style=c.getAttribute("s")||"0",fmt=xf[Number(style)]||"0",code=formats.get(fmt);cells.push(ref+": "+val+(fmt!=="0"?" [numFmtId="+fmt+(code?" "+code:"")+"]":""));}
    }
    if(cells.length)lines.push(cells.join(" | "));
   }
+  for(const merge of all(d,S,"mergeCell"))lines.push("[Merged cells: "+merge.getAttribute("ref")+"]");
  }
  return finish(lines);
 }

@@ -1,17 +1,5 @@
-import {allowedOrigin,isProduction,endpoint,renderEnvironment} from './environment.mjs';
-import {CONFIG} from '../config.js';
-import {getSession,requireSession,clearSession,login} from './preview-auth.mjs';
-const $=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
-const products={merchant:'QR/POS và hộ kinh doanh',auto:'Ô tô',home:'Nhà ở',business:'Vốn kinh doanh',deposit:'Tiền gửi',card:'Thẻ',account:'Tài khoản',service:'Hỗ trợ dịch vụ'};
-let busy=false,authorized=false,lastPoll=0;
-function show(){const signed=!!getSession();if(!signed)authorized=false;$('login-panel').hidden=signed;$('queue-panel').hidden=!signed||!authorized;$('logout').hidden=!signed;if(!signed||!authorized)$('queue').replaceChildren();}
-async function api(action,extra={}){const s=requireSession(),r=await fetch(CONFIG.supabaseUrl+'/functions/v1/'+endpoint('operations'),{method:'POST',headers:{apikey:CONFIG.publishableKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify({action,...extra}),cache:'no-store',signal:AbortSignal.timeout(20000)});if(r.status===401)clearSession();if(r.status===403)authorized=false;const d=await r.json();if(!r.ok||d.preview_only!==true||d.sent!==false)throw Error(d.error||'Không xác nhận được quyền RBO.');return d;}
-async function run(fn){if(busy)return;busy=true;$('notice').textContent='Đang xử lý...';try{await fn();}catch(e){$('notice').textContent=e instanceof Error?e.message:'Không thực hiện được.';}finally{busy=false;show();}}
-async function refresh(){const d=await api('rbo_my_queue');lastPoll=Date.now();authorized=true;const q=$('queue');q.replaceChildren();for(const l of d.rows||[]){const a=node('article','');a.className='record';a.append(node('h3',(products[l.product]||l.product)+' · '+l.priority),node('p',l.state==='assigned'?'Chờ tiếp nhận':'Đang xử lý'));if(l.follow_up_at)a.append(node('p','Hẹn xử lý: '+new Date(l.follow_up_at).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})));const b=node('button',l.state==='assigned'?'Tiếp nhận công việc':'Đóng công việc Preview');b.type='button';b.addEventListener('click',()=>run(async()=>{if(!confirm(l.state==='assigned'?'Xác nhận tiếp nhận công việc được phân công?':'Đóng công việc Preview, không ghi nhận chuyển đổi?'))return;await api(l.state==='assigned'?'rbo_accept':'rbo_finish',{id:l.id,confirm:true});await refresh();}));a.append(b);q.append(a);}if(!d.rows?.length)q.append(node('p','Chưa có công việc đủ điều kiện.'));$('notice').textContent='RBO '+d.staff_code+' · '+d.rows.length+' công việc · '+d.rows.filter(l=>l.state==='assigned').length+' chờ tiếp nhận · '+d.rows.filter(l=>l.follow_up_at&&Date.parse(l.follow_up_at)<Date.now()).length+' quá hạn. Cập nhật '+new Date().toLocaleTimeString('vi-VN')+'.';}
-$('login').addEventListener('click',()=>run(async()=>{try{await login($('email').value.trim(),$('password').value,'rbo');await refresh();}finally{$('password').value='';}}));$('refresh').addEventListener('click',()=>run(refresh));$('logout').addEventListener('click',()=>{if(busy)return;clearSession();authorized=false;show();$('notice').textContent='Đã đăng xuất.';});window.addEventListener('pageshow',()=>show());show();if(getSession())run(refresh);else $('notice').textContent='Đăng nhập bằng tài khoản được Owner liên kết RBO.';
-
-// Foreground-only refresh; no background notification or customer content.
-setInterval(()=>{if(!document.hidden&&authorized&&getSession()&&!busy&&Date.now()-lastPoll>=60000)run(refresh);},60000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&authorized&&getSession()&&!busy&&Date.now()-lastPoll>=60000)run(refresh);});
-
-renderEnvironment();
+// Disable the obsolete sign-in page even if a browser still has its old HTML.
+document.getElementById("signin")?.remove();
+document.getElementById("work")?.remove();
+const notice = document.getElementById("notice");
+if (notice) notice.textContent = "Luồng xác minh và phân giao RBO đã ngừng.";

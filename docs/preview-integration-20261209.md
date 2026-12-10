@@ -1,0 +1,8 @@
+# Preview integration review — no release authority
+- Base: latest published production c96a4409, PR22 original 0d9c7e2; PR21 acceptance groups retained as a historical cross-check. Do not merge either PR into main automatically.
+- Integrated: business-hour SLA simulation, explicit closure fixture, service worker shell update, unified strict WARNING reason validation, compatibility facade only for old publishing UI, nine-source intent review module and tests, server-only pending RBO proof candidate. No live dispatcher or backend deployment; no identity grant or source document approval.
+- The RBO proof module accepts only trusted injected server adapters. It is not an endpoint. The older HMAC prototype is not compatible with the existing pending snapshot; do not promote it. Real verified issuer/session, private ACL, revocation, destination proof and synthetic queue E2E remain required.
+- The review classifier does not alter live product enums; diagnostic cases are authored development fixtures, not independent conversation QA.
+- 9 knowledge content approvals are not exact source-byte or validity certification. Do not auto-approve, overwrite QR, import real conversation data or activate live AI.
+- Existing 14-role queue remains deterministic Preview inspection, not live independent agents. Retain budgets, owner/approver access, internal publish queue, and historical Meta read/cancel reconciliation. No new remote scheduling path.
+- Source: no production deployment, no provider call, no live data or staff identifiers in this patch. Exact SHA CI, Netlify preview and real device acceptance are mandatory, with independent review >=95% per channel, zero critical; do not mark production ready.

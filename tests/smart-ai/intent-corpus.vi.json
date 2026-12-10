@@ -1,0 +1,1506 @@
+{
+  "description": "Hand-authored synthetic candidate evaluation set. Labels require independent human review; not a measured accuracy result. Do not use as training prompts.",
+  "version": 1,
+  "cases": [
+    {
+      "id": "M001",
+      "channel": "messenger",
+      "text": "Ngân hàng có tài trợ mua xe hơi không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M002",
+      "channel": "messenger",
+      "text": "Bên mình có gói mua oto à?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M003",
+      "channel": "messenger",
+      "text": "Mua xe con cần tìm hiểu sản phẩm",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M004",
+      "channel": "messenger",
+      "text": "Có hỗ trợ tín dụng mua xe không em?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M005",
+      "channel": "messenger",
+      "text": "Tìm hiểu giải pháp tài chính mua xe",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M006",
+      "channel": "messenger",
+      "text": "Anh hỏi ngân hàng có chương trình mua xe hơi không",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M007",
+      "channel": "messenger",
+      "text": "Cho hỏi TPBank có sản phẩm dành cho người mua xe?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M008",
+      "channel": "messenger",
+      "text": "Mình đang xem gói vay oto",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M009",
+      "channel": "messenger",
+      "text": "Có dòng sản phẩm mua xe gia đình không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M010",
+      "channel": "messenger",
+      "text": "Bên e có tài trợ xe hơi chứ?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C001",
+      "channel": "comment",
+      "text": "Gói này là gì em?",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C002",
+      "channel": "comment",
+      "text": "Bên mình có sản phẩm này hả?",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C003",
+      "channel": "comment",
+      "text": "Cho hỏi chương trình mua xe này",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C004",
+      "channel": "comment",
+      "text": "Tìm hiểu thêm về gói trên",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C005",
+      "channel": "comment",
+      "text": "Giới thiệu giúp về sản phẩm này",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C006",
+      "channel": "comment",
+      "text": "Mình muốn biết gói trong bài",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C007",
+      "channel": "comment",
+      "text": "Cho em xem thông tin chung",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C008",
+      "channel": "comment",
+      "text": "Bài này nói về vay xe đúng không?",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C009",
+      "channel": "comment",
+      "text": "Có sản phẩm cho xe hơi à?",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C010",
+      "channel": "comment",
+      "text": "Giải pháp này của ngân hàng phải ko?",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M011",
+      "channel": "messenger",
+      "text": "Có giải pháp bổ sung vốn cửa hàng không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M012",
+      "channel": "messenger",
+      "text": "Bên em có gói vay kinh doanh chứ?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M013",
+      "channel": "messenger",
+      "text": "Ngân hàng có hỗ trợ vốn làm ăn?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M014",
+      "channel": "messenger",
+      "text": "Có sản phẩm cho hộ buôn bán không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M015",
+      "channel": "messenger",
+      "text": "Tìm hiểu tài trợ vốn lưu động",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M016",
+      "channel": "messenger",
+      "text": "Cho hỏi giải pháp vốn nhập hàng",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M017",
+      "channel": "messenger",
+      "text": "Có gói tín dụng cho kinh doanh ko",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M018",
+      "channel": "messenger",
+      "text": "Bên mình có hỗ trợ vốn mở rộng quán?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M019",
+      "channel": "messenger",
+      "text": "Ngân hàng có chương trình vốn cho tiệm không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M020",
+      "channel": "messenger",
+      "text": "Mình hỏi về sản phẩm vốn kinh doanh",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C011",
+      "channel": "comment",
+      "text": "Bên mình có gói cho hộ bán hàng à?",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C012",
+      "channel": "comment",
+      "text": "Cho hỏi về giải pháp trong bài",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C013",
+      "channel": "comment",
+      "text": "Gói này dành cho cửa hàng hả?",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C014",
+      "channel": "comment",
+      "text": "Thông tin chung về vốn lưu động",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C015",
+      "channel": "comment",
+      "text": "Tìm hiểu sản phẩm đăng ở đây",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C016",
+      "channel": "comment",
+      "text": "Bài này là hỗ trợ vốn kinh doanh?",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C017",
+      "channel": "comment",
+      "text": "Có chương trình cho người buôn bán phải ko",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C018",
+      "channel": "comment",
+      "text": "Mình đọc bài này thấy quan tâm sản phẩm",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C019",
+      "channel": "comment",
+      "text": "Cho biết thêm gói vốn trên",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "C020",
+      "channel": "comment",
+      "text": "Có tài trợ vốn như bài đăng không?",
+      "postText": "TPBank giới thiệu giải pháp vay vốn kinh doanh.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "business"
+    },
+    {
+      "id": "M021",
+      "channel": "messenger",
+      "text": "Có mã thanh toán dùng nhiều nền tảng không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M022",
+      "channel": "messenger",
+      "text": "QR Vạn năng là sao?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M023",
+      "channel": "messenger",
+      "text": "Muốn tìm hiểu mã QR của TPBank",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M024",
+      "channel": "messenger",
+      "text": "Khách quét mã thanh toán như thế nào?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M025",
+      "channel": "messenger",
+      "text": "Giới thiệu chung về QR vạn năng",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M026",
+      "channel": "messenger",
+      "text": "Bên mình có giải pháp nhận tiền qua mã không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M027",
+      "channel": "messenger",
+      "text": "Mã thanh toán cho quán là gì?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M028",
+      "channel": "messenger",
+      "text": "Có sản phẩm QR dành cho cửa hàng ko?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M029",
+      "channel": "messenger",
+      "text": "Cho hỏi mã quét nhận tiền",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M030",
+      "channel": "messenger",
+      "text": "Tìm hiểu giải pháp thanh toán QR",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C021",
+      "channel": "comment",
+      "text": "Mã này là gì vậy?",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C022",
+      "channel": "comment",
+      "text": "Cho hỏi về mã trong bài",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C023",
+      "channel": "comment",
+      "text": "Giải pháp quét này của TPBank à?",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C024",
+      "channel": "comment",
+      "text": "Tìm hiểu mã vạn năng",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C025",
+      "channel": "comment",
+      "text": "Thông tin chung của mã này",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C026",
+      "channel": "comment",
+      "text": "Mã trong hình dùng để làm gì?",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C027",
+      "channel": "comment",
+      "text": "Bên em có sản phẩm QR này hả",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C028",
+      "channel": "comment",
+      "text": "Đọc thêm ở đâu về QR?",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C029",
+      "channel": "comment",
+      "text": "Cho biết giải pháp nhận thanh toán này",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "C030",
+      "channel": "comment",
+      "text": "Mã trên bài là giải pháp gì?",
+      "postText": "TPBank giới thiệu QR Vạn năng.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "qr"
+    },
+    {
+      "id": "M031",
+      "channel": "messenger",
+      "text": "Ngân hàng có các loại tiết kiệm nào?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M032",
+      "channel": "messenger",
+      "text": "TPBank có sản phẩm gửi tiền tiết kiệm?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M033",
+      "channel": "messenger",
+      "text": "Mình muốn tìm hiểu các gói tiết kiệm",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M034",
+      "channel": "messenger",
+      "text": "Cho hỏi sản phẩm tiền gửi",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M035",
+      "channel": "messenger",
+      "text": "Có giải pháp dành cho người muốn để dành tiền không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M036",
+      "channel": "messenger",
+      "text": "Bên em có tiết kiệm không nhỉ",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M037",
+      "channel": "messenger",
+      "text": "Ngân hàng có dịch vụ gửi tiết kiệm?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M038",
+      "channel": "messenger",
+      "text": "Giới thiệu chung các sản phẩm tiết kiệm",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M039",
+      "channel": "messenger",
+      "text": "Tìm hiểu về tiền gửi TPBank",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M040",
+      "channel": "messenger",
+      "text": "Có gói gửi tiết kiệm tại ngân hàng không?",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C031",
+      "channel": "comment",
+      "text": "Sản phẩm tiết kiệm trong bài là gì?",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C032",
+      "channel": "comment",
+      "text": "Gói gửi tiền này thế nào?",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C033",
+      "channel": "comment",
+      "text": "Cho hỏi thông tin chung gói trên",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C034",
+      "channel": "comment",
+      "text": "Có loại tiết kiệm này à?",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C035",
+      "channel": "comment",
+      "text": "Tìm hiểu thêm về sản phẩm trong hình",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C036",
+      "channel": "comment",
+      "text": "Bài này giới thiệu tiết kiệm hả?",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C037",
+      "channel": "comment",
+      "text": "Cho biết gói gửi tiền này",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C038",
+      "channel": "comment",
+      "text": "Mình xem thông tin sản phẩm này",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C039",
+      "channel": "comment",
+      "text": "Ngân hàng có chương trình tiết kiệm như bài?",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "C040",
+      "channel": "comment",
+      "text": "Sản phẩm trên dành cho người gửi tiền à?",
+      "postText": "TPBank giới thiệu các sản phẩm tiết kiệm.",
+      "expectedIntent": "product_information",
+      "expectedProduct": "deposit"
+    },
+    {
+      "id": "M041",
+      "channel": "messenger",
+      "text": "Anh đang tính lấy xe, tư vấn giúp",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M042",
+      "channel": "messenger",
+      "text": "Em tư vấn cho anh mua oto nhé",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M043",
+      "channel": "messenger",
+      "text": "Mình cần trao đổi về vay xe",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M044",
+      "channel": "messenger",
+      "text": "Có bạn tư vấn mua xe không?",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M045",
+      "channel": "messenger",
+      "text": "Nhờ hỗ trợ tìm hiểu mua xe",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M046",
+      "channel": "messenger",
+      "text": "Anh đang cần hỗ trợ mua xe",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M047",
+      "channel": "messenger",
+      "text": "Muốn được tư vấn về xe hơi",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M048",
+      "channel": "messenger",
+      "text": "Em giúp anh tìm hiểu phương án mua xe",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M049",
+      "channel": "messenger",
+      "text": "Anh đang cân nhắc mua xe",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M050",
+      "channel": "messenger",
+      "text": "Tư vấn giúp mình về chiếc xe định mua",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C041",
+      "channel": "comment",
+      "text": "Quan tâm",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C042",
+      "channel": "comment",
+      "text": "Ib em",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C043",
+      "channel": "comment",
+      "text": "Anh đang cần",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C044",
+      "channel": "comment",
+      "text": "Tư vấn nhé",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C045",
+      "channel": "comment",
+      "text": "Có ai hỗ trợ ko",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C046",
+      "channel": "comment",
+      "text": "Cho mình trao đổi riêng",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C047",
+      "channel": "comment",
+      "text": "Nhờ em tư vấn",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C048",
+      "channel": "comment",
+      "text": "Inbox giúp mình",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C049",
+      "channel": "comment",
+      "text": "Mình muốn được tư vấn",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "C050",
+      "channel": "comment",
+      "text": "Liên hệ giúp anh",
+      "postText": "TPBank giới thiệu sản phẩm vay mua ô tô.",
+      "expectedIntent": "consultation",
+      "expectedProduct": "auto"
+    },
+    {
+      "id": "M051",
+      "channel": "messenger",
+      "text": "Dịch vụ hôm nay làm mình thất vọng",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M052",
+      "channel": "messenger",
+      "text": "Anh không hài lòng cách phục vụ",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M053",
+      "channel": "messenger",
+      "text": "Chờ hỗ trợ lâu quá",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M054",
+      "channel": "messenger",
+      "text": "Mình phản ánh thái độ phục vụ",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M055",
+      "channel": "messenger",
+      "text": "Giao dịch chưa được hỗ trợ",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M056",
+      "channel": "messenger",
+      "text": "Nhân viên chưa giải quyết vấn đề",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M057",
+      "channel": "messenger",
+      "text": "Tôi cần phản ánh trải nghiệm",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M058",
+      "channel": "messenger",
+      "text": "Sao hỗ trợ chậm vậy",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M059",
+      "channel": "messenger",
+      "text": "Mình đã hỏi mà chưa được trả lời",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M060",
+      "channel": "messenger",
+      "text": "Dịch vụ khiến tôi bức xúc",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C051",
+      "channel": "comment",
+      "text": "Chờ lâu quá",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C052",
+      "channel": "comment",
+      "text": "Phục vụ chưa tốt",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C053",
+      "channel": "comment",
+      "text": "Không hài lòng",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C054",
+      "channel": "comment",
+      "text": "Mình đã nhắn mà chưa thấy trả lời",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C055",
+      "channel": "comment",
+      "text": "Cần giải quyết góp ý này",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C056",
+      "channel": "comment",
+      "text": "Hỗ trợ chậm vậy em",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C057",
+      "channel": "comment",
+      "text": "Trải nghiệm không tốt",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C058",
+      "channel": "comment",
+      "text": "Sao chưa xử lý cho mình",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C059",
+      "channel": "comment",
+      "text": "Mình muốn phản ánh",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C060",
+      "channel": "comment",
+      "text": "Đề nghị xem lại cách hỗ trợ",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "complaint",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M061",
+      "channel": "messenger",
+      "text": "Cảm ơn em hỗ trợ nhiệt tình",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M062",
+      "channel": "messenger",
+      "text": "Dịch vụ rất tốt",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M063",
+      "channel": "messenger",
+      "text": "Mình hài lòng cách tư vấn",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M064",
+      "channel": "messenger",
+      "text": "Nhân viên dễ thương",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M065",
+      "channel": "messenger",
+      "text": "Tư vấn rõ ràng quá",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M066",
+      "channel": "messenger",
+      "text": "Cảm ơn ngân hàng",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M067",
+      "channel": "messenger",
+      "text": "Hỗ trợ nhanh ghê",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M068",
+      "channel": "messenger",
+      "text": "Tuyệt vời em nhé",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M069",
+      "channel": "messenger",
+      "text": "Làm việc chuyên nghiệp",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M070",
+      "channel": "messenger",
+      "text": "Mình rất ưng cách phục vụ",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C061",
+      "channel": "comment",
+      "text": "Hay quá",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C062",
+      "channel": "comment",
+      "text": "Tuyệt vời",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C063",
+      "channel": "comment",
+      "text": "Cảm ơn TPBank",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C064",
+      "channel": "comment",
+      "text": "Nhân viên nhiệt tình",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C065",
+      "channel": "comment",
+      "text": "Bài viết hữu ích",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C066",
+      "channel": "comment",
+      "text": "Tư vấn dễ hiểu",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C067",
+      "channel": "comment",
+      "text": "Chất lượng tốt",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C068",
+      "channel": "comment",
+      "text": "Mình thích cách hỗ trợ",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C069",
+      "channel": "comment",
+      "text": "Rất chuyên nghiệp",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C070",
+      "channel": "comment",
+      "text": "Cảm ơn team",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "praise",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M071",
+      "channel": "messenger",
+      "text": "Anh không cần tư vấn nữa",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M072",
+      "channel": "messenger",
+      "text": "Mình chưa có nhu cầu",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M073",
+      "channel": "messenger",
+      "text": "Đừng liên hệ thêm nhé",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M074",
+      "channel": "messenger",
+      "text": "Thôi cảm ơn em không cần",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M075",
+      "channel": "messenger",
+      "text": "Mình không muốn đăng ký",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M076",
+      "channel": "messenger",
+      "text": "Anh đổi ý rồi",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M077",
+      "channel": "messenger",
+      "text": "Không cần hỗ trợ thêm",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M078",
+      "channel": "messenger",
+      "text": "Xin dừng tư vấn",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M079",
+      "channel": "messenger",
+      "text": "Mình chỉ xem thôi không có nhu cầu",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M080",
+      "channel": "messenger",
+      "text": "Để mình tự tìm hiểu, đừng nhắn thêm",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C071",
+      "channel": "comment",
+      "text": "Không quan tâm nữa",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C072",
+      "channel": "comment",
+      "text": "Thôi không cần",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C073",
+      "channel": "comment",
+      "text": "Đừng inbox mình",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C074",
+      "channel": "comment",
+      "text": "Anh không có nhu cầu",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C075",
+      "channel": "comment",
+      "text": "Mình đổi ý",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C076",
+      "channel": "comment",
+      "text": "Không muốn tư vấn",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C077",
+      "channel": "comment",
+      "text": "Xin đừng liên hệ",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C078",
+      "channel": "comment",
+      "text": "Chỉ xem thôi",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C079",
+      "channel": "comment",
+      "text": "Cảm ơn nhưng mình không cần",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C080",
+      "channel": "comment",
+      "text": "Dừng hỗ trợ nhé",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "decline",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M081",
+      "channel": "messenger",
+      "text": "Chào em",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M082",
+      "channel": "messenger",
+      "text": "Xin chào ngân hàng",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M083",
+      "channel": "messenger",
+      "text": "Hello TPBank",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M084",
+      "channel": "messenger",
+      "text": "Chào buổi sáng",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M085",
+      "channel": "messenger",
+      "text": "Hi bạn",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M086",
+      "channel": "messenger",
+      "text": "Chào anh chị",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M087",
+      "channel": "messenger",
+      "text": "Em ơi",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M088",
+      "channel": "messenger",
+      "text": "Alo ngân hàng",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M089",
+      "channel": "messenger",
+      "text": "Chào mọi người",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M090",
+      "channel": "messenger",
+      "text": "Xin chào trợ lý",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C081",
+      "channel": "comment",
+      "text": "Chào cả nhà",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C082",
+      "channel": "comment",
+      "text": "Hello",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C083",
+      "channel": "comment",
+      "text": "Hi em",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C084",
+      "channel": "comment",
+      "text": "Chào TPBank",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C085",
+      "channel": "comment",
+      "text": "Chào buổi chiều",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C086",
+      "channel": "comment",
+      "text": "Alo em",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C087",
+      "channel": "comment",
+      "text": "Chào bạn nhé",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C088",
+      "channel": "comment",
+      "text": "Em ơi cho hỏi",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C089",
+      "channel": "comment",
+      "text": "Xin chào Fanpage",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C090",
+      "channel": "comment",
+      "text": "Chào mọi người nha",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "greeting",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M091",
+      "channel": "messenger",
+      "text": "Cái này sao em?",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M092",
+      "channel": "messenger",
+      "text": "Anh hỏi chút",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M093",
+      "channel": "messenger",
+      "text": "Vậy thế nào?",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M094",
+      "channel": "messenger",
+      "text": "Nó có được không?",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M095",
+      "channel": "messenger",
+      "text": "Bên em làm cái đó à?",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M096",
+      "channel": "messenger",
+      "text": "Chưa biết nữa",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M097",
+      "channel": "messenger",
+      "text": "Cái hôm qua ấy",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M098",
+      "channel": "messenger",
+      "text": "Cho hỏi vụ đó",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M099",
+      "channel": "messenger",
+      "text": "Mình chưa rõ",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "M100",
+      "channel": "messenger",
+      "text": "Có cách nào không?",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C091",
+      "channel": "comment",
+      "text": "Cái đó sao nhỉ",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C092",
+      "channel": "comment",
+      "text": "Vậy là thế nào",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C093",
+      "channel": "comment",
+      "text": "Chưa rõ lắm",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C094",
+      "channel": "comment",
+      "text": "Cho hỏi cái này",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C095",
+      "channel": "comment",
+      "text": "Có được không",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C096",
+      "channel": "comment",
+      "text": "Ý là sao",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C097",
+      "channel": "comment",
+      "text": "Mình không hiểu",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C098",
+      "channel": "comment",
+      "text": "Vụ đó xử lý thế nào",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C099",
+      "channel": "comment",
+      "text": "Nó như vậy à",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    },
+    {
+      "id": "C100",
+      "channel": "comment",
+      "text": "Cái này liên quan gì vậy?",
+      "postText": "TPBank Phú Quốc xin chào quý khách.",
+      "expectedIntent": "unknown",
+      "expectedProduct": "none"
+    }
+  ]
+}

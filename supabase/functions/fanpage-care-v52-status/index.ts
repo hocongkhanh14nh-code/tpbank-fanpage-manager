@@ -1,7 +1,7 @@
 import {routePublicQuery} from "./knowledge-router.mjs";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
-const originAllowed=new Set(["https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app"]);
+const originAllowed=new Set(["https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-9--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app"]);
 const url=Deno.env.get("SUPABASE_URL")||"";
 const key=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||"";}catch{return "";}})();
 const dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
