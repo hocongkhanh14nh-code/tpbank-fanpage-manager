@@ -2,7 +2,7 @@ import postgres from "npm:postgres@3.4.7";
 import {sources} from "./source-catalog.mjs";
 import {snapshot,sourceFailureReason} from "./source-snapshot.ts";
 import {safeText} from "./operations-policy.mjs";
-import {routeBranchQuery} from "./branch-router.mjs";
+import {routeBranchExplanation} from "./branch-router.mjs";
 import {pdfText} from "./pdf-text.ts";
 import {ORIGIN,PROJECT,uuid,validRequest,ownerAllowed,officialUrl,documentCategory,referenceStatus,sameDocument} from "./policy.mjs";
 const url=Deno.env.get("SUPABASE_URL")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
@@ -114,7 +114,7 @@ export function branchLibraryHandler(production = false) {
    if(!row)throw Error("MISSING");return {row};
   }));
   if(b.action==="route_test")return reply(200,await sql.begin(async tx=>{
-   await authorized(tx);const rows=await tx`select id,topic,version,source_url,final_url,content_hash,transport_hash,checked_at,fresh_until,current,held from ${tx(schema)}.branch_source_versions where current order by topic limit 9`;return {result:routeBranchQuery(b.query,b.channel,rows),syntheticOnly:true};
+   await authorized(tx);const rows=await tx`select id,topic,version,source_url,final_url,content_hash,transport_hash,checked_at,fresh_until,current,held,content from ${tx(schema)}.branch_source_versions where current and content_hash=encode(sha256(convert_to(content,'UTF8')),'hex') order by topic limit 9`;return {result:routeBranchExplanation(b.query,b.channel,rows),syntheticOnly:true};
   }));
   if(b.action==="search")return reply(200,await sql.begin(async tx=>{
    await authorized(tx);const q=b.query.trim();
