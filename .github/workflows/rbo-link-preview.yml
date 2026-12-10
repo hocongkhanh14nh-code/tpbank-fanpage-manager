@@ -40,7 +40,7 @@ jobs:
           node --check customer-service-v1/rbo-link-preview.mjs
           node --check customer-service-v1/rbo-owner-panel.mjs
           node --input-type=module --check < flexible-qa.js
-      - name: Hosted Preview public configuration and deny-only smoke
+      - name: Hosted Preview RBO retirement smoke
         if: github.event.pull_request.number == 22 && github.event.pull_request.head.repo.full_name == github.repository
         run: node backend-candidates/rbo-link-preview/hosted-smoke.mjs
       - name: Actual disposable SQL lifecycle

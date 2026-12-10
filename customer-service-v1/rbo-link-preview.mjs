@@ -1,11 +1,5 @@
-import {rboAllowed,rboCall,loginSource} from "./rbo-preview-client.mjs";
-const $=id=>document.getElementById(id),node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
-let session=null,busy=false,epoch=0;
-const status=text=>{$("notice").textContent=text;};
-function reset(message="Đã thoát phiên Preview."){epoch++;session=null;$("signin").hidden=false;$("work").hidden=true;$("queue").replaceChildren();$("password").value="";status(message);}
-function active(){return session&&Date.now()<session.expiresAt;}
-async function run(fn){if(busy||!rboAllowed())return;busy=true;const e=epoch;try{await fn(e);}catch{if(e===epoch)reset("Không đủ điều kiện xác thực/phiên đã hết hạn. Vui lòng thử lại đúng tài khoản nội bộ.");}finally{busy=false;}}
-async function refresh(e){if(!active())throw Error("expired");const d=await rboCall({action:"staff_queue"},session.token);if(e!==epoch)return;if(!Array.isArray(d.rows)||d.rows.length>5||!/^KHCN-RBO(0[1-9]|1[0-2])$/.test(d.staffCode))throw Error("invalid");$("queue").replaceChildren();status(d.staffCode+" · "+d.rows.length+"/5 hồ sơ giả lập đang mở. Không có hồ sơ khách hàng thật.");for(const r of d.rows){if(!["assigned","accepted"].includes(r.state)||!["HOT","WARM","SERVICE"].includes(r.priority)||!["merchant","auto","home","business","deposit","card","account","service"].includes(r.product)||!Number.isFinite(Date.parse(r.deadline))||!/^[a-f0-9-]{36}$/i.test(r.id))throw Error("invalid");const item=node("article","");item.className="record";item.append(node("h3",r.product+" · "+r.priority),node("p","Hạn giả lập: "+new Date(r.deadline).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"})));const button=node("button",r.state==="assigned"?"Tiếp nhận hồ sơ giả lập":"Hoàn thành hồ sơ giả lập");button.type="button";button.onclick=()=>run(async e=>{if(!active()||!confirm("Xác nhận thay đổi hồ sơ giả lập?"))return;await rboCall({action:r.state==="assigned"?"staff_accept":"staff_finish",fixtureId:r.id},session.token);await refresh(e);});item.append(button);$("queue").append(item);}}
-$("login").onclick=()=>run(async e=>{const email=$("email").value,password=$("password").value;$("password").value="";if(!email.trim()||!password)throw Error("required");status("Đang xác minh…");const s=await loginSource(email,password);if(e!==epoch)return;const d=await rboCall({action:"staff_link"},s.token);if(e!==epoch)return;if(d.linked!==true)throw Error("link");session=s;$("signin").hidden=true;$("work").hidden=false;await refresh(e);});
-$("refresh").onclick=()=>run(refresh);$("logout").onclick=()=>reset();window.addEventListener("pagehide",()=>reset());document.addEventListener("visibilitychange",()=>{if(!document.hidden&&session&&!active())reset("Phiên Preview đã hết hạn.");});
-if(!rboAllowed()){$("login").disabled=true;status("Chỉ sử dụng tại Preview #22.");}
+// Disable the obsolete sign-in page even if a browser still has its old HTML.
+document.getElementById("signin")?.remove();
+document.getElementById("work")?.remove();
+const notice = document.getElementById("notice");
+if (notice) notice.textContent = "Luồng xác minh và phân giao RBO đã ngừng.";
