@@ -77,7 +77,7 @@ class Webhook(unittest.TestCase):
         qa.sql("""update fanpage_branch_care.controls set library_enabled=true,verify_online=true,messenger=true,comment=true;
         update fanpage_care_v1.faq_live_controls set enabled=true,branch_reference_enabled=true;
         insert into fanpage_branch_care.branch_source_versions(topic,version,source_url,final_url,content,content_hash,transport_hash,checked_at,fresh_until) values
-        ('qr-product',1,'https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang','https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang','INTERNAL FIXTURE MUST NOT BE SENT',repeat('c',64),repeat('d',64),now()-interval '1 hour',now()+interval '1 hour'),
+        ('qr-product',1,'https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang','https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang','[p]'||chr(10)||'QR Vạn năng - Trải nghiệm thanh toán đa nền tảng, đa quốc gia Siêu NHANH và chuyển tiền SIÊU TIỆN chỉ với 01 mã QR duy nhất.'||chr(10)||'[/p]'||chr(10)||'INTERNAL FIXTURE MUST NOT BE SENT',encode(sha256(convert_to('[p]'||chr(10)||'QR Vạn năng - Trải nghiệm thanh toán đa nền tảng, đa quốc gia Siêu NHANH và chuyển tiền SIÊU TIỆN chỉ với 01 mã QR duy nhất.'||chr(10)||'[/p]'||chr(10)||'INTERNAL FIXTURE MUST NOT BE SENT','UTF8')),'hex'),repeat('d',64),now()-interval '1 hour',now()+interval '1 hour'),
         ('deposit-product',1,'https://tpb.vn/so-sanh-san-pham/tiet-kiem','https://tpb.vn/so-sanh-san-pham/tiet-kiem','PUBLIC FIXTURE MUST NOT BE COPIED',repeat('e',64),repeat('f',64),now()-interval '1 hour',now()+interval '1 hour');""")
         n=len(writes())
         self.assertEqual(post(msg('910','m910','Tìm hiểu tiết kiệm điện tử'))[0],200)
@@ -88,6 +88,8 @@ class Webhook(unittest.TestCase):
         self.assertEqual(count("state='sent' and reason='branch_verified_public_reference'"),2)
         self.assertIn('tpb.vn/so-sanh-san-pham/tiet-kiem',writes()[-2]['text'])
         self.assertIn('tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang',writes()[-1]['text'])
+        self.assertIn('hỗ trợ thanh toán từ nhiều nền tảng và nhiều quốc gia qua một mã QR',writes()[-1]['text'])
+        self.assertNotIn('hình thức lĩnh lãi định kỳ',writes()[-2]['text'])
         self.assertNotIn('FIXTURE',writes()[-1]['text']+writes()[-2]['text'])
         self.assertEqual(post(comment('994','123_94','Mã này làm gì?'))[0],200)
         self.assertEqual(count("reason='meta_comment_context_unverified'"),1)

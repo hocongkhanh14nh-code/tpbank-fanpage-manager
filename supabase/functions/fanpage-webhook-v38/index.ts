@@ -5,7 +5,7 @@ import {classify} from "./policy.js";
 import {eligibleFaq,switches,sourceEvidenceDetails,contextProof} from "./live-faq.mjs";
 import {fallbackAllowed,chooseReply} from "./safe-fallback.mjs";
 import {priorBot,handoffReason} from "./followup.mjs";
-import {routeBranchQuery,branchInputAllowed} from "../_shared/branch-library/branch-router.mjs";
+import {routeBranchExplanation,branchInputAllowed} from "../_shared/branch-library/branch-router.mjs";
 import {CHANNELS,TEST_REPLY,TEST_RE,ID,COMMENT_ID,enabled,scopeReady,fresh,extractEvents,exactFAQ,sensitive,sendOnce} from "./automation.js";
 const secret=Deno.env.get("META_APP_SECRET")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"",version=Deno.env.get("META_GRAPH_VERSION")||"v26.0";
 let db:any;
@@ -166,9 +166,10 @@ async function liveDispatch(a:any,e:any,job:any){
   const proof=await contextProof({version,page,appId,e,token:tok,priorHash:job.priorHash,includePostText:job.branch===true,hashOutbound:(id:string)=>hmacHex(secret,"faq-live-outbound:"+page+":"+id)});
   if(!proof.ok){await finish("handoff",proof.reason);return;}
   if(job.branch){
-   const rows=await tx`select id,topic,version,source_url,final_url,content_hash,transport_hash,checked_at,fresh_until,current,held
+   const rows=await tx`select id,topic,version,source_url,final_url,content_hash,transport_hash,checked_at,fresh_until,current,held,
+    case when content_hash=encode(sha256(convert_to(content,'UTF8')),'hex') then content else null end as content
     from fanpage_branch_care.branch_source_versions where current order by topic limit 10 for share`;
-   const decision=routeBranchQuery(e.text,e.channel,rows,Date.now(),proof.postText??"");
+   const decision=routeBranchExplanation(e.text,e.channel,rows,Date.now(),proof.postText??"");
    if(decision.route==="official_reference"&&decision.answer)reply={mode:"reference",reason:"branch_verified_public_reference",answer:"Trợ lý TPBank Phú Quốc: "+decision.answer};
   }
   if(!reply){await finish("handoff","branch_staff_support");return;}
