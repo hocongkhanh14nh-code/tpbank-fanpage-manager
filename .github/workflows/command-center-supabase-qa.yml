@@ -1,0 +1,47 @@
+name: Command Center QA - disposable Supabase
+on:
+  push:
+    branches: [qa/command-center-supabase]
+permissions:
+  contents: read
+concurrency:
+  group: disposable-command-center-qa
+  cancel-in-progress: false
+jobs:
+  qa:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a6679d595f75ae93050c39694283c4a84d4ac44c
+          path: pwa-exact
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '2.39.2'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: '2.5.6'
+      - name: Start loopback-only disposable project
+        run: |
+          mkdir -p "$RUNNER_TEMP/command-center-qa"
+          cd "$RUNNER_TEMP/command-center-qa"
+          supabase init
+          docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 command-center-qa
+          supabase start --network-id command-center-qa -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/command-center-supabase.log" 2>&1
+      - name: Check local Auth and review queue
+        env:
+          QA_STACK: ${{ runner.temp }}/command-center-qa
+        run: node pwa-qa-backend/hosted-runner.mjs
+      - name: Stop disposable project
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/command-center-qa/supabase/config.toml" ]; then
+            cd "$RUNNER_TEMP/command-center-qa"
+            supabase stop --no-backup
+          fi
