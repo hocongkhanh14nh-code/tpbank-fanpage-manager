@@ -1,3 +1,7 @@
 [build]
   command = "bash scripts/build-ocr-assets.sh && bash scripts/build-knowledge-hub-assets.sh"
   publish = "."
+
+[context.pwa-command-qa]
+  command = "node scripts/build-command-qa.mjs"
+  publish = "command-qa-site"

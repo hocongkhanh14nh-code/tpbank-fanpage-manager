@@ -74,8 +74,63 @@ function flexibleAdvicePanel(el){
 
 function handoffReviewPanel(el){return ownerSlaPanel(el);}
 
-// V2 presentation only: retain the existing synthetic runtime and safety checks.
-export function commandCenter(el){
+function ownerReviewQueue(el,request){
+ const kinds={qr_lookup:"Tra cứu nguồn QR Vạn năng",qr_draft:"Chuẩn bị bản nháp QR Vạn năng",branch_support:"Đề xuất hỗ trợ chung"};
+ const states={queued:"Đã xếp hàng",pending_review:"Chờ Owner duyệt",accepted:"Đã xác nhận nội bộ",returned:"Đã trả lại",cancelled:"Đã hủy"};
+ const status=el("p",{role:"status","aria-live":"polite",text:"Tải trạng thái để bắt đầu."});
+ const rows=el("div",{}),select=el("select",{"aria-label":"Loại tác vụ"},...Object.entries(kinds).map(([value,text])=>el("option",{value,text})));
+ const button=(text,onclick)=>el("button",{type:"button",class:"btn btn-ghost",text,onclick});
+ const reload=button("Tải hàng đợi",()=>run("list"));
+ let enabled=false,busy=false,tasks=[],pending;
+ const enqueue=button("Thêm tác vụ",()=>{
+  if(pending&&pending.kind!==select.value)return;
+  pending??={id:crypto.randomUUID(),kind:select.value,confirm:true};
+  void run("enqueue",pending);
+ });
+ function draw(){
+  select.disabled=busy||!enabled||!!pending;
+  enqueue.disabled=busy||!enabled;
+  reload.disabled=busy;
+  rows.replaceChildren(...tasks.map(task=>{
+   const controls=el("div",{class:"row"});
+   const action=(label,name)=>controls.append(button(label,()=>run(name,{id:task.id,confirm:true})));
+   if(!busy&&enabled&&task.state==="queued")action("Chuẩn bị kết quả","process");
+   if(!busy&&enabled&&task.state==="pending_review"){action("Xác nhận nội bộ","accept");action("Trả lại","return");}
+   if(!busy&&["queued","pending_review"].includes(task.state))action("Hủy","cancel");
+   const record=el("section",{class:"workspace-card"},
+    el("h4",{text:kinds[task.kind]}),el("p",{text:states[task.state]}));
+   if(task.result?.text)record.append(el("p",{text:task.result.text}));
+   if(task.result?.sourceUrl==="https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang")
+    record.append(el("a",{href:task.result.sourceUrl,target:"_blank",rel:"noopener noreferrer",text:"Nguồn TPBank · Bản "+task.result.version}));
+   record.append(controls);return record;
+  }));
+ }
+ async function run(action,payload){
+  if(busy)return;
+  busy=true;draw();status.textContent="Đang kiểm tra hàng đợi…";
+  try{
+   const result=await request(action,payload);
+   checkReply(result);
+   if(action==="enqueue")pending=undefined;
+   const snapshot=action==="list"?result:await request("list");
+   checkReply(snapshot);
+   if(!Array.isArray(snapshot.tasks))throw Error("Chưa đọc được hàng đợi.");
+   enabled=snapshot.enabled===true;tasks=snapshot.tasks;
+   status.textContent=enabled?(tasks.length?"Đã tải tác vụ nội bộ.":"Chưa có tác vụ."):"Hàng đợi đang tắt.";
+  }catch(error){
+   status.textContent=(error?.message||"Chưa kết nối được hàng đợi.")+(pending?" Bấm Thêm tác vụ để thử lại cùng yêu cầu.":"");
+  }finally{busy=false;draw();}
+ }
+ function checkReply(result){
+  if(result?.scope!=="owner_review_queue"||result.sent!==false||result.dispatched!==false)throw Error("Chưa xác nhận được chế độ duyệt nội bộ.");
+ }
+ draw();
+ return el("section",{class:"workspace-card"},el("h3",{text:"Hàng đợi duyệt nội bộ"}),
+  el("p",{class:"hint",text:"Owner chuẩn bị và xác nhận tác vụ nội bộ. Quyết định này không gửi tin, đăng bài hoặc phân công nhân viên."}),
+  el("div",{class:"row"},reload,select,enqueue),status,rows);
+}
+
+export function commandCenter(el,reviewRequest=null){
  const legacy=legacyCommandCenter(el);
  const [heading,intro,opsLink,operations,engineering,runtime,handoff,hybrid,advice,acceptance,monitorHint,monitorLink,incident,budget]=Array.from(legacy.children);
  if(legacy.children.length!==14||!opsLink||!runtime||!incident||!budget)return legacy;
@@ -94,7 +149,7 @@ export function commandCenter(el){
   el("section",{class:"workspace-card"},el("h3",{text:"Các phòng ban AI"}),el("p",{text:"Kinh doanh & Marketing · 6 vai trò"}),el("p",{text:"Kỹ thuật & tự khắc phục · 3 vai trò"}),el("p",{text:"Kiểm toán & kiểm soát · 4 vai trò"}),jump("agents","Xem đội ngũ AI")),
   el("section",{class:"workspace-card"},el("h3",{text:"Vận hành & ngân sách"}),el("strong",{text:"150.000đ/tháng — hạn mức thiết kế"}),el("p",{class:"hint",text:"Số dư, chi phí và kết nối thật cần kiểm tra bằng báo cáo Owner."}),opsLink,jump("control","Xem kiểm soát")));
  panels.agents=panel("agents",group("AI Director · điều phối",["director"]),group("Kinh doanh & Marketing (6)",["analyst","planner","marketing","publisher","care","sales"]),group("Kỹ thuật & tự khắc phục (3)",["monitor","rootcause","engineer"]),group("Kiểm toán & kiểm soát (4)",["compliance","auditor","qa","security"]));
- panels.tasks=panel("tasks",runtime,handoff,advice);
+ panels.tasks=panel("tasks",...(reviewRequest?[ownerReviewQueue(el,reviewRequest)]:[]),runtime,handoff,advice);
  panels.tech=panel("tech",incident,el("section",{class:"workspace-card"},el("h3",{text:"Giám sát kỹ thuật"}),monitorHint,monitorLink));
  panels.control=panel("control",hybrid,acceptance,el("section",{class:"workspace-card"},el("h3",{text:"Kho tri thức AI V2.0"}),el("p",{class:"hint",text:"12 module · mô phỏng trên ứng viên hợp nhất. Backend thật giữ đúng Preview #24 và quyền Owner/Admin."}),el("a",{class:"btn btn-ghost",href:"./customer-service-v1/knowledge-v2-preview.html",text:"Mở Kho tri thức V2.0 mô phỏng"}),el("a",{class:"btn btn-ghost",href:"https://deploy-preview-24--tpbank-ai-fanpage-manager.netlify.app/customer-service-v1/knowledge-backend-preview.html",target:"_blank",rel:"noopener noreferrer",text:"Nghiệm thu backend Kho tri thức (Owner/Admin)"}),el("a",{class:"btn btn-ghost",href:"https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app/flexible-qa.html",target:"_blank",rel:"noopener noreferrer",text:"Groq + Skill Sửa AI (Owner)"})),el("section",{class:"workspace-card"},el("h3",{text:"Ngân sách và phát hành"}),budget,el("p",{class:"hint",text:"Lab không có quyền gọi API AI, gửi tin, ghi dữ liệu thật, merge hay Production."})));
  const nav=el("nav",{class:"acc-nav","aria-label":"Điều hướng AI Command Center"});
@@ -102,6 +157,6 @@ export function commandCenter(el){
   buttons[id]=el("button",{type:"button","data-acc-tab":id,"aria-pressed":"false",text:label,onclick:()=>activate(id)});
   nav.append(buttons[id]);
  }
- const root=el("section",{class:"workspace-card acc-shell","aria-label":"AI Command Center"},el("header",{class:"acc-header"},el("div",{class:"acc-eyebrow",text:"TPBank · Phú Quốc | PREVIEW"}),el("h2",{text:"AI COMMAND CENTER V2.0"}),el("p",{text:"Trung tâm điều hành · Chỉ mô phỏng · Không gọi API AI, không ghi dữ liệu, không tác động Production."})),nav,...Object.values(panels));
+ const root=el("section",{class:"workspace-card acc-shell","aria-label":"AI Command Center"},el("header",{class:"acc-header"},el("div",{class:"acc-eyebrow",text:reviewRequest?"TPBank · Phú Quốc":"TPBank · Phú Quốc | PREVIEW"}),el("h2",{text:"AI COMMAND CENTER V2.0"}),el("p",{text:reviewRequest?"Hàng đợi duyệt nội bộ dành cho Owner. Các công cụ mô phỏng vẫn dùng dữ liệu mẫu.":"Trung tâm điều hành · Chỉ mô phỏng · Không gọi API AI, không ghi dữ liệu, không tác động Production."})),nav,...Object.values(panels));
  activate("overview");return root;
 }

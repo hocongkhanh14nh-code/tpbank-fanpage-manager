@@ -13,6 +13,7 @@ on:
       - 'supabase/functions/meta-connect/**'
       - 'tests/meta_connect_server_test.mjs'
       - 'tests/ui_meta_connect_test.py'
+      - 'scripts/package-care-prod-knowledge.mjs'
       - '.github/workflows/customer-service-v1-ci.yml'
 permissions:
   contents: read
@@ -27,6 +28,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
       - name: Syntax check and regression
         run: |
           node --version
@@ -50,8 +54,9 @@ jobs:
           node --experimental-strip-types --check customer-service-v1/backend/meta-test/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/provider/index.ts
           node --experimental-strip-types --check customer-service-v1/backend/knowledge/index.ts
-          node --experimental-strip-types --check customer-service-v1/backend/production/knowledge.ts
-          node --test customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs customer-service-v1/knowledge-library.test.mjs customer-service-v1/backend/live/live-faq.test.mjs customer-service-v1/backend/live/followup.test.mjs customer-service-v1/backend/live/safe-fallback.test.mjs
+          node scripts/package-care-prod-knowledge.mjs "$RUNNER_TEMP/care-prod-knowledge"
+          deno check --no-config "$RUNNER_TEMP/care-prod-knowledge/index.ts"
+          node --test customer-service-v1/qr-source-proof.test.mjs customer-service-v1/free-first.test.mjs customer-service-v1/policy-core.test.mjs customer-service-v1/router.test.mjs customer-service-v1/provider-policy.test.mjs customer-service-v1/sw-routing.test.mjs customer-service-v1/knowledge-router.test.mjs customer-service-v1/operations-policy.test.mjs customer-service-v1/meta-test-policy.test.mjs customer-service-v1/source-catalog.test.mjs customer-service-v1/pdf-layout.test.mjs customer-service-v1/release-matrix.test.mjs customer-service-v1/consolidated.test.mjs customer-service-v1/production-control.test.mjs customer-service-v1/knowledge-library.test.mjs customer-service-v1/backend/live/live-faq.test.mjs customer-service-v1/backend/live/followup.test.mjs customer-service-v1/backend/live/safe-fallback.test.mjs
 
   production-ui-regression:
     runs-on: ubuntu-24.04

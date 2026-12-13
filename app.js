@@ -2,6 +2,7 @@
 // Nối vào Edge Function fanpage-ai (v9) trên Supabase STAGING. Mọi quyền và chốt chặn do máy chủ quyết định;
 // kiểm tra ở giao diện chỉ để hướng dẫn người dùng sớm hơn.
 import { CONFIG } from "./config.js";
+import { COMMAND_QA } from "./command-qa-config.js";
 import { createCalendar } from "./calendar.js";
 import { createFacebookPanel, analyticsOverview } from "./facebook.js";
 import { createRelaunchPanel } from "./relaunch.js";
@@ -22,13 +23,17 @@ const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
 const SKILL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-marketing-skill-v13`;
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
 const CARE_STATUS_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v1-prod-status`;
+const COMMAND_REVIEW_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-command-review-v1`;
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
 const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
+const COMMAND_QA_ACTIVE = COMMAND_QA?.origin === location.origin;
+const AUTH_CONFIG = COMMAND_QA_ACTIVE ? COMMAND_QA : CONFIG;
+const COMMAND_QA_FN = COMMAND_QA_ACTIVE && COMMAND_QA.supabaseUrl ? `${COMMAND_QA.supabaseUrl}/functions/v1/fanpage-command-review-v1` : null;
 const RELEASE_PREVIEW=location.origin==="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app";
 const ISOLATED_PREVIEW=RELEASE_PREVIEW||["https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"].includes(location.origin);
 // Candidate supports only the canonical Production and isolated Preview origins, plus the existing local QA harness.
-const APP_ORIGIN_ALLOWED=LIVE_ORIGIN||ISOLATED_PREVIEW||location.origin==="http://127.0.0.1:4173";
+const APP_ORIGIN_ALLOWED=COMMAND_QA ? COMMAND_QA_ACTIVE : LIVE_ORIGIN||ISOLATED_PREVIEW||location.origin==="http://127.0.0.1:4173";
 const UNSUPPORTED_ORIGIN_MESSAGE="Tên miền chưa được cấp phép. Hãy mở ứng dụng từ địa chỉ Production hoặc Preview #16 chính thức.";
 const PREVIEW_FN_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-v52-preview`;
 const PREVIEW_CARE_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v52-status`;
@@ -155,11 +160,11 @@ function idleExpired() {
 
 async function authRequest(path, body, token) {
   if (!APP_ORIGIN_ALLOWED) throw new Error(UNSUPPORTED_ORIGIN_MESSAGE);
-  const headers = { apikey: CONFIG.publishableKey, "Content-Type": "application/json" };
+  const headers = { apikey: AUTH_CONFIG.publishableKey, "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   let res;
   try {
-    res = await fetch(`${CONFIG.supabaseUrl}/auth/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(12000), cache: "no-store" });
+    res = await fetch(`${AUTH_CONFIG.supabaseUrl}/auth/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(12000), cache: "no-store" });
   } catch {
     return { ok: false, status: 0, data: null };
   }
@@ -208,6 +213,7 @@ async function getToken() {
 
 async function rawApi(action, payload = {}, url = FN_URL) {
   if (!APP_ORIGIN_ALLOWED) throw new ApiError(UNSUPPORTED_ORIGIN_MESSAGE,403);
+  if (COMMAND_QA_ACTIVE && url !== COMMAND_QA_FN) throw new ApiError("Chức năng nằm ngoài môi trường nghiệm thu.",403);
   const requestSession = sessionEpoch;
   const token = await getToken();
   if (requestSession !== sessionEpoch) throw new ApiError("Phiên đăng nhập đã thay đổi.",401);
@@ -215,7 +221,7 @@ async function rawApi(action, payload = {}, url = FN_URL) {
   try {
     res = await fetch(ISOLATED_PREVIEW?(url===CARE_STATUS_FN_URL?PREVIEW_CARE_URL:PREVIEW_FN_URL):url, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, apikey: CONFIG.publishableKey, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, apikey: AUTH_CONFIG.publishableKey, "Content-Type": "application/json" },
       body: JSON.stringify(ISOLATED_PREVIEW&&url!==CARE_STATUS_FN_URL?{...payload,action,scope:url===SKILL_FN_URL?"fanpage-ai":url.split("/").pop()==="fanpage-media"?"fanpage-media-v39":url.split("/").pop()}:{...payload,action}),
       signal: AbortSignal.timeout(["upload","upload_original","submit_content","preflight"].includes(action) ? 60000 : 15000), cache: "no-store",
     });
@@ -324,6 +330,14 @@ function renderLogin(message = "") {
 
 /* ---------- Ứng dụng chính ---------- */
 async function startApp() {
+  if (COMMAND_QA_ACTIVE) {
+    mount(el("main", { class: "view" },
+      el("h1", { text: "Nghiệm thu Command Center" }),
+      el("p", { class: "hint", text: `Preview cô lập · ${COMMAND_QA.commit}` }),
+      el("button", { class: "btn btn-ghost", type: "button", onclick: () => signOutLocal(""), text: "Đăng xuất" }),
+      commandCenter(el, (action, payload) => rawApi(action, payload, COMMAND_QA_FN))));
+    return;
+  }
   mount(el("p", { class: "boot", text: "Đang kiểm tra quyền truy cập…" }));
   try {
     const me = await api("me");
@@ -636,7 +650,12 @@ function renderAiWorkspace(){
   }});
   transfer.addEventListener("click",async()=>{if(!canSubmit()||!validated)return;const draft=validated;transfer.disabled=true;await showView("content");openNewDraft(draft);});
   replaceNodes(target,viewHeading(requiresSkill?"TPBANK MARKETING STUDIO V1.3":"AI Agent Hybrid","ChatGPT Plus · Không gọi OpenAI API từ PWA"),el("div",{class:"workspace-card"},el("h3",{text:"1. Tạo yêu cầu cho ChatGPT"}),el("label",{for:"hybrid-brief",text:"Yêu cầu nội dung"}),brief,el("label",{for:"hybrid-prompt",text:requiresSkill?"Toàn bộ Skill V1.3 + yêu cầu":"Prompt"}),prompt,...(requiresSkill?[skillStatus,retrySkill]:[]),el("div",{class:"row"},copy,el("a",{class:"btn btn-ghost",href:"https://chatgpt.com/",target:"_blank",rel:"noopener noreferrer",text:"Mở ChatGPT"})),status),canSubmit()?el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"2. Nhập kết quả ChatGPT"}),el("p",{class:"hint",text:"Chỉ nhập nội dung công khai. Lưu nháp trước khi gửi duyệt."}),el("label",{for:"hybrid-json",text:"JSON bản nháp"}),input,el("div",{class:"row"},validate,transfer),preview):el("p",{class:"hint",text:"Tài khoản chỉ đọc/duyệt không có quyền nhập bản nháp."}),el("div",{class:"workspace-card hybrid-import"},el("h3",{text:"3. Phân tích và lập kế hoạch"}),el("p",{text:"Tác vụ Fanpage AI trong ChatGPT hỗ trợ báo cáo tuần. Xem thống kê qua Facebook hoặc Metricool đã kết nối trong ChatGPT; dữ liệu thiếu sẽ không được tự suy đoán."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Facebook / Thống kê",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Kế hoạch 30 ngày",onclick:()=>showView("relaunch")}))));
-  if(["owner","admin"].includes(role()))target.prepend(commandCenter(el));
+  if(["owner","admin"].includes(role())){
+    const review = LIVE_ORIGIN && role()==="owner"
+      ? (action,payload)=>api(action,payload,COMMAND_REVIEW_FN_URL)
+      : null;
+    target.prepend(commandCenter(el,review));
+  }
   if(requiresSkill&&mayReadSkill)void loadSkill();
 }
 function renderWorkspaceSettings(){
@@ -1088,7 +1107,12 @@ if (APP_ORIGIN_ALLOWED && "serviceWorker" in navigator) {
 }
 
 watchNetwork();
-if (!APP_ORIGIN_ALLOWED) {
+if (COMMAND_QA_ACTIVE && !COMMAND_QA_FN) {
+  mount(el("section", { class: "login" }, el("div", { class: "card" },
+    el("h1", { text: "Nghiệm thu Command Center" }),
+    el("p", { text: "Preview chưa kết nối máy chủ thử nghiệm." }),
+    el("p", { class: "hint", text: COMMAND_QA.commit }))));
+} else if (!APP_ORIGIN_ALLOWED) {
   renderLogin(UNSUPPORTED_ORIGIN_MESSAGE);
   for (const field of document.querySelectorAll(".login input, .login button[type=submit]")) field.disabled = true;
 } else {
