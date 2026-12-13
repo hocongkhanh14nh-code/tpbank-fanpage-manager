@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildQaMigration } from './bootstrap.mjs';
+import { privatePreview } from './private-preview.mjs';
 
 const stack = process.env.QA_STACK;
 const expected = 'a6679d595f75ae93050c39694283c4a84d4ac44c';
@@ -27,7 +28,7 @@ async function account(role) {
   assert.ok([200, 201].includes(created) && user.id, `Local QA Auth create ${role}: ${created}`);
   const [signed, session] = await post(`${base}/auth/v1/token?grant_type=password`, values.ANON_KEY, { email, password });
   assert.ok(signed === 200 && session.access_token, `Local QA Auth login ${role}: ${signed}`);
-  return { id: user.id, token: session.access_token };
+  return { id: user.id, token: session.access_token, email, password };
 }
 const owner = await account('owner'), admin = await account('admin');
 const migration = buildQaMigration('abcdefghijklmnopqrst', owner.id, admin.id);
@@ -65,4 +66,21 @@ try {
     assert.equal(result.sent, false);
   }
   console.log(`PASS: ${expected} migration, real local Supabase Auth, disposable PostgreSQL, Owner lifecycle and Admin denial.`);
+  if (process.env.CODESPACES === 'true') {
+    assert.match(process.env.CODESPACE_NAME ?? '', /^[a-z0-9][a-z0-9-]+$/);
+    assert.equal(process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN, 'app.github.dev');
+    const httpsOrigin = `https://${process.env.CODESPACE_NAME}-3210.app.github.dev`;
+    writeFileSync(join(stack, 'qa-accounts.json'), JSON.stringify([
+      { role: 'owner', email: owner.email, password: owner.password },
+      { role: 'admin', email: admin.email, password: admin.password }
+    ], null, 2), { flag: 'wx', mode: 0o600 });
+    const server = privatePreview({ root: 'pwa-exact', origin: httpsOrigin, commit: expected, publishableKey: values.ANON_KEY });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(3210, '127.0.0.1', () => console.log(`Private QA ready at ${httpsOrigin}`));
+      const duration = setTimeout(resolve, 30 * 60_000);
+      for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { clearTimeout(duration); resolve(); });
+    });
+    server.close();
+  }
 } finally { child.kill(); }

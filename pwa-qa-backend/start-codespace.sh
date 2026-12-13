@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${CODESPACES:-}" != true ]]; then
+  exit 1
+fi
+umask 077
+qa_work="/tmp/command-center-qa-${CODESPACE_NAME}"
+mkdir -p "$qa_work"
+
+# Public workspace contains only checked-in QA code. Runtime data stays in this Codespace.
+if [[ ! -d pwa-exact/.git ]]; then
+  git clone --quiet --no-tags --branch pwa-command-qa https://github.com/hocongkhanh14nh-code/tpbank-fanpage-manager.git pwa-exact
+fi
+git -C pwa-exact checkout --quiet --detach a6679d595f75ae93050c39694283c4a84d4ac44c
+if [[ ! -x "$qa_work/node_modules/.bin/supabase" || ! -x "$qa_work/node_modules/.bin/deno" ]]; then
+  npm install --no-audit --no-fund --prefix "$qa_work" supabase@2.39.2 deno@2.5.6
+fi
+export PATH="$qa_work/node_modules/.bin:$PATH"
+export QA_STACK="$(mktemp -d "$qa_work/stack.XXXXXXXX")"
+if ! command -v psql >/dev/null; then
+  sudo apt-get update && sudo apt-get install -y postgresql-client
+fi
+if curl --silent --fail --max-time 2 http://127.0.0.1:3210/build-info.json >/dev/null; then
+  exit 0
+fi
+root="$PWD"
+cd "$QA_STACK"
+supabase init > "$QA_STACK/supabase-init.log" 2>&1
+docker network inspect command-center-qa >/dev/null 2>&1 || docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 command-center-qa >/dev/null
+supabase start --network-id command-center-qa -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor > "$QA_STACK/supabase-start.log" 2>&1
+cd "$root"
+nohup bash -c 'node pwa-qa-backend/hosted-runner.mjs; result=$?; cd "$QA_STACK"; supabase stop --no-backup >/dev/null 2>&1; exit "$result"' > "$QA_STACK/qa-runtime.log" 2>&1 < /dev/null &
+echo "Private QA initialization started. Runtime files are available under $QA_STACK." 
