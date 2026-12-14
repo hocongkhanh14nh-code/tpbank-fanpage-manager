@@ -43,5 +43,10 @@ export SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io
 printf "Starting the isolated Supabase stack in %s.\n" "$QA_STACK"
 timeout 360s supabase start --network-id command-center-qa -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor > "$QA_STACK/supabase-start.log" 2>&1
 cd "$root"
-nohup bash -c 'node pwa-qa-backend/hosted-runner.mjs; result=$?; cd "$QA_STACK"; supabase stop --no-backup >/dev/null 2>&1; exit "$result"' > "$QA_STACK/qa-runtime.log" 2>&1 < /dev/null &
-echo "Private QA initialization started. Runtime files are available under $QA_STACK." 
+# Github Codespaces can terminate orphaned lifecycle children when the hook exits.
+cleanup_qa() {
+  (cd "$QA_STACK" && supabase stop --no-backup) >> "$QA_STACK/qa-runtime.log" 2>&1 || true
+}
+trap cleanup_qa EXIT
+echo "Running isolated Auth and Edge checks in $QA_STACK."
+timeout 35m node pwa-qa-backend/hosted-runner.mjs > "$QA_STACK/qa-runtime.log" 2>&1
