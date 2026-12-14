@@ -1,9 +1,23 @@
 {
   "name": "TPBank Command Center private QA",
-  "image": "mcr.microsoft.com/devcontainers/universal:2",
-  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": {} },
-  "forwardPorts": [3210],
-  "portsAttributes": { "3210": { "label": "Private PWA QA", "onAutoForward": "silent" } },
-  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "forwardPorts": [
+    3210
+  ],
+  "portsAttributes": {
+    "3210": {
+      "label": "Private PWA QA",
+      "onAutoForward": "silent"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  },
   "postStartCommand": "bash pwa-qa-backend/start-codespace.sh"
 }
