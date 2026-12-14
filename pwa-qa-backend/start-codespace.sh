@@ -30,7 +30,10 @@ root="$PWD"
 cd "$QA_STACK"
 supabase init --yes > "$QA_STACK/supabase-init.log" 2>&1
 docker network inspect command-center-qa >/dev/null 2>&1 || docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 command-center-qa >/dev/null
-supabase start --network-id command-center-qa -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor > "$QA_STACK/supabase-start.log" 2>&1
+# Match the registry used by the passing GitHub Actions job.
+export SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io
+printf "Starting the isolated Supabase stack in %s.\n" "$QA_STACK"
+timeout 360s supabase start --network-id command-center-qa -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor > "$QA_STACK/supabase-start.log" 2>&1
 cd "$root"
 nohup bash -c 'node pwa-qa-backend/hosted-runner.mjs; result=$?; cd "$QA_STACK"; supabase stop --no-backup >/dev/null 2>&1; exit "$result"' > "$QA_STACK/qa-runtime.log" 2>&1 < /dev/null &
 echo "Private QA initialization started. Runtime files are available under $QA_STACK." 
