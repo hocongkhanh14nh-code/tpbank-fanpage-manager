@@ -34,6 +34,13 @@ project_id="command-center-device-qa"
 sed -i "s/^project_id = .*/project_id = \"$project_id\"/" supabase/config.toml
 grep -Fx "project_id = \"$project_id\"" supabase/config.toml >/dev/null
 supabase stop --project-id "$project_id" --no-backup >> "$QA_STACK/supabase-init.log" 2>&1
+# CLI stop can leave a partially created Auth container after an interrupted start.
+# Match only Supabase container names for this dedicated, disposable project.
+mapfile -t stale_qa_containers < <(docker ps -a --format '{{.Names}}' | awk -v suffix="_$project_id" '
+  /^supabase_/ && substr($0, length($0) - length(suffix) + 1) == suffix')
+if (( ${#stale_qa_containers[@]} > 0 )); then
+  docker rm -f "${stale_qa_containers[@]}" >> "$QA_STACK/supabase-init.log" 2>&1
+fi
 if [[ "$CODESPACE_NAME" == legendary-space-robot-p76q44v656j62r95q ]]; then
   supabase stop --project-id stack.0b6bTZpa --no-backup >> "$QA_STACK/supabase-init.log" 2>&1
 fi
