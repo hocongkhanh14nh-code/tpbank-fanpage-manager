@@ -7,6 +7,8 @@ fi
 umask 077
 qa_work="/tmp/command-center-qa-${CODESPACE_NAME}"
 mkdir -p "$qa_work"
+exec > >(tee -a "$qa_work/startup.log") 2>&1
+trap 'printf "QA startup failed at line %s\n" "$LINENO" >&2' ERR
 
 # Public workspace contains only checked-in QA code. Runtime data stays in this Codespace.
 if [[ ! -d pwa-exact/.git ]]; then
@@ -26,7 +28,7 @@ if curl --silent --fail --max-time 2 http://127.0.0.1:3210/build-info.json >/dev
 fi
 root="$PWD"
 cd "$QA_STACK"
-supabase init > "$QA_STACK/supabase-init.log" 2>&1
+supabase init --yes > "$QA_STACK/supabase-init.log" 2>&1
 docker network inspect command-center-qa >/dev/null 2>&1 || docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 command-center-qa >/dev/null
 supabase start --network-id command-center-qa -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor > "$QA_STACK/supabase-start.log" 2>&1
 cd "$root"
