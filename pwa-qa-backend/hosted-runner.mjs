@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildQaMigration } from './bootstrap.mjs';
 import { privatePreview } from './private-preview.mjs';
@@ -39,9 +40,10 @@ const source = readFileSync('pwa-exact/supabase/functions/fanpage-command-review
 mkdirSync(join(stack, 'edge'), { recursive: true });
 // Only this disposable loopback stack uses plain PostgreSQL. The release source keeps TLS.
 writeFileSync(file, source.replace('import "jsr:@supabase/functions-js/edge-runtime.d.ts";', '')
+  .replace('npm:postgres@3.4.7', process.env.QA_POSTGRES_MODULE ? pathToFileURL(process.env.QA_POSTGRES_MODULE).href : 'npm:postgres@3.4.7')
   .replace('ssl:"require"', 'ssl:false').replace('Deno.serve(async', 'Deno.serve({hostname:"127.0.0.1",port:8899}, async'));
 const env = { PATH: process.env.PATH, HOME: process.env.HOME, SUPABASE_URL: base, SUPABASE_DB_URL: values.DB_URL, SUPABASE_ANON_KEY: values.ANON_KEY };
-execFileSync('deno', ['cache', file], { env, stdio: 'ignore' });
+execFileSync('deno', ['cache', file], { env, stdio: ['ignore', 'ignore', 'inherit'], timeout: 60_000 });
 const child = spawn('deno', ['run', '--cached-only', '--allow-env', '--allow-net=127.0.0.1:54321,127.0.0.1:54322,127.0.0.1:8899', file], { env, stdio: 'ignore' });
 const endpoint = 'http://127.0.0.1:8899/';
 const origin = 'https://tpbank-ai-fanpage-manager.netlify.app';
