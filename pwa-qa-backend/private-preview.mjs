@@ -20,6 +20,10 @@ export function privatePreview({ root, origin, commit, publishableKey, fetchUpst
     };
     try {
       const url = new URL(req.url, origin);
+      if (req.method === 'POST') res.once('finish', () => {
+        const route = url.pathname === edgePath ? 'review' : url.pathname === '/auth/v1/token' ? 'auth' : 'other';
+        console.info(`QA proxy ${route} HTTP ${res.statusCode} originMatched=${req.headers.origin === origin} keyMatched=${req.headers.apikey === publishableKey}`);
+      });
       if (req.method === 'GET') {
         if (url.pathname === '/build-info.json') return send(200, JSON.stringify({ commit, environment: 'https-qa', backendConfigured: true }), 'application/json');
         if (url.pathname === '/command-qa-config.js') return send(200, config, 'text/javascript');
