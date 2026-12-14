@@ -94,6 +94,27 @@ try {
         { origin: httpsOrigin, authorization: `Bearer ${session.access_token}` });
       assert.equal(review, 200, 'QA proxy Owner review must work before the preview is announced');
       console.log(`Private QA ready at ${httpsOrigin}`);
+      if (process.env.GITHUB_TOKEN) {
+        // Only send the Codespace token to its exact GitHub HTTPS host.
+        const headers = { 'X-Github-Token': process.env.GITHUB_TOKEN };
+        try {
+          const checked = await fetch(httpsOrigin + '/build-info.json', {
+            headers, redirect: 'manual', signal: AbortSignal.timeout(10000),
+          });
+          if (checked.status === 200 && (await checked.json()).commit === expected) {
+            const signed = await fetch(httpsOrigin + '/auth/v1/token?grant_type=password', {
+              headers: { ...headers, ...authHeaders }, method: 'POST', redirect: 'manual',
+              body: JSON.stringify({ email: owner.email, password: owner.password }),
+              signal: AbortSignal.timeout(10000),
+            });
+            console.log('Forwarded HTTPS exact SHA verified. Owner sign-in HTTP ' + signed.status);
+          } else {
+            console.log('Forwarded HTTPS build check returned HTTP ' + checked.status);
+          }
+        } catch (error) {
+          console.log('Forwarded HTTPS probe failed (' + error.name + ').');
+        }
+      }
       await new Promise(resolve => {
         const duration = setTimeout(resolve, 30 * 60_000);
         for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { clearTimeout(duration); resolve(); });
