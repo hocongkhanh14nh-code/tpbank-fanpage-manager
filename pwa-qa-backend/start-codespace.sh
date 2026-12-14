@@ -15,10 +15,11 @@ if [[ ! -d pwa-exact/.git ]]; then
   git clone --quiet --no-tags --branch pwa-command-qa https://github.com/hocongkhanh14nh-code/tpbank-fanpage-manager.git pwa-exact
 fi
 git -C pwa-exact checkout --quiet --detach a6679d595f75ae93050c39694283c4a84d4ac44c
-if [[ ! -x "$qa_work/node_modules/.bin/supabase" || ! -x "$qa_work/node_modules/.bin/deno" ]]; then
-  npm install --no-audit --no-fund --prefix "$qa_work" supabase@2.39.2 deno@2.5.6
+if [[ ! -x "$qa_work/node_modules/.bin/supabase" || ! -x "$qa_work/node_modules/.bin/deno" || ! -f "$qa_work/node_modules/postgres/src/index.js" ]]; then
+  npm install --no-audit --no-fund --prefix "$qa_work" supabase@2.39.2 deno@2.5.6 postgres@3.4.7
 fi
 export PATH="$qa_work/node_modules/.bin:$PATH"
+export QA_POSTGRES_MODULE="$qa_work/node_modules/postgres/src/index.js"
 export QA_STACK="$(mktemp -d "$qa_work/stack.XXXXXXXX")"
 if ! command -v psql >/dev/null; then
   sudo apt-get update && sudo apt-get install -y postgresql-client
