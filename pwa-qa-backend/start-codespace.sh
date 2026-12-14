@@ -29,6 +29,14 @@ fi
 root="$PWD"
 cd "$QA_STACK"
 supabase init --yes > "$QA_STACK/supabase-init.log" 2>&1
+# The dedicated QA Docker daemon can persist containers across Codespace stops.
+project_id="command-center-device-qa"
+sed -i "s/^project_id = .*/project_id = \"$project_id\"/" supabase/config.toml
+grep -Fx "project_id = \"$project_id\"" supabase/config.toml >/dev/null
+supabase stop --project-id "$project_id" --no-backup >> "$QA_STACK/supabase-init.log" 2>&1
+if [[ "$CODESPACE_NAME" == legendary-space-robot-p76q44v656j62r95q ]]; then
+  supabase stop --project-id stack.0b6bTZpa --no-backup >> "$QA_STACK/supabase-init.log" 2>&1
+fi
 docker network inspect command-center-qa >/dev/null 2>&1 || docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 command-center-qa >/dev/null
 # Match the registry used by the passing GitHub Actions job.
 export SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io
