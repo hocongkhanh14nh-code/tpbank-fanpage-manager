@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildQaMigration } from './bootstrap.mjs';
@@ -77,12 +78,28 @@ try {
       { role: 'admin', email: admin.email, password: admin.password }
     ], null, 2), { flag: 'wx', mode: 0o600 });
     const server = privatePreview({ root: 'pwa-exact', origin: httpsOrigin, commit: expected, publishableKey: values.ANON_KEY });
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(3210, '127.0.0.1', () => console.log(`Private QA ready at ${httpsOrigin}`));
-      const duration = setTimeout(resolve, 30 * 60_000);
-      for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { clearTimeout(duration); resolve(); });
-    });
-    server.close();
+    server.listen(3210, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const proxy = 'http://127.0.0.1:3210';
+      const authHeaders = { origin: httpsOrigin, apikey: values.ANON_KEY, 'content-type': 'application/json' };
+      const result = await fetch(`${proxy}/auth/v1/token?grant_type=password`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ email: owner.email, password: owner.password }),
+        signal: AbortSignal.timeout(10000),
+      });
+      assert.equal(result.status, 200, 'QA proxy Owner sign-in must work with the browser headers');
+      const session = await result.json();
+      assert.ok(session.access_token, 'QA proxy returned no Owner session');
+      const [review] = await post(`${proxy}/functions/v1/fanpage-command-review-v1`, values.ANON_KEY, { action: 'list' },
+        { origin: httpsOrigin, authorization: `Bearer ${session.access_token}` });
+      assert.equal(review, 200, 'QA proxy Owner review must work before the preview is announced');
+      console.log(`Private QA ready at ${httpsOrigin}`);
+      await new Promise(resolve => {
+        const duration = setTimeout(resolve, 30 * 60_000);
+        for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { clearTimeout(duration); resolve(); });
+      });
+    } finally {
+      server.close();
+    }
   }
 } finally { child.kill(); }
