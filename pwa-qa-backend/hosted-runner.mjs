@@ -103,7 +103,7 @@ try {
           });
           if (checked.status === 200 && (await checked.json()).commit === expected) {
             const signed = await fetch(httpsOrigin + '/auth/v1/token?grant_type=password', {
-              headers: { ...headers, ...authHeaders }, method: 'POST', redirect: 'manual',
+              headers: { ...headers, ...authHeaders, 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors' }, method: 'POST', redirect: 'manual',
               body: JSON.stringify({ email: owner.email, password: owner.password }),
               signal: AbortSignal.timeout(10000),
             });
