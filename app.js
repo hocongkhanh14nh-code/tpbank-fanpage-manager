@@ -14,7 +14,7 @@ import {publishingLab} from "./publish-qa-v44.js";
 import {livePublishing as internalPublishing} from "./publish-live-internal.js";
 import {schedulerModeOf} from "./scheduler-capability.mjs";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
-import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
+import {ORIGINALS,requiresImage,normalizedAssets,imageLink,visibleImageLinks} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
 import {commandCenter} from "./agent-command-ui.js";
 
@@ -802,12 +802,13 @@ function editorialThumb(item){
  // The old six-poster endpoint signs only the exact manifest-linked attachment.
  const legacy=LEGACY_MEDIA_MANIFEST.find(x=>x.id===item.id);
  if(legacy&&assets.some(a=>a.bucket==="fanpage-draft-media"&&a.path===legacy.id+"/"+legacy.sha256+".webp"))sources.push({get:async()=>safeUrl((await api("sign",{id:item.id},MEDIA_FN_URL)).url,true)});
- const values=[...assets,item.image_url,item.media_url,item.cover_url,meta.image_url,meta.imageUrl,meta.cover_url,meta.thumbnail_url,...(Array.isArray(meta.images)?meta.images:[]),...(Array.isArray(meta.media)?meta.media:[]),...(Array.isArray(item.media)?item.media:[])];
+ const values=[...visibleImageLinks(item,CONFIG.supabaseUrl),item.image_url,item.media_url,item.cover_url,...(Array.isArray(item.media)?item.media:[])];
+ const hidden=["published","archived"].includes(item.status)&&Array.isArray(meta.hidden_internal_images)?meta.hidden_internal_images:[];
  const seen=new Set();
  for(const value of values){
-  if(value?.type==="canva_design"||value?.bucket)continue;
+  if(value?.type==="canva_design"||value?.isLink||value?.bucket)continue;
   const url=safeUrl(typeof value==="string"?value:value?.url||value?.src);
-  if(url&&!seen.has(url)){seen.add(url);sources.push({get:async()=>url});}
+  if(url&&!hidden.some(x=>x?.url===url)&&!seen.has(url)){seen.add(url);sources.push({get:async()=>url});}
  }
  placeholder(sources.length?"Đang tải ảnh…":(assets.length?"Ảnh chưa khả dụng":"Chưa có ảnh"));
  if(!sources.length)return node;
@@ -891,7 +892,8 @@ function presentationAssets(item){
 }
 // Detach eligible attachments; published/archived hide only from Content Studio.
 function draftImageRemoval(item,asset){
-  if(!canSubmit()||!validAsset(item.id,asset))return null;
+  const external=!!asset.url&&!asset.bucket;
+  if(!canSubmit()||(external?!visibleImageLinks(item,CONFIG.supabaseUrl).some(x=>x.url===asset.url):!validAsset(item.id,asset)))return null;
   const locked=["approved","scheduled"].includes(item.status);
   const historical=["published","archived"].includes(item.status);
   if(historical&&!["owner","admin"].includes(role()))return null;
@@ -903,7 +905,8 @@ function draftImageRemoval(item,asset){
     if(busy||!btn.isConnected||!canSubmit())return;
     if(locked){
       msg.textContent="Cần Owner hủy lịch/hủy phê duyệt và đối soát Meta/Metricool trước khi xóa ảnh. Không thay đổi hàng đợi đang chạy.";
-      const target=document.querySelector("#lifecycle-actions")||document.querySelector("#live-publish-item");
+      const target=item.status==="scheduled"?document.querySelector("#live-publish-item"):document.querySelector("#lifecycle-actions")||document.querySelector("#live-publish-item");
+      if(item.status==="approved"&&role()==="owner")target?.querySelector?.('[data-lifecycle="cancel_approval"]')?.click();
       target?.scrollIntoView?.({block:"center"});
       return;
     }
@@ -912,9 +915,9 @@ function draftImageRemoval(item,asset){
     if(!window.confirm(warning))return;
     const epoch=sessionEpoch;busy=true;btn.disabled=true;msg.textContent="Đang xóa ảnh…";
     try{
-      const r=await mediaCall("remove_image",{id:item.id,bucket:asset.bucket,path:asset.path,expected_updated_at:item.updated_at});
+      const r=await mediaCall("remove_image",{id:item.id,...(external?{image_url:asset.url}:{bucket:asset.bucket,path:asset.path}),expected_updated_at:item.updated_at});
       if(epoch!==sessionEpoch)return;
-      if(r.item?.id!==item.id||r.removed!==true||presentationAssets(r.item).some(a=>a.bucket===asset.bucket&&a.path===asset.path)||(historical?r.presentation_only!==true:item.status==="pending_approval"&&r.item.status!=="draft"))throw Error("Máy chủ chưa xác nhận xóa ảnh. Hãy tải lại bài.");
+      if(r.item?.id!==item.id||r.removed!==true||(external?visibleImageLinks(r.item,CONFIG.supabaseUrl).some(a=>a.url===asset.url):presentationAssets(r.item).some(a=>a.bucket===asset.bucket&&a.path===asset.path))||(historical?r.presentation_only!==true:item.status==="pending_approval"&&r.item.status!=="draft"))throw Error("Máy chủ chưa xác nhận xóa ảnh. Hãy tải lại bài.");
       mergeItem(r.item);
       if(item.status==="pending_approval"){state.filter="draft";state.selectedId=item.id;renderFilters();}
       toast(historical?"Đã ẩn ảnh trong Content Studio; không thay đổi Facebook.":"Đã gỡ ảnh. File gốc được giữ nguyên.");
@@ -927,20 +930,16 @@ function draftImageRemoval(item,asset){
 function renderImagePreview(item, meta, allowRemoval=false) {
   const assets = presentationAssets(item);
   const privateAssets = Array.isArray(assets) ? assets.filter(x=>["fanpage-draft-media",ORIGINALS,...(ISOLATED_PREVIEW?["fanpage-v52-preview-media"]:[])].includes(x?.bucket)&&x?.path) : [];
-  const candidates = [
-    ...(Array.isArray(assets) ? assets.filter(x=>!privateAssets.includes(x)) : []),
-    item.image_url, item.media_url, item.cover_url, meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
-    ...(Array.isArray(meta.images) ? meta.images : []),
-    ...(Array.isArray(meta.media) ? meta.media : []),
-    ...(Array.isArray(item.media) ? item.media : []),
-  ];
-  const entries = new Map();
+  const persisted=visibleImageLinks(item,CONFIG.supabaseUrl);
+  const candidates=[item.image_url,item.media_url,item.cover_url,...(Array.isArray(item.media)?item.media:[])];
+  const entries=new Map(persisted.map(x=>[x.url,x]));
+  const hidden=["published","archived"].includes(item.status)&&Array.isArray(meta.hidden_internal_images)?meta.hidden_internal_images:[];
   for (const value of candidates) {
     const raw = typeof value === "string" ? value : (value?.url || value?.src || "");
     try {
       const url = new URL(raw);
       if (url.protocol !== "https:" || url.username || url.password || !["canva.link","canva.com","www.canva.com",new URL(CONFIG.supabaseUrl).hostname,"tpb.vn"].includes(url.hostname)) continue;
-      entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
+      if(!hidden.some(x=>x?.url===url.href)&&!entries.has(url.href))entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
     } catch { /* URL không hợp lệ */ }
   }
   if (!entries.size && !privateAssets.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
@@ -949,7 +948,9 @@ function renderImagePreview(item, meta, allowRemoval=false) {
     const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
     const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), class:"workspace-image", loading: "lazy", referrerpolicy: "no-referrer",
       onerror: (event) => { event.currentTarget.hidden = true; caption.textContent = "Không tải được ảnh. Hãy kiểm tra đường dẫn."; } });
-    return el("figure", { class: "draft-media-item" }, img, caption, link);
+    const figure=el("figure",{class:"draft-media-item"},img,caption,link);
+    const remove=allowRemoval&&persisted.some(x=>x.url===asset.url)?draftImageRemoval(item,asset):null;
+    return remove?el("div",{class:"draft-media-entry"},figure,remove):figure;
   }));
 }
 

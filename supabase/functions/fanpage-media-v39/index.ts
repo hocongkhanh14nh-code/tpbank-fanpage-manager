@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
-import {MAX_FILE,MAX_BATCH,UUID,HASH,ORIGINALS,normalizedAssets,metadataObject,requiresImage,formatOf,validAsset,attachAsset} from "./policy.js";
+import {MAX_FILE,MAX_BATCH,UUID,HASH,ORIGINALS,normalizedAssets,metadataObject,requiresImage,formatOf,validAsset,attachAsset,detachExternalImage} from "./policy.js";
 const ALLOWED_ORIGINS = new Set(["https://deploy-preview-1--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-3--tpbank-ai-fanpage-manager.netlify.app","https://tpbank-ai-fanpage-manager.netlify.app"]);
 const url=Deno.env.get("SUPABASE_URL")||"",service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",dbUrl=Deno.env.get("SUPABASE_DB_URL")||"";
 const anon=Deno.env.get("SUPABASE_ANON_KEY")||(()=>{try{return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")||"{}").default||""}catch{return ""}})();
@@ -74,17 +74,20 @@ Deno.serve(async(req:Request)=>{
  // Detach only from safe states. Approved/scheduled require existing verified cancellation.
  if(b.action==="remove_image"){
  if(!["idea","draft","rejected","pending_approval","published","archived"].includes(item.status))throw Error("LOCKED");
- if(typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.bucket!=="string"||typeof b.path!=="string")throw Error("INVALID");
+ if(typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||((typeof b.image_url==="string")?(b.bucket!==undefined||b.path!==undefined):(typeof b.bucket!=="string"||typeof b.path!=="string")))throw Error("INVALID");
  const [fresh]=await tx`SELECT date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS fresh FROM fanpage.content_items WHERE id=${item.id}::uuid`;
  if(!fresh.fresh)throw Error("STALE");
- const selected=assets.find((a:any)=>a?.bucket===b.bucket&&a?.path===b.path&&validAsset(item.id,a));
- if(!selected)throw Error("NOT_FOUND");
+ const external=typeof b.image_url==="string";
+ const selected=external?null:assets.find((a:any)=>a?.bucket===b.bucket&&a?.path===b.path&&validAsset(item.id,a));
+ const link=external?detachExternalImage(item,b.image_url,url):null;
+ if(external?!link:!selected)throw Error("NOT_FOUND");
  const m=metadataObject(item.metadata);
- const event={bucket:selected.bucket,path:selected.path,at:new Date().toISOString(),actor:user.id,previous_status:item.status};
+ const key=link?{url:link.url}:{bucket:selected.bucket,path:selected.path};
+ const event={...key,at:new Date().toISOString(),actor:user.id,previous_status:item.status};
  if(["published","archived"].includes(item.status)){
   if(member.role!=="owner"&&member.role!=="admin")throw Error("FORBIDDEN");
   const hidden=Array.isArray(m.hidden_internal_images)?m.hidden_internal_images:[];
-  if(hidden.some((h:any)=>h?.bucket===selected.bucket&&h?.path===selected.path))return {item,removed:true,presentation_only:true};
+  if(hidden.some((h:any)=>link?h?.url===link.url:h?.bucket===selected.bucket&&h?.path===selected.path))return {item,removed:true,presentation_only:true};
   if(hidden.length>=MAX_BATCH)throw Error("BATCH_LIMIT");
   m.hidden_internal_images=[...hidden,event];
   const [updated]=await tx`UPDATE fanpage.content_items SET metadata=${JSON.stringify(m)}::jsonb,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
@@ -94,11 +97,12 @@ Deno.serve(async(req:Request)=>{
  const [activeJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state<>'cancelled' LIMIT 1`;
  const [handoff]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${item.id}::uuid AND released_at IS NULL LIMIT 1`;
  if(activeJob||handoff)throw Error("LOCKED");
- const remaining=assets.filter((a:any)=>!(a?.bucket===selected.bucket&&a?.path===selected.path));
- m.requires_compliance_check=true;
- m.image_removal_history=[...(Array.isArray(m.image_removal_history)?m.image_removal_history:[]),event].slice(-50);
- m.image_status=remaining.some((a:any)=>validAsset(item.id,a))?"Đã gỡ ảnh; kiểm tra các ảnh còn lại":"Chưa có ảnh đính kèm hợp lệ";
- const [updated]=await tx`UPDATE fanpage.content_items SET media_assets=${JSON.stringify(remaining)}::jsonb,metadata=${JSON.stringify(m)}::jsonb,status=CASE WHEN status='pending_approval' THEN 'draft' ELSE status END,approved_by=NULL,approved_at=NULL,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
+ const remaining=link?link.assets:assets.filter((a:any)=>!(a?.bucket===selected.bucket&&a?.path===selected.path));
+ const next=link?link.meta:m;
+ next.requires_compliance_check=true;
+ next.image_removal_history=[...(Array.isArray(next.image_removal_history)?next.image_removal_history:[]),event].slice(-50);
+ next.image_status=remaining.some((a:any)=>validAsset(item.id,a))?"Đã gỡ ảnh; kiểm tra các ảnh còn lại":"Chưa có ảnh đính kèm riêng tư hợp lệ";
+ const [updated]=await tx`UPDATE fanpage.content_items SET media_assets=${JSON.stringify(remaining)}::jsonb,metadata=${JSON.stringify(next)}::jsonb,status=CASE WHEN status='pending_approval' THEN 'draft' ELSE status END,approved_by=NULL,approved_at=NULL,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
  return {item:updated,removed:true,presentation_only:false};
  }
  if(!DRAFT.includes(item.status))throw Error("LOCKED");

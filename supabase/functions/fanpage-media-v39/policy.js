@@ -41,3 +41,40 @@ export function destinationFor(fileName,selectedId,knownIds){
  return typeof id==="string"&&knownIds.includes(id)?id:null;
 }
 export function retryable(error){return !error?.status||error.status===408||error.status===429||error.status>=500;}
+
+// Image references persist in media_assets and metadata; never fetch or delete the remote file.
+const IMAGE_LINK_KEYS=["image_url","imageUrl","media_url","cover_url","thumbnail_url"];
+export function imageLink(value,origin){
+ if(value?.bucket)return null;
+ const raw=typeof value==="string"?value:(value?.url||value?.src);
+ if(typeof raw!=="string"||raw.length>4096)return null;
+ try{
+  const u=new URL(raw);
+  if(u.protocol!=="https:"||u.username||u.password||u.port||!(u.origin===new URL(origin).origin||["canva.link","canva.com","www.canva.com","tpb.vn"].includes(u.hostname)))return null;
+  return u.href;
+ }catch{return null}
+}
+export function externalImageEntries(item,origin){
+ const m=metadataObject(item?.metadata), assets=normalizedAssets(item?.media_assets);
+ const values=[...assets,...IMAGE_LINK_KEYS.map(k=>m[k]),...(Array.isArray(m.images)?m.images:[]),...(Array.isArray(m.media)?m.media:[])];
+ const entries=new Map();
+ for(const v of values){
+  const url=imageLink(v,origin);
+  if(url)entries.set(url,{url,isLink:v?.type==="canva_design",label:typeof v?.label==="string"?v.label:""});
+ }
+ return [...entries.values()];
+}
+export function detachExternalImage(item,selectedUrl,origin){
+ const url=imageLink(selectedUrl,origin);
+ if(!url||!externalImageEntries(item,origin).some(x=>x.url===url))return null;
+ const meta={...metadataObject(item.metadata)};
+ const keep=v=>imageLink(v,origin)!==url;
+ for(const k of IMAGE_LINK_KEYS)if(!keep(meta[k]))delete meta[k];
+ for(const k of ["images","media"])if(Array.isArray(meta[k]))meta[k]=meta[k].filter(keep);
+ return {url,meta,assets:normalizedAssets(item.media_assets).filter(keep)};
+}
+export function visibleImageLinks(item,origin){
+ const entries=externalImageEntries(item,origin),m=metadataObject(item?.metadata);
+ if(!["published","archived"].includes(item.status)||!Array.isArray(m.hidden_internal_images))return entries;
+ return entries.filter(a=>!m.hidden_internal_images.some(h=>h?.url===a.url));
+}

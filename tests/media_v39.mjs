@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const client=readFileSync(new URL("../media-v39-policy.js",import.meta.url),"utf8");
 assert.equal(client,readFileSync(new URL("../supabase/functions/fanpage-media-v39/policy.js",import.meta.url),"utf8"));
-const {formatOf,requiresImage,validAsset,attachAsset,destinationFor,retryable,normalizedAssets,ORIGINALS,MAX_FILE}=await import("data:text/javascript;base64,"+Buffer.from(client).toString("base64"));
+const {formatOf,requiresImage,validAsset,attachAsset,destinationFor,retryable,normalizedAssets,ORIGINALS,MAX_FILE,imageLink,externalImageEntries,detachExternalImage,visibleImageLinks}=await import("data:text/javascript;base64,"+Buffer.from(client).toString("base64"));
 const id="11111111-2222-4333-8444-555555555555",other="99999999-2222-4333-8444-555555555555",hash="a".repeat(64);
 const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l5sAAAAASUVORK5CYII=","base64"));
 assert.equal(formatOf(png).ext,"png");
@@ -42,7 +42,7 @@ const el=(tag,props={},...children)=>{
  return n;
 };
 const ctx=vm.createContext({el,URL,setTimeout,clearTimeout,queueMicrotask,CONFIG:{supabaseUrl:"https://storage.example.test"},sessionEpoch:0,
- mediaAssets:i=>i.media_assets||[],parseMeta:v=>v||{},validAsset,LEGACY_MEDIA_MANIFEST:[],MEDIA_FN_URL:"legacy",
+ mediaAssets:i=>i.media_assets||[],parseMeta:v=>v||{},validAsset,visibleImageLinks,imageLink,LEGACY_MEDIA_MANIFEST:[],MEDIA_FN_URL:"legacy",
  mediaCall:async(action,payload)=>{calls.push({action,payload});if(action==="sign")return {url:signed};if(replyMode==="error")throw Error("STALE");return {removed:true,item:{...fixture,media_assets:[]}};},
  api:async()=>{throw Error("legacy not configured")},window:{IntersectionObserver:null,confirm:()=>confirmed},canSubmit:()=>permitted,role:()=>"owner",
  document:{querySelector:()=>editing?{closest:()=>({hidden:false})}:null},mergeItem:i=>merged=i,toast:()=>{},state:{selectedId:id,view:"content"},sharedReview:()=>true,renderList:()=>{},renderDetail:()=>{},refresh:async()=>{}});
@@ -70,3 +70,17 @@ assert.doesNotMatch(removal,/DELETE FROM|\.remove\(|SET body=|fetch\(/i);
 assert.match(removal,/presentation_only:true/);assert.match(removal,/WHEN status=\x27pending_approval\x27 THEN \x27draft\x27/);assert.match(removal,/if\(activeJob\|\|handoff\)throw Error\("LOCKED"\)/);
 assert.ok(backend.lastIndexOf('if(!EDITORS.includes(member.role))',start)>0);
 console.log("PASS: poster thumbnail, all-state controls, historical display removal, stale/error/cancel and backend source guards");
+
+const origin="https://storage.example.test",target="https://tpb.vn/qa/poster.png",otherUrl="https://tpb.vn/qa/other.png";
+const linkItem={...fixture,media_assets:[a,{type:"image",url:target},{type:"image",url:otherUrl}],metadata:{image_url:target,cover_url:otherUrl,images:[target,otherUrl],media:[{src:target}],compliance:{overall:"PASS"},media_v39_required:true}};
+assert.equal(externalImageEntries(linkItem,origin).length,2);
+for(const bad of ["http://tpb.vn/qa","https://tpb.vn.evil.invalid/a","https://u:p@tpb.vn/a","https://tpb.vn:1234/a","javascript:alert(1)"])assert.equal(imageLink(bad,origin),null);
+const detached=detachExternalImage(linkItem,target,origin);
+assert.equal(detached.assets.length,2);assert.equal(detached.meta.image_url,undefined);
+assert.equal(detached.meta.cover_url,otherUrl);assert.deepEqual(detached.meta.images,[otherUrl]);assert.equal(detached.meta.media.length,0);
+assert.equal(detached.meta.compliance.overall,"PASS");assert.equal(detached.meta.media_v39_required,true);assert.equal(linkItem.metadata.image_url,target);
+assert.equal(detachExternalImage(linkItem,"https://tpb.vn/not-attached.png",origin),null);
+assert.equal(visibleImageLinks({...linkItem,status:"published",metadata:{...linkItem.metadata,hidden_internal_images:[{url:target}]}},origin).length,1);
+assert.equal(visibleImageLinks({...linkItem,status:"draft",metadata:{...linkItem.metadata,hidden_internal_images:[{url:target}]}},origin).length,2);
+assert.ok(ctx.draftImageRemoval(linkItem,{url:target}));
+console.log("PASS: external image allowlist, exact attachment matching, detach all matching stored refs, preserve unrelated fields and history");

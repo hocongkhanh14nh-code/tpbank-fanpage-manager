@@ -60,6 +60,19 @@ class TestWorkspace(unittest.TestCase):
                 if not prev:item["media_assets"].append(asset)
                 return ok({"item":item,"asset":prev or asset,"verified":True,"duplicate":bool(prev)})
             if a=="sign":return ok({"url":SB+"/storage/v1/object/sign/fanpage-originals-v39/"+b["path"]+"?token=synthetic"})
+            if a=="remove_image":
+                if b.get("expected_updated_at")!=item.get("updated_at"):return ok({"error":"STALE"},409)
+                if item["status"] in ["approved","scheduled"]:return ok({"error":"LOCKED"},409)
+                if item["status"] in ["published","archived"]:
+                    item["metadata"].setdefault("hidden_internal_images",[]).append({"url":b.get("image_url"),"bucket":b.get("bucket"),"path":b.get("path")})
+                    return ok({"item":item,"removed":True,"presentation_only":True})
+                if b.get("image_url"):
+                    item["metadata"].pop("image_url",None)
+                else:
+                    item["media_assets"]=[x for x in item["media_assets"] if x.get("path")!=b["path"]]
+                item["metadata"]["requires_compliance_check"]=True
+                if item["status"]=="pending_approval":item["status"]="draft"
+                return ok({"item":item,"removed":True,"presentation_only":False})
             if a=="submit_content":
                 if item.get("metadata",{}).get("media_v39_required") and not item["media_assets"]:return ok({"error":"Thiếu ảnh bắt buộc"},409)
                 item["status"]="pending_approval";return ok({"item":item})
@@ -278,6 +291,24 @@ class TestWorkspace(unittest.TestCase):
         self.assertEqual(approvals[0]["id"],"1")
         self.assertTrue(approvals[0]["acknowledge_override"])
         self.assertIn("xác nhận đã xử lý cảnh báo",approvals[0]["note"])
+    def test_external_image_pending_removal_returns_to_draft(self):
+        target="https://tpb.vn/qa/poster.png"
+        self.items[0]["metadata"]["image_url"]=target
+        self.login();self.tab("review");self.select("1")
+        self.page.get_by_role("button",name="Xóa ảnh đính kèm",exact=True).click()
+        expect(self.page.locator("#detail")).to_contain_text("Nháp")
+        self.assertEqual(self.items[0]["status"],"draft")
+        self.assertNotIn("image_url",self.items[0]["metadata"])
+        self.assertEqual([b["image_url"] for _,a,b in self.calls if a=="remove_image"],[target])
+    def test_external_image_published_hide_only(self):
+        target="https://tpb.vn/qa/poster.png"
+        self.items[3]["metadata"]["image_url"]=target
+        self.login();self.tab("posts");self.select("4")
+        self.page.get_by_role("button",name="Xóa ảnh đính kèm",exact=True).click()
+        expect(self.page.locator("#detail").get_by_role("button",name="Xóa ảnh đính kèm",exact=True)).to_have_count(0)
+        self.assertEqual(self.items[3]["status"],"published")
+        self.assertEqual(self.items[3]["metadata"]["image_url"],target)
+        self.assertEqual(len(self.items[3]["metadata"]["hidden_internal_images"]),1)
     def test_owner_manual_review_and_approve_without_typing(self):
         self.items[-1].update({"platform":"facebook","content_type":"post"})
         self.login();self.tab("review");self.select("5")
