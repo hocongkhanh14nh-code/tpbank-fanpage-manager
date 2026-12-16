@@ -10,7 +10,7 @@ const msgs:Record<string,[number,string]>={INVALID:[400,"Dữ liệu ảnh hoặ
 let db:any,storage:any;
 function sql(){if(!dbUrl)throw Error("UNAVAILABLE");return db??=postgres(dbUrl,{ssl:"require",max:2,prepare:false,connect_timeout:8,idle_timeout:20});}
 function store(){if(!url||!service)throw Error("UNAVAILABLE");return storage??=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}}).storage;}
-async function digest(bytes:Uint8Array){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");}
+async function digest(bytes:Uint8Array){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(bytes))),x=>x.toString(16).padStart(2,"0")).join("");}
 async function ensureBucket(){
  const s=store(),r=await s.getBucket(ORIGINALS);
  if(!r.error&&r.data){if(r.data.public)throw Error("UNAVAILABLE");return;}
@@ -91,7 +91,7 @@ Deno.serve(async(req:Request)=>{
   return {item:updated,removed:true,presentation_only:true};
  }
  if(item.published_at)throw Error("LOCKED");
- const [activeJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state NOT IN ('cancelled','blocked') LIMIT 1`;
+ const [activeJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state<>'cancelled' LIMIT 1`;
  const [handoff]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${item.id}::uuid AND released_at IS NULL LIMIT 1`;
  if(activeJob||handoff)throw Error("LOCKED");
  const remaining=assets.filter((a:any)=>!(a?.bucket===selected.bucket&&a?.path===selected.path));
