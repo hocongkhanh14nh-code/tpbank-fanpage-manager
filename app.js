@@ -787,13 +787,52 @@ function renderList() {
   }));
 }
 
-// Request private thumbnails only for visible cards; no storage, no public URL or change to asset validation.
+// Read-only thumbnail: use the actual attachment, never infer an image from the title.
 function editorialThumb(item){
- const node=el("span",{class:"premium-thumb","aria-hidden":"true"},el("span",{class:"premium-thumb-symbol",text:mediaAssets(item).length?"▧":"▤"}));
- const asset=mediaAssets(item).find(a=>validAsset(item.id,a));if(!asset||!window.IntersectionObserver)return node;
- const epoch=sessionEpoch,observer=new IntersectionObserver(async entries=>{if(!entries.some(e=>e.isIntersecting))return;observer.disconnect();if(!node.isConnected||epoch!==sessionEpoch)return;try{const r=await mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path});const u=new URL(r.url);if(!node.isConnected||epoch!==sessionEpoch||u.origin!==new URL(CONFIG.supabaseUrl).origin||u.protocol!=="https:"||u.username||u.password)return;const img=el("img",{alt:"",loading:"lazy",decoding:"async",referrerpolicy:"no-referrer"});img.addEventListener("load",()=>{if(node.isConnected&&epoch===sessionEpoch)node.replaceChildren(img);},{once:true});img.src=u.href;}catch{/* missing thumbnails never block editing */}},{rootMargin:"40px"});
- queueMicrotask(()=>{if(node.isConnected)observer.observe(node);});return node;
+ const assets=mediaAssets(item),meta=parseMeta(item.metadata)||{};
+ const origin=new URL(CONFIG.supabaseUrl).origin,epoch=sessionEpoch;
+ const node=el("span",{class:"premium-thumb","aria-hidden":"true"});
+ const placeholder=(label)=>node.replaceChildren(el("span",{class:"premium-thumb-placeholder"},el("span",{class:"premium-thumb-symbol",text:"▧"}),el("span",{class:"premium-thumb-label",text:label})));
+ const active=()=>node.isConnected&&epoch===sessionEpoch;
+ const safeUrl=(raw,privateOnly=false)=>{try{const u=new URL(raw);return u.protocol==="https:"&&!u.username&&!u.password&&(u.origin===origin||(!privateOnly&&u.origin==="https://tpb.vn"))?u.href:null;}catch{return null;}};
+ const sources=[];
+ for(const asset of assets){
+  if(validAsset(item.id,asset))sources.push({get:async()=>safeUrl((await mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path})).url,true)});
+ }
+ // The old six-poster endpoint signs only the exact manifest-linked attachment.
+ const legacy=LEGACY_MEDIA_MANIFEST.find(x=>x.id===item.id);
+ if(legacy&&assets.some(a=>a.bucket==="fanpage-draft-media"&&a.path===legacy.id+"/"+legacy.sha256+".webp"))sources.push({get:async()=>safeUrl((await api("sign",{id:item.id},MEDIA_FN_URL)).url,true)});
+ const values=[...assets,item.image_url,item.media_url,item.cover_url,meta.image_url,meta.imageUrl,meta.cover_url,meta.thumbnail_url,...(Array.isArray(meta.images)?meta.images:[]),...(Array.isArray(meta.media)?meta.media:[]),...(Array.isArray(item.media)?item.media:[])];
+ const seen=new Set();
+ for(const value of values){
+  if(value?.type==="canva_design"||value?.bucket)continue;
+  const url=safeUrl(typeof value==="string"?value:value?.url||value?.src);
+  if(url&&!seen.has(url)){seen.add(url);sources.push({get:async()=>url});}
+ }
+ placeholder(sources.length?"Đang tải ảnh…":(assets.length?"Ảnh chưa khả dụng":"Chưa có ảnh"));
+ if(!sources.length)return node;
+ // Mount before requesting; start only near viewport when supported.
+ async function load(){
+  for(const source of sources){
+   if(!active())return;
+   try{
+    const url=await source.get();if(!active())return;if(!url)continue;
+    const img=el("img",{alt:"",decoding:"async",referrerpolicy:"no-referrer"});
+    const loaded=await new Promise(resolve=>{let timer;const finish=ok=>{clearTimeout(timer);img.onload=null;img.onerror=null;resolve(ok);};img.onload=()=>finish(true);img.onerror=()=>finish(false);timer=setTimeout(()=>finish(false),15000);img.src=url;});
+    if(!active())return;if(loaded){node.replaceChildren(img);return;}
+   }catch(err){if(!active()||err?.status===401)return;}
+  }
+  if(active())placeholder("Không tải được ảnh");
+ }
+ queueMicrotask(()=>{
+  if(!active())return;
+  if(!window.IntersectionObserver){void load();return;}
+  const observer=new IntersectionObserver(entries=>{if(!entries.some(e=>e.isIntersecting))return;observer.disconnect();void load();},{rootMargin:"40px"});
+  observer.observe(node);
+ });
+ return node;
 }
+
 function fact(label, value) {
   const v = optionalText(value);
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
