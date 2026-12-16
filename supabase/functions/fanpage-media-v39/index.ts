@@ -72,6 +72,20 @@ Deno.serve(async(req:Request)=>{
  }
  if(!EDITORS.includes(member.role))throw Error("FORBIDDEN");
  if(!DRAFT.includes(item.status))throw Error("LOCKED");
+ // Detach one selected image only. Preserve shared originals, draft body and image requirements.
+ if(b.action==="remove_image"){
+ if(item.status!=="draft")throw Error("LOCKED");
+ if(typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.bucket!=="string"||typeof b.path!=="string")throw Error("INVALID");
+ const [fresh]=await tx`SELECT date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS fresh FROM fanpage.content_items WHERE id=${item.id}::uuid`;
+ if(!fresh.fresh)throw Error("STALE");
+ const selected=assets.find((a:any)=>a?.bucket===b.bucket&&a?.path===b.path&&validAsset(item.id,a));
+ if(!selected)throw Error("NOT_FOUND");
+ const remaining=assets.filter((a:any)=>!(a?.bucket===selected.bucket&&a?.path===selected.path));
+ const m=metadataObject(item.metadata);m.requires_compliance_check=true;
+ m.image_status=remaining.some((a:any)=>validAsset(item.id,a))?"Đã gỡ ảnh; kiểm tra các ảnh còn lại":"Chưa có ảnh đính kèm hợp lệ";
+ const [updated]=await tx`UPDATE fanpage.content_items SET media_assets=${JSON.stringify(remaining)}::jsonb,metadata=${JSON.stringify(m)}::jsonb,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
+ return {item:updated,removed:true};
+ }
  if(b.action==="require_image"){
  const m=metadataObject(item.metadata);m.media_v39_required=true;
  await tx`INSERT INTO fanpage_preview_v39.image_requirements(content_id,required) VALUES(${item.id}::uuid,true) ON CONFLICT(content_id) DO UPDATE SET required=true`;

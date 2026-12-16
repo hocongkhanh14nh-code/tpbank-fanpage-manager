@@ -29,3 +29,40 @@ assert.equal(retryable({status:429}),true);
 assert.equal(retryable({status:403}),false);
 assert.equal(normalizedAssets(JSON.stringify(JSON.stringify([a]))).length,1);
 console.log("PASS: 23 original media policy assertions");
+ 
+// Exercise the actual thumbnail and removal UI functions with isolated DOM/API fixtures.
+const source=readFileSync(new URL("../app.js",import.meta.url),"utf8");
+const backend=readFileSync(new URL("../supabase/functions/fanpage-media-v39/index.ts",import.meta.url),"utf8");
+const vm=await import("node:vm");
+const fixture={id,status:"draft",updated_at:"2026-12-16T00:00:00Z",title:"Fixture",body:"Unchanged",media_assets:[a]};
+let permitted=true,confirmed=true,editing=false,replyMode="ok",signed="https://storage.example.test/object",calls=[],merged=null,epoch=0;
+const el=(tag,props={},...children)=>{
+ const n={tag,props,children,isConnected:true,disabled:false,textContent:props.text||"",replaceChildren(...c){this.children=c},addEventListener(name,fn){this[name]=fn}};
+ if(tag==="img")Object.defineProperty(n,"src",{set(v){this.url=v;queueMicrotask(()=>v.includes("broken")?this.onerror?.():this.onload?.())}});
+ return n;
+};
+const ctx=vm.createContext({el,URL,setTimeout,clearTimeout,queueMicrotask,CONFIG:{supabaseUrl:"https://storage.example.test"},sessionEpoch:0,
+ mediaAssets:i=>i.media_assets||[],parseMeta:v=>v||{},validAsset,LEGACY_MEDIA_MANIFEST:[],MEDIA_FN_URL:"legacy",
+ mediaCall:async(action,payload)=>{calls.push({action,payload});if(action==="sign")return {url:signed};if(replyMode==="error")throw Error("STALE");return {removed:true,item:{...fixture,media_assets:[]}};},
+ api:async()=>{throw Error("legacy not configured")},window:{IntersectionObserver:null,confirm:()=>confirmed},canSubmit:()=>permitted,
+ document:{querySelector:()=>editing?{closest:()=>({hidden:false})}:null},mergeItem:i=>merged=i,toast:()=>{},state:{selectedId:id,view:"content"},sharedReview:()=>true,renderList:()=>{},renderDetail:()=>{},refresh:async()=>{}});
+function section(begin,end){const i=source.indexOf(begin),j=source.indexOf(end,i);assert.ok(i>=0&&j>i);return source.slice(i,j)}
+vm.runInContext(section("function editorialThumb(item){","\nfunction fact(label, value)")+"\n"+section("function draftImageRemoval(item,asset){","\nfunction renderImagePreview(item, meta"),ctx);
+const delay=()=>new Promise(resolve=>setTimeout(resolve,10));
+let thumb=ctx.editorialThumb(fixture);await delay();assert.equal(thumb.children[0].tag,"img");assert.equal(calls[0].payload.path,a.path);
+signed="https://untrusted.example.test/image";thumb=ctx.editorialThumb(fixture);await delay();assert.equal(thumb.children[0].children[1].props.text,"Không tải được ảnh");
+thumb=ctx.editorialThumb({...fixture,media_assets:[]});assert.equal(thumb.children[0].children[1].props.text,"Chưa có ảnh");
+permitted=false;assert.equal(ctx.draftImageRemoval(fixture,a),null);permitted=true;
+assert.equal(ctx.draftImageRemoval({...fixture,status:"approved"},a),null);
+const controls=ctx.draftImageRemoval(fixture,a),btn=controls.children[0],msg=controls.children[1];
+calls=[];confirmed=false;await btn.click();assert.equal(calls.length,0);
+confirmed=true;editing=true;await btn.click();assert.equal(calls.length,0);editing=false;
+replyMode="error";await btn.click();assert.equal(msg.textContent,"STALE");assert.equal(btn.disabled,false);
+replyMode="ok";await btn.click();assert.equal(calls.at(-1).action,"remove_image");assert.equal(calls.at(-1).payload.expected_updated_at,fixture.updated_at);assert.equal(merged.body,"Unchanged");assert.equal(merged.media_assets.length,0);
+const start=backend.indexOf('if(b.action==="remove_image")'),stop=backend.indexOf('if(b.action==="require_image")',start);
+assert.ok(start>0&&stop>start);const removal=backend.slice(start,stop);
+assert.match(removal,/item\.status!=="draft"/);assert.match(removal,/if\(!fresh\.fresh\)throw Error\("STALE"\)/);
+assert.match(removal,/validAsset\(item\.id,a\)/);assert.match(removal,/requires_compliance_check=true/);
+assert.doesNotMatch(removal,/DELETE FROM|\.remove\(|SET status=|SET body=/i);
+assert.ok(backend.lastIndexOf('if(!EDITORS.includes(member.role))',start)>0);
+console.log("PASS: poster thumbnail, draft-only removal UI, stale/error/cancel and backend source guards");

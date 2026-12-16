@@ -189,17 +189,17 @@ function ownerReviewQueue(el,request,bridge){
      status.textContent="Đang chuẩn bị kết quả nội bộ…";
      const prepared=await request("process",{id:pending.id,confirm:true});checkTask(prepared,["pending_review","accepted"]);
     }
-    pending=undefined;action="list";payload=undefined;
+    // Retain the idempotency key until the final verified snapshot reconciles the task.
+    action="list";payload=undefined;
    }
    const result=await request(action,payload);
    checkReply(result);
-   if(action==="enqueue")pending=undefined;
    const snapshot=action==="list"?result:await request("list");
    checkReply(snapshot);
    if(!Array.isArray(snapshot.tasks))throw Error("Chưa đọc được hàng đợi.");
    enabled=snapshot.enabled===true;tasks=snapshot.tasks;
    if(pending&&tasks.some(t=>t.id===pending.id&&t.kind===pending.kind))pending=undefined;
-   status.textContent=enabled?(tasks.length?"Đã tải tác vụ nội bộ.":"Chưa có tác vụ."):"Hàng đợi đang tắt.";
+   status.textContent=enabled?(pending?"Chưa đối soát được tác vụ. Bấm Thêm tác vụ để thử lại cùng ID.":tasks.length?"Đã tải tác vụ nội bộ.":"Chưa có tác vụ."):"Hàng đợi đang tắt.";
   }catch(error){
    enabled=false;
    status.textContent=(error?.message||"Chưa kết nối được hàng đợi.")+(pending?" Tải lại hàng đợi trước khi thử Thêm tác vụ cùng yêu cầu.":" Hãy tải lại hàng đợi.");
