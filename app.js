@@ -501,7 +501,7 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const navLabels = [["dashboard","Tổng quan"],...(["owner","admin"].includes(role())?[["director","Giao nhiệm vụ"]]:[]),["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê FB"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"],["director","Giao nhiệm vụ"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê FB"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
   enableNavSwipe(tabs);
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
