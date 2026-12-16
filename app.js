@@ -556,7 +556,13 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="director"){
     const target=document.getElementById("view-director");
     if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
-    replaceNodes(target,directorV4Panel(el,LIVE_ORIGIN&&role()==="owner"?(action,payload)=>api(action,payload,DIRECTOR_V4_URL):null));return;
+    const directorEpoch=sessionEpoch;
+    replaceNodes(target,directorV4Panel(el,LIVE_ORIGIN&&role()==="owner"?(action,payload)=>api(action,payload,DIRECTOR_V4_URL):null,LIVE_ORIGIN&&role()==="owner"?async prefill=>{
+      if(directorEpoch!==sessionEpoch||role()!=="owner"||state.view!=="director"||!target.isConnected)return;
+      await showView("content");
+      if(directorEpoch!==sessionEpoch||role()!=="owner"||state.view!=="content")return;
+      openNewDraft(prefill);
+    }:null));return;
   }
   if(state.view==="care"){
     const target=document.getElementById("view-care");

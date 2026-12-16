@@ -49,8 +49,13 @@ class TestWorkspace(unittest.TestCase):
             if a=="prepare":
                 task=next((t for t in self.director_tasks if t["id"]==b["id"]),None)
                 if task is None:
-                    task={"id":b["id"],"brief":b["brief"],"state":"pending_review","result":{"steps":[{"role":"analyst","status":"partial","detail":"Synthetic aggregate"}],"calendar":[]}}
+                    task={"id":b["id"],"brief":b["brief"],"state":"pending_review","result":{"steps":[{"role":"analyst","status":"partial","detail":"Synthetic aggregate"}],"calendar":[{"date":b["brief"]["startDate"],"topic":"Synthetic planning topic","caption":"Synthetic draft caption","poster":"Synthetic poster brief"}]}}
                     self.director_tasks.append(task)
+                return ok({**env,"task":task})
+            if a=="accept":
+                task=next((t for t in self.director_tasks if t["id"]==b["id"]),None)
+                if task is None:return ok({"error":"not_found"},404)
+                task["state"]="accepted"
                 return ok({**env,"task":task})
             return ok({"error":"invalid"},400)
         if url.endswith("/fanpage-media-v39"):
@@ -337,6 +342,14 @@ class TestWorkspace(unittest.TestCase):
         self.assertEqual(set(payloads[0]),{"action","id","confirm","brief"})
         self.assertEqual(set(payloads[0]["brief"]),{"goals","startDate","days","product"})
         self.assertEqual(payloads[0]["brief"]["days"],7)
+        expect(self.page.get_by_role("button",name="Mở nháp",exact=False)).to_have_count(0)
+        self.page.get_by_role("button",name="Xác nhận nội bộ",exact=True).click()
+        expect(self.page.get_by_text("Đã xác nhận nội bộ",exact=True)).to_be_visible()
+        self.page.get_by_role("button",name="Mở nháp",exact=False).click()
+        expect(self.page.locator("#new-draft-title")).to_have_value("Synthetic planning topic")
+        expect(self.page.locator("#new-draft-body")).to_have_value("Synthetic draft caption")
+        expect(self.page.locator("#new-draft-image-required")).to_be_checked()
+        self.assertFalse(any(action=="create_draft" for _,action,_ in self.calls))
         self.tab("ai")
         expect(self.page.get_by_role("button",name="Giao nhiệm vụ",exact=True)).to_be_visible()
         expect(self.page.get_by_label("Yêu cầu AI Director",exact=True)).to_have_count(0)
