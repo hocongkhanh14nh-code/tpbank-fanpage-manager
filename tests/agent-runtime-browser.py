@@ -214,6 +214,15 @@ try:
         page.get_by_label("Yêu cầu AI Director V4").fill("Poster OTP 123456")
         page.get_by_role("button",name="Phân tích & phân công").click()
         expect(page.get_by_role("button",name="Giao nhiệm vụ nội bộ")).to_be_disabled()
+        # Local rendering uses only the approved bundled logo; no image service.
+        png = page.evaluate("""async () => {
+          const {renderDraftPoster}=await import('/director-v4-poster.mjs');
+          const url=await renderDraftPoster('Anh chị muốn tìm hiểu QR Vạn năng?');
+          const img=new Image();img.src=url;await img.decode();
+          return {type:url.slice(0,22),w:img.naturalWidth,h:img.naturalHeight,bytes:url.length};
+        }""")
+        assert png["type"]=="data:image/png;base64," and png["w"]==1080 and png["h"]==1080 and png["bytes"]>10000,png
+        print("Director V4 local branded PNG canvas PASS")
         print("Director V4 mobile DOM / mock task persistence PASS")
         # Exact Preview 22 root provides PWA login and a separate QA link; no live API.
         preview = "https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app"

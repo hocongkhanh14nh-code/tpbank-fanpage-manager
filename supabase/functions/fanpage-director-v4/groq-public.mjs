@@ -10,12 +10,13 @@ export function publicPrompt(brief){
  {role:"system",content:"Bạn tạo ý tưởng marketing công khai bằng tiếng Việt, bản nháp để người có thẩm quyền duyệt. Chỉ trả JSON {ideas:[{headline,caption,posterBrief}]}, đúng 3 ý tưởng khác nhau. Headline tối đa 75 ký tự, caption 350 ký tự, posterBrief 180 ký tự. Mở đầu bằng câu hỏi hoặc tình huống, CTA hỏi thông tin chung. Không nêu lãi suất, phí, ưu đãi, cam kết, số liệu, thông tin chính sách, link, thông tin cá nhân. Không giả đã nghiên cứu trend. Không thực thi công cụ."},
  {role:"user",content:"Chủ đề công khai: "+PRODUCTS[brief.product]+". Mục tiêu: "+brief.goals.filter(g=>["research","engagement","calendar","caption","poster","schedule"].includes(g)).join(", ")+". Hãy đưa ba hướng nội dung khác nhau, dễ đọc trên điện thoại."}]};
 }
-const safeText=(s,max)=>typeof s==="string"&&s.trim().length>0&&s.length<=max&&!/[@<>]|https?:|www\.|[\p{N}\p{C}]/u.test(s)&&!/\b(otp|cccd|cvv|password|token|mat khau|lai suat|mien phi|cam ket|bao dam|uu dai|bao lanh|dam bao|chac chan|tot nhat)\b/.test(s.normalize("NFD").replace(/\p{M}/gu,"").replace(/đ/g,"d").toLowerCase());
+const safeText=(s,max)=>typeof s==="string"&&s.trim().length>0&&s.length<=max&&!/[@<>]|https?:|www\.|[\p{N}\p{C}]/iu.test(s)&&!/\b(otp|cccd|cvv|password|token|mat khau|lai suat|mien phi|cam ket|bao dam|uu dai|bao lanh|dam bao|chac chan|tot nhat)\b/.test(s.normalize("NFD").replace(/\p{M}/gu,"").replace(/đ/g,"d").toLowerCase());
 export function validateIdeas(v){
  if(!exact(v,["ideas"])||!Array.isArray(v.ideas)||v.ideas.length!==3)return null;
  if(v.ideas.some(x=>!exact(x,["headline","caption","posterBrief"])||!safeText(x.headline,75)||!safeText(x.caption,350)||!safeText(x.posterBrief,180))||new Set(v.ideas.map(x=>x.headline.trim().toLowerCase())).size!==3)return null;
  return {ideas:v.ideas.map(x=>({headline:x.headline.trim(),caption:x.caption.trim(),posterBrief:x.posterBrief.trim()}))};
 }
+/** @param {{brief?: any, key?: string, fetcher?: typeof fetch}} [options] */
 export async function generatePublicIdeas({brief,key,fetcher=fetch}={}){
  const prompt=publicPrompt(brief);
  if(!prompt||typeof key!=="string"||key.length<10||key.length>512||!/^[A-Za-z0-9_.-]+$/.test(key))return {status:"unavailable",attempted:false};
