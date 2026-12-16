@@ -1,0 +1,75 @@
+import {interpret,LABELS} from "./agent-command-v4-policy.mjs";
+const goalLabels={research:"Nghiên cứu xu hướng",engagement:"Đo tương tác",calendar:"Lịch nội dung",caption:"Caption",poster:"Brief poster",schedule:"Giờ đăng đề xuất",care:"Chăm sóc KH",sales:"Bán hàng",incident:"Kỹ thuật",audit:"Kiểm toán"};
+const states={queued:"Đã xếp hàng",pending_review:"Chờ Owner rà soát",accepted:"Đã xác nhận nội bộ",cancelled:"Đã hủy"};
+export function directorV4Panel(el,request=null){
+ const input=el("textarea",{"aria-label":"Yêu cầu AI Director V4",maxlength:1600,rows:5,placeholder:"Nhập mục tiêu công việc công khai, thời hạn và kết quả mong muốn.",style:"width:100%;box-sizing:border-box;max-width:100%;font-size:16px;resize:vertical"});
+ const out=el("div",{role:"status","aria-live":"polite"}),history=el("div",{}),notice=el("p",{role:"status","aria-live":"polite"});
+ const button=(text,onclick,primary=false)=>el("button",{type:"button",class:primary?"btn btn-primary":"btn btn-ghost",style:"min-height:44px;white-space:normal;max-width:100%",text,onclick});
+ let parsed=null,busy=false,pending=null,enabled=false;
+ const submit=button("Giao nhiệm vụ nội bộ",()=>run("prepare"),true);submit.disabled=true;
+ const refresh=button("Tải nhiệm vụ",()=>run("list"));
+ const analyze=button("Phân tích & phân công",()=>{
+  if(busy||pending)return;
+  parsed=interpret(input.value);out.replaceChildren();
+  if(parsed.status!=="plan"){
+   const reasons={invalid:"Nhập yêu cầu từ 1 đến 1.600 ký tự.",sensitive:"Không nhập URL, mã truy cập hoặc dữ liệu cá nhân.",restricted:"Yêu cầu có thao tác hoặc dữ liệu bị giới hạn.",multiple_dates:"Chỉ định một ngày bắt đầu và số ngày.",invalid_date:"Ngày bắt đầu không hợp lệ.",multiple_duration:"Chỉ định một khoảng thời gian.",duration:"Thời lượng từ 1 đến 30 ngày.",unknown_number:"Có số liệu chưa xác định được mục đích. Dùng ngày bắt đầu hoặc số ngày.",date_range:"Ngày bắt đầu phải trong 366 ngày tới.",unknown:"Hãy nêu kết quả công việc mong muốn."};
+   out.textContent=reasons[parsed.reason]||"Chưa hiểu mục tiêu.";draw();return;
+  }
+  const b=parsed.brief;
+  out.append(el("p",{text:"Bắt đầu "+b.startDate+" · "+b.days+" ngày"+(parsed.inferredDays?" (mặc định, có thể sửa yêu cầu)":"")}),
+   el("p",{text:"Mục tiêu: "+b.goals.map(g=>goalLabels[g]).join(" · ")}),
+   el("p",{text:"Phân công đề xuất: "+parsed.roles.map(r=>LABELS[r]).join(" → ")}),
+   el("p",{class:"hint",text:"Bản V4 phân tuyến theo quy tắc, chưa phải mô hình AI ngữ nghĩa. Chỉ dữ liệu mục tiêu đã chuẩn hóa được lưu. Nghiên cứu web, poster thật và đăng bài chưa tự thực hiện."}));
+  if(!request)out.append(el("p",{text:"Chưa có quyền Owner hoặc kết nối thực thi."}));
+  draw();
+ },true);
+ function draw(){
+  input.disabled=busy||!!pending;analyze.disabled=busy||!!pending;refresh.disabled=busy||!request;
+  submit.disabled=busy||!request||(!pending&&(!parsed||parsed.status!=="plan"));
+  submit.textContent=pending?"Thử lại cùng mã nhiệm vụ":"Giao nhiệm vụ nội bộ";
+ }
+ function check(r){if(r?.scope!=="director_v4_internal"||r.sent!==false||r.dispatched!==false)throw Error("Chưa xác nhận chế độ an toàn.");return r;}
+ function render(r){
+  if(!Array.isArray(r.tasks))throw Error("Danh sách nhiệm vụ không hợp lệ.");
+  enabled=r.enabled===true;
+  if(pending&&r.tasks.some(t=>t.id===pending.id))pending=null;
+  history.replaceChildren(...r.tasks.map(t=>{
+   const card=el("section",{class:"workspace-card"},el("h4",{text:"Nhiệm vụ "+t.id.slice(0,8)}),el("p",{text:states[t.state]||"Chưa xác minh"}),el("p",{text:t.brief.startDate+" · "+t.brief.days+" ngày · "+t.brief.goals.map(g=>goalLabels[g]||g).join(", ")}));
+   for(const a of t.result?.steps||[])card.append(el("p",{text:(LABELS[a.role]||a.role)+" · "+a.status+" — "+a.detail}));
+   for(const day of t.result?.calendar||[])card.append(el("p",{text:day.date+" · "+day.topic+" · "+day.poster+" · "+day.caption}));
+   if(t.result?.coverage)card.append(el("p",{class:"hint",text:t.result.coverage}));
+   if(t.state==="pending_review"&&enabled)card.append(button("Xác nhận nội bộ",()=>run("accept",t.id)));
+   if(["queued","pending_review"].includes(t.state))card.append(button("Hủy nhiệm vụ",()=>run("cancel",t.id)));
+   return card;
+  }));
+  notice.textContent=enabled?(r.tasks.length?"Đã tải nhiệm vụ nội bộ.":"Chưa có nhiệm vụ."):"V4 chưa bật hoặc đang khóa an toàn.";
+ }
+ async function run(action,id){
+  if(busy||!request)return;
+  busy=true;draw();notice.textContent="Đang đối soát…";
+  try{
+   if(action==="prepare"){
+    const hadPending=!!pending;
+    const first=check(await request("list"));render(first);
+    if(hadPending&&!pending){parsed=null;input.value="";out.replaceChildren();return;}
+    if(!enabled)throw Error("V4 chưa bật hoặc đang khóa an toàn.");
+    // If a previous request was committed, the list reconciles it. Never create a second task automatically.
+    if(!pending&&action==="prepare"&&parsed===null)return;
+    if(!pending){if(parsed?.status!=="plan")return;pending={id:crypto.randomUUID(),brief:parsed.brief,confirm:true};}
+    const current=pending;
+    const r=check(await request("prepare",current));
+    if(r.task?.id!==current.id||!["pending_review","accepted"].includes(r.task.state))throw Error("Chưa xác nhận kết quả.");
+    parsed=null;input.value="";out.replaceChildren();
+    render(check(await request("list")));
+   }else{
+    if(action!=="list")check(await request(action,{id,confirm:true}));
+    const hadPending=!!pending;render(check(await request("list")));
+    if(hadPending&&!pending){parsed=null;input.value="";out.replaceChildren();}
+   }
+  }catch(e){notice.textContent=(e?.message||"Chưa kết nối được.")+(pending?" Tải nhiệm vụ hoặc thử lại cùng mã.":"");}
+  finally{busy=false;draw();}
+ }
+ // No automatic network call on mount, no browser storage of raw requests.
+ draw();
+ return el("section",{class:"workspace-card","aria-label":"AI Director V4"},el("h2",{text:"AI DIRECTOR V4.0"}),el("p",{class:"hint",text:"Giao nhiệm vụ bằng tiếng Việt. Chỉ nhập nội dung công khai. Không tự duyệt, đăng bài, gửi tin hoặc thay đổi Production."}),input,el("div",{class:"row"},analyze,submit),out,el("div",{class:"row"},refresh),notice,history);
+}

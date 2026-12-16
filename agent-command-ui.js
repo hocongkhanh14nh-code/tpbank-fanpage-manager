@@ -55,8 +55,8 @@ function directorCommandPanel(el, selectQueue) {
     if(!selectQueue(selectedKind)){output.append(el('p',{text:'Hàng đợi đang bận hoặc có tác vụ chưa xác minh. Hãy kiểm tra trong Nhiệm vụ.'}));return;}
     input.value='';reset();
   });
-  const shortcuts=el('div',{class:'row',style:'display:flex;flex-wrap:wrap;gap:6px'},...Object.values(directorKinds).map(label=>el('button',{type:'button',class:'btn btn-ghost',style:'min-height:44px;max-width:100%;white-space:normal',text:label,onclick:()=>{input.value=label;classify();}})));
-  return el('section',{class:'workspace-card', 'aria-label':'Giao việc AI Director'},el('h3',{text:'AI Director · Giao việc'}),el('p',{class:'hint',text:'Phân tuyến cục bộ, không gọi mô hình AI. Không nhập thông tin khách hàng, mã truy cập hoặc hồ sơ. Chỉ 3 loại tác vụ nội bộ được hỗ trợ; các yêu cầu khác chỉ lập phương án. Bấm Giao & chuẩn bị nội bộ để tạo và chuẩn bị kết quả; không tự duyệt, không gửi/đăng.'}),input,shortcuts,el('button',{type:'button',class:'btn btn-primary',style:'min-height:44px;max-width:100%;white-space:normal',text:'Phân tích yêu cầu',onclick:classify}),bridge,output);
+
+  return el('section',{class:'workspace-card', 'aria-label':'Giao việc AI Director'},el('h3',{text:'AI Director · Giao việc (tác vụ cũ)'}),el('p',{class:'hint',text:'Phân tuyến cục bộ, không gọi mô hình AI. Không nhập thông tin khách hàng, mã truy cập hoặc hồ sơ. Chỉ 3 loại tác vụ nội bộ được hỗ trợ; các yêu cầu khác chỉ lập phương án. Bấm Giao & chuẩn bị nội bộ để tạo và chuẩn bị kết quả; không tự duyệt, không gửi/đăng.'}),input,el('button',{type:'button',class:'btn btn-primary',style:'min-height:44px;max-width:100%;white-space:normal',text:'Phân tích yêu cầu',onclick:classify}),bridge,output);
 }
 
 function legacyCommandCenter(el){

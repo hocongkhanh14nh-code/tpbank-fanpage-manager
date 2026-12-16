@@ -17,6 +17,7 @@ import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v
 import {ORIGINALS,requiresImage,normalizedAssets,imageLink,visibleImageLinks} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
 import {commandCenter} from "./agent-command-ui.js";
+import {directorV4Panel} from "./agent-command-v4-ui.mjs";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
@@ -24,6 +25,7 @@ const SKILL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-marketing-skill
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
 const CARE_STATUS_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v1-prod-status`;
 const COMMAND_REVIEW_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-command-review-v1`;
+const DIRECTOR_V4_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-director-v4`;
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
 const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
@@ -41,7 +43,7 @@ const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v4
 const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
-const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","care","settings"];
+const VIEWS = ["dashboard","director","content","review","calendar","media","posts","facebook","relaunch","ai","care","settings"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -499,12 +501,13 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê FB"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const navLabels = [["dashboard","Tổng quan"],...(["owner","admin"].includes(role())?[["director","Giao nhiệm vụ"]]:[]),["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê FB"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
   enableNavSwipe(tabs);
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
   const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
   const aiView=el("section",{id:"view-ai",role:"tabpanel","aria-labelledby":"tab-ai",hidden:true});
+  const directorView=el("section",{id:"view-director",role:"tabpanel","aria-labelledby":"tab-director",hidden:true});
   const careView=el("section",{id:"view-care",role:"tabpanel","aria-labelledby":"tab-care",hidden:true});
   const settingsView=el("section",{id:"view-settings",role:"tabpanel","aria-labelledby":"tab-settings",hidden:true});
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-content" },
@@ -519,7 +522,7 @@ function renderShell() {
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
+  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,directorView,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
   mount(header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
@@ -550,6 +553,11 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
+  if(state.view==="director"){
+    const target=document.getElementById("view-director");
+    if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
+    replaceNodes(target,directorV4Panel(el,LIVE_ORIGIN&&role()==="owner"?(action,payload)=>api(action,payload,DIRECTOR_V4_URL):null));return;
+  }
   if(state.view==="care"){
     const target=document.getElementById("view-care");
     if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
@@ -655,6 +663,7 @@ function renderAiWorkspace(){
       ? (action,payload)=>api(action,payload,COMMAND_REVIEW_FN_URL)
       : null;
     target.prepend(commandCenter(el,review));
+    target.prepend(el("section",{class:"workspace-card"},el("h3",{text:"AI Director V4.0"}),el("button",{type:"button",class:"btn btn-primary",text:"Mở giao nhiệm vụ",onclick:()=>showView("director")})));
   }
   if(requiresSkill&&mayReadSkill)void loadSkill();
 }
