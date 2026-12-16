@@ -140,3 +140,27 @@ jobs:
       - name: Verify service worker shell references
         run: |
           node --input-type=module -e 'import {readFileSync,existsSync} from "node:fs"; const sw=readFileSync("sw.js","utf8"); const paths=sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/"\.\/([^"]+)"/g); for(const [,p] of paths){if(!existsSync(p))throw Error("missing shell "+p);} console.log("Service worker shell files exist");'
+
+
+  content_review_regression:
+    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/content-review-base-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.57.0-noble
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - run: deno check --no-config supabase/functions/fanpage-media-v39/index.ts
+      - run: node tests/media_v39.mjs
+      - run: python -m pip install --disable-pip-version-check --retries 2 --timeout 30 playwright==1.57.0
+      - name: Run full browser regression against intercepted synthetic API
+        run: |
+          python -m http.server 4173 --bind 127.0.0.1 > /tmp/ui-http.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          python tests/workspace_v34_regression.py

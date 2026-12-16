@@ -150,11 +150,17 @@ class TestWorkspace(unittest.TestCase):
         if url.endswith("/fanpage-owner-v36"):
             if self.role!="owner":return ok({"error":"forbidden"},403)
             if a=="owner_permissions":return ok({"owner_override":True,"manage_reviewers":True})
+            if a=="owner_manual_compliance":
+                i=next(i for i in self.items if i["id"]==b["id"])
+                if not b.get("acknowledge_manual") or len(b.get("note",""))<10 or b.get("expected_updated_at")!=i.get("updated_at"):return ok({"error":"ACK_REQUIRED"},400)
+                i["metadata"]={"compliance":{"overall":"WARNING"},"requires_compliance_check":False}
+                i["updated_at"]="2026-12-16T00:01:00Z"
+                return ok({"item":i,"manual_review":True})
             if a=="owner_review":
                 i=next(i for i in self.items if i["id"]==b["id"])
-                if not b.get("acknowledge_override"):return ok({"error":"ACK_REQUIRED"},400)
+                if b.get("decision")=="approve" and i.get("metadata",{}).get("compliance",{}).get("overall")=="WARNING" and not b.get("acknowledge_override"):return ok({"error":"ACK_REQUIRED"},400)
                 if b.get("expected_updated_at")!=i.get("updated_at"):return ok({"error":"STALE"},409)
-                i["status"]="approved";return ok({"item":i,"override":True})
+                i["status"]="approved" if b.get("decision")=="approve" else "rejected";return ok({"item":i,"override":True})
             if a=="list_reviewers":return ok({"items":self.reviewers})
             if a=="grant_reviewer":
                 reviewer={"user_id":"qa-approver","display_name":b["display_name"],"email":b["email"],"is_active":True}
@@ -255,7 +261,7 @@ class TestWorkspace(unittest.TestCase):
         self.select("1")
         self.assertEqual(self.page.locator("#view-review").evaluate("""root=>{const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;const bad=[];while(n=w.nextNode())if(/^(null|undefined)$/i.test(n.textContent.trim())&&n.parentElement.getClientRects().length)bad.push(n.textContent);return bad;}"""),[])
         self.tab("posts");expect(self.page.locator("#editor-head h2")).to_have_text("Content Studio")
-    def test_owner_warning_requires_note_and_fail_or_none_stay_blocked(self):
+    def test_owner_warning_optional_note_and_fail_or_none_stay_blocked(self):
         self.login();self.tab("review");expect(self.page.locator("#list .item")).to_have_count(3)
         for item_id in ("2", "5"):
             self.select(item_id)
@@ -263,29 +269,49 @@ class TestWorkspace(unittest.TestCase):
             expect(self.page.locator("#warning-ack")).to_have_count(0)
         self.select("1")
         approve=self.page.locator('[data-action="approve"]')
-        self.page.check("#warning-ack");expect(approve).to_be_disabled()
-        self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
-        expect(approve).to_be_enabled()
-        approve.click();self.page.locator('[data-confirm="approve"]').click()
+        expect(approve).to_be_disabled()
+        self.page.check("#warning-ack");expect(approve).to_be_enabled()
+        approve.click()
         expect(self.page.locator("#list .item")).to_have_count(2)
         approvals=[b for _,a,b in self.calls if a=="owner_review"]
         self.assertEqual(len(approvals),1)
         self.assertEqual(approvals[0]["id"],"1")
         self.assertTrue(approvals[0]["acknowledge_override"])
-        self.assertEqual(approvals[0]["note"],"Đã xác minh cảnh báo trong ca QA")
+        self.assertIn("xác nhận đã xử lý cảnh báo",approvals[0]["note"])
+    def test_owner_manual_review_and_approve_without_typing(self):
+        self.items[-1].update({"platform":"facebook","content_type":"post"})
+        self.login();self.tab("review");self.select("5")
+        btn=self.page.locator('[data-action="manual-approve"]')
+        expect(btn).to_be_disabled()
+        self.page.check("#manual-compliance-ack");expect(btn).to_be_enabled()
+        btn.click()
+        expect(self.page.locator("#list .item")).to_have_count(2)
+        calls=[b for _,a,b in self.calls if a in ["owner_manual_compliance","owner_review"]]
+        self.assertEqual(len(calls),2)
+        self.assertEqual(calls[1]["expected_updated_at"],"2026-12-16T00:01:00Z")
+        self.assertTrue(calls[1]["acknowledge_override"])
+        self.assertTrue(all(len(b["note"])>=10 for b in calls))
+    def test_pass_one_click_no_note(self):
+        self.items[0]["metadata"]={"compliance":{"overall":"PASS"}}
+        self.login();self.tab("review");self.select("1")
+        btn=self.page.locator('[data-action="approve"]')
+        expect(btn).to_be_enabled();btn.click()
+        expect(self.page.locator("#list .item")).to_have_count(2)
+        calls=[b for _,a,b in self.calls if a=="owner_review"]
+        self.assertEqual(len(calls),1);self.assertEqual(calls[0]["note"],"")
     def test_approver_restrictions(self):
         self.role="approver";self.login();self.tab("review")
         expect(self.page.locator("#list .item")).to_have_count(3)
         self.select("1");approve=self.page.locator('[data-action="approve"]')
-        self.page.check("#warning-ack");expect(approve).to_be_disabled()
-        self.page.fill("#review-note","Ghi chú đủ dài QA");expect(approve).to_be_enabled()
+        expect(approve).to_be_disabled()
+        self.page.check("#warning-ack");expect(approve).to_be_enabled()
         for id in ["2","5"]:
             self.select(id);expect(self.page.locator('[data-action="approve"]')).to_be_disabled()
         self.tab("settings");expect(self.page.locator("#reviewer-management")).to_have_count(0)
         self.assertFalse(any(a=="owner_permissions" or a=="owner_review" for _,a,_ in self.calls))
     def test_manage_reviewers(self):
         self.login();self.tab("settings")
-        expect(self.page.locator("#owner-override-status")).to_have_text("Owner: có thể kiểm tra thủ công khi chưa có kết quả, duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL vẫn bị chặn.")
+        expect(self.page.locator("#owner-override-status")).to_have_text("Owner: có thể kiểm tra thủ công, duyệt WARNING khi xác nhận; ghi chú không bắt buộc. Bài FAIL vẫn bị chặn.")
         expect(self.page.locator("#reviewer-list")).to_contain_text("Chưa có kiểm duyệt viên")
         self.page.fill("#reviewer-email","reviewer@example.invalid")
         self.page.fill("#reviewer-name","Kiểm duyệt QA")
@@ -422,7 +448,7 @@ class TestWorkspace(unittest.TestCase):
         self.page.get_by_role("button",name="Lưu nháp",exact=True).click()
         expect(self.page.locator('#list [data-id="'+NEW_ID+'"]')).to_have_count(1)
         self.assertEqual(sum(i["id"]==NEW_ID for i in self.items),1)
-        self.select(NEW_ID);self.page.locator('[data-action="submit"]').click();self.page.locator('[data-confirm="submit"]').click()
+        self.select(NEW_ID);self.page.locator('[data-action="submit"]').click()
         expect(self.page.locator('[data-action="approve"]')).to_be_visible(timeout=20000)
         self.assertEqual(next(i for i in self.items if i["id"]==NEW_ID)["status"],"pending_approval")
     def test_automation_switches_and_test_codes(self):
@@ -516,9 +542,9 @@ class TestWorkspace(unittest.TestCase):
         self.tab("review");self.select("1");self.page.check("#warning-ack")
         expect(self.page.locator("#auto-queue-v45")).to_have_count(0)
         expect(self.page.locator('[data-action="approve"]')).to_have_text("Duyệt & đặt lịch")
+        self.page.get_by_text("Ghi chú (không bắt buộc)",exact=True).click()
         self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
         self.page.locator('[data-action="approve"]').click()
-        self.page.locator('[data-confirm="approve"]').click()
         expect(self.page.locator("#list .item")).to_have_count(2)
         self.tab("care")
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Đã đặt lịch")
@@ -550,10 +576,10 @@ class TestWorkspace(unittest.TestCase):
         self.items[0].update({"platform":"facebook","content_type":"post"})
         self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
         expect(self.page.locator("#auto-queue-v45")).to_have_count(0)
+        self.page.get_by_text("Ghi chú (không bắt buộc)",exact=True).click()
         self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
         expect(self.page.locator('[data-action="approve"]')).not_to_have_text("Duyệt & đặt lịch")
         self.page.locator('[data-action="approve"]').click()
-        self.page.locator('[data-confirm="approve"]').click()
         expect(self.page.locator("#list .item")).to_have_count(2)
         self.tab("care")
         expect(self.page.locator("#live-publish-v45")).to_contain_text("Luồng chuyển lịch cũ đã ngừng")
@@ -563,12 +589,12 @@ class TestWorkspace(unittest.TestCase):
         self.live_test=True;self.live_enabled=True;self.scheduler_mode="internal_v1"
         self.items[0].update({"platform":"facebook","content_type":"post"})
         self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
+        self.page.get_by_text("Ghi chú (không bắt buộc)",exact=True).click()
         self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
         expect(self.page.locator("#auto-queue-v45")).to_have_count(0)
         expect(self.page.locator('[data-action="approve"]')).to_have_text("Duyệt & đặt lịch")
-        self.page.locator('[data-action="approve"]').click()
         self.assertFalse(any(a=="approve_queue" for _,a,_ in self.calls))
-        self.page.locator('[data-confirm="approve"]').click()
+        self.page.locator('[data-action="approve"]').click()
         expect(self.page.locator("#list .item")).to_have_count(2)
         payloads=[b for _,a,b in self.calls if a=="approve_queue"]
         self.assertEqual(len(payloads),1)
@@ -580,10 +606,10 @@ class TestWorkspace(unittest.TestCase):
         self.live_test=True;self.live_enabled=True;self.scheduler_mode="internal_v1"
         self.items[0].update({"platform":"facebook","content_type":"post"})
         self.login();self.tab("review");self.select("1");self.page.check("#warning-ack")
+        self.page.get_by_text("Ghi chú (không bắt buộc)",exact=True).click()
         self.page.fill("#review-note","Đã xác minh cảnh báo trong ca QA")
-        self.page.locator('[data-action="approve"]').click()
         self.scheduler_mode=None
-        self.page.locator('[data-confirm="approve"]').click()
+        self.page.locator('[data-action="approve"]').click()
         expect(self.page.get_by_text("Phiên bản Scheduler chưa xác minh hoặc đã thay đổi.",exact=False)).to_be_visible()
         self.assertFalse(any(a=="approve_queue" for _,a,_ in self.calls))
         self.assertEqual(self.items[0]["status"],"pending_approval")

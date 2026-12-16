@@ -71,21 +71,37 @@ Deno.serve(async(req:Request)=>{
  return {required,present:ok.present,assets:assets.filter((a:any)=>validAsset(item.id,a)).length};
  }
  if(!EDITORS.includes(member.role))throw Error("FORBIDDEN");
- if(!DRAFT.includes(item.status))throw Error("LOCKED");
- // Detach one selected image only. Preserve shared originals, draft body and image requirements.
+ // Detach only from safe states. Approved/scheduled require existing verified cancellation.
  if(b.action==="remove_image"){
- if(item.status!=="draft")throw Error("LOCKED");
+ if(!["idea","draft","rejected","pending_approval","published","archived"].includes(item.status))throw Error("LOCKED");
  if(typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.bucket!=="string"||typeof b.path!=="string")throw Error("INVALID");
  const [fresh]=await tx`SELECT date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS fresh FROM fanpage.content_items WHERE id=${item.id}::uuid`;
  if(!fresh.fresh)throw Error("STALE");
  const selected=assets.find((a:any)=>a?.bucket===b.bucket&&a?.path===b.path&&validAsset(item.id,a));
  if(!selected)throw Error("NOT_FOUND");
- const remaining=assets.filter((a:any)=>!(a?.bucket===selected.bucket&&a?.path===selected.path));
- const m=metadataObject(item.metadata);m.requires_compliance_check=true;
- m.image_status=remaining.some((a:any)=>validAsset(item.id,a))?"Đã gỡ ảnh; kiểm tra các ảnh còn lại":"Chưa có ảnh đính kèm hợp lệ";
- const [updated]=await tx`UPDATE fanpage.content_items SET media_assets=${JSON.stringify(remaining)}::jsonb,metadata=${JSON.stringify(m)}::jsonb,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
- return {item:updated,removed:true};
+ const m=metadataObject(item.metadata);
+ const event={bucket:selected.bucket,path:selected.path,at:new Date().toISOString(),actor:user.id,previous_status:item.status};
+ if(["published","archived"].includes(item.status)){
+  if(member.role!=="owner"&&member.role!=="admin")throw Error("FORBIDDEN");
+  const hidden=Array.isArray(m.hidden_internal_images)?m.hidden_internal_images:[];
+  if(hidden.some((h:any)=>h?.bucket===selected.bucket&&h?.path===selected.path))return {item,removed:true,presentation_only:true};
+  if(hidden.length>=MAX_BATCH)throw Error("BATCH_LIMIT");
+  m.hidden_internal_images=[...hidden,event];
+  const [updated]=await tx`UPDATE fanpage.content_items SET metadata=${JSON.stringify(m)}::jsonb,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
+  return {item:updated,removed:true,presentation_only:true};
  }
+ if(item.published_at)throw Error("LOCKED");
+ const [activeJob]=await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE content_id=${item.id}::uuid AND state NOT IN ('cancelled','blocked') LIMIT 1`;
+ const [handoff]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${item.id}::uuid AND released_at IS NULL LIMIT 1`;
+ if(activeJob||handoff)throw Error("LOCKED");
+ const remaining=assets.filter((a:any)=>!(a?.bucket===selected.bucket&&a?.path===selected.path));
+ m.requires_compliance_check=true;
+ m.image_removal_history=[...(Array.isArray(m.image_removal_history)?m.image_removal_history:[]),event].slice(-50);
+ m.image_status=remaining.some((a:any)=>validAsset(item.id,a))?"Đã gỡ ảnh; kiểm tra các ảnh còn lại":"Chưa có ảnh đính kèm hợp lệ";
+ const [updated]=await tx`UPDATE fanpage.content_items SET media_assets=${JSON.stringify(remaining)}::jsonb,metadata=${JSON.stringify(m)}::jsonb,status=CASE WHEN status='pending_approval' THEN 'draft' ELSE status END,approved_by=NULL,approved_at=NULL,updated_by=${user.id}::uuid,updated_at=greatest(clock_timestamp(),updated_at+interval '1 millisecond') WHERE id=${item.id}::uuid RETURNING *`;
+ return {item:updated,removed:true,presentation_only:false};
+ }
+ if(!DRAFT.includes(item.status))throw Error("LOCKED");
  if(b.action==="require_image"){
  const m=metadataObject(item.metadata);m.media_v39_required=true;
  await tx`INSERT INTO fanpage_preview_v39.image_requirements(content_id,required) VALUES(${item.id}::uuid,true) ON CONFLICT(content_id) DO UPDATE SET required=true`;
