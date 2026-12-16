@@ -48,7 +48,7 @@ const VIEW_KEY = "fm.view.v1";
 
 const STATUS = {
   idea: "Ý tưởng", draft: "Nháp", pending_approval: "Chờ duyệt", approved: "Đã duyệt",
-  rejected: "Bị từ chối", scheduled: "Đã hẹn giờ", published: "Đã đăng", archived: "Lưu trữ",
+  rejected: "Bị từ chối", scheduled: "Đã hẹn giờ", published: "Meta đã đăng · chưa xác minh công khai", archived: "Lưu trữ",
 };
 const ROLE = {
   owner: "Chủ sở hữu", admin: "Quản trị", editor: "Biên tập", approver: "Người duyệt",
@@ -1159,7 +1159,7 @@ function renderActions(item, level, warningText = "") {
   const why = item.status === "pending_approval"
     ? "Bài đang chờ người duyệt. Tài khoản của bạn không có quyền duyệt."
     : item.status === "approved" ? "Bài đã duyệt nội dung. Kiểm tra trạng thái hàng đợi đăng tự động."
-    : item.status === "scheduled" ? "Lịch từ xa cũ: cần đối soát, không tạo lịch mới hoặc đăng lại." : item.status === "published" ? "Trạng thái nội bộ: Đã đăng. Kiểm tra bằng chứng bài trên Facebook."
+    : item.status === "scheduled" ? "Lịch từ xa cũ: cần đối soát, không tạo lịch mới hoặc đăng lại." : item.status === "published" ? "Meta xác nhận xuất bản. Chưa xác minh hiển thị công khai; không đăng lại khi chưa đối soát."
     : "Không có thao tác nào cho bài này với quyền hiện tại.";
   box.append(el("p", { class: "hint", text: why }));
   return box;
