@@ -257,7 +257,7 @@ async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","reschedule_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&["owner_review","owner_manual_compliance"].includes(action))||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","reschedule_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content","remove_image"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&["owner_review","owner_manual_compliance"].includes(action))||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes)invalidateReads();
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes)invalidateReads();}
@@ -787,13 +787,52 @@ function renderList() {
   }));
 }
 
-// Request private thumbnails only for visible cards; no storage, no public URL or change to asset validation.
+// Read-only thumbnail: use the actual attachment, never infer an image from the title.
 function editorialThumb(item){
- const node=el("span",{class:"premium-thumb","aria-hidden":"true"},el("span",{class:"premium-thumb-symbol",text:mediaAssets(item).length?"▧":"▤"}));
- const asset=mediaAssets(item).find(a=>validAsset(item.id,a));if(!asset||!window.IntersectionObserver)return node;
- const epoch=sessionEpoch,observer=new IntersectionObserver(async entries=>{if(!entries.some(e=>e.isIntersecting))return;observer.disconnect();if(!node.isConnected||epoch!==sessionEpoch)return;try{const r=await mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path});const u=new URL(r.url);if(!node.isConnected||epoch!==sessionEpoch||u.origin!==new URL(CONFIG.supabaseUrl).origin||u.protocol!=="https:"||u.username||u.password)return;const img=el("img",{alt:"",loading:"lazy",decoding:"async",referrerpolicy:"no-referrer"});img.addEventListener("load",()=>{if(node.isConnected&&epoch===sessionEpoch)node.replaceChildren(img);},{once:true});img.src=u.href;}catch{/* missing thumbnails never block editing */}},{rootMargin:"40px"});
- queueMicrotask(()=>{if(node.isConnected)observer.observe(node);});return node;
+ const assets=mediaAssets(item),meta=parseMeta(item.metadata)||{};
+ const origin=new URL(CONFIG.supabaseUrl).origin,epoch=sessionEpoch;
+ const node=el("span",{class:"premium-thumb","aria-hidden":"true"});
+ const placeholder=(label)=>node.replaceChildren(el("span",{class:"premium-thumb-placeholder"},el("span",{class:"premium-thumb-symbol",text:"▧"}),el("span",{class:"premium-thumb-label",text:label})));
+ const active=()=>node.isConnected&&epoch===sessionEpoch;
+ const safeUrl=(raw,privateOnly=false)=>{try{const u=new URL(raw);return u.protocol==="https:"&&!u.username&&!u.password&&(u.origin===origin||(!privateOnly&&u.origin==="https://tpb.vn"))?u.href:null;}catch{return null;}};
+ const sources=[];
+ for(const asset of assets){
+  if(validAsset(item.id,asset))sources.push({get:async()=>safeUrl((await mediaCall("sign",{id:item.id,bucket:asset.bucket,path:asset.path})).url,true)});
+ }
+ // The old six-poster endpoint signs only the exact manifest-linked attachment.
+ const legacy=LEGACY_MEDIA_MANIFEST.find(x=>x.id===item.id);
+ if(legacy&&assets.some(a=>a.bucket==="fanpage-draft-media"&&a.path===legacy.id+"/"+legacy.sha256+".webp"))sources.push({get:async()=>safeUrl((await api("sign",{id:item.id},MEDIA_FN_URL)).url,true)});
+ const values=[...assets,item.image_url,item.media_url,item.cover_url,meta.image_url,meta.imageUrl,meta.cover_url,meta.thumbnail_url,...(Array.isArray(meta.images)?meta.images:[]),...(Array.isArray(meta.media)?meta.media:[]),...(Array.isArray(item.media)?item.media:[])];
+ const seen=new Set();
+ for(const value of values){
+  if(value?.type==="canva_design"||value?.bucket)continue;
+  const url=safeUrl(typeof value==="string"?value:value?.url||value?.src);
+  if(url&&!seen.has(url)){seen.add(url);sources.push({get:async()=>url});}
+ }
+ placeholder(sources.length?"Đang tải ảnh…":(assets.length?"Ảnh chưa khả dụng":"Chưa có ảnh"));
+ if(!sources.length)return node;
+ // Mount before requesting; start only near viewport when supported.
+ async function load(){
+  for(const source of sources){
+   if(!active())return;
+   try{
+    const url=await source.get();if(!active())return;if(!url)continue;
+    const img=el("img",{alt:"",decoding:"async",referrerpolicy:"no-referrer"});
+    const loaded=await new Promise(resolve=>{let timer;const finish=ok=>{clearTimeout(timer);img.onload=null;img.onerror=null;resolve(ok);};img.onload=()=>finish(true);img.onerror=()=>finish(false);timer=setTimeout(()=>finish(false),15000);img.src=url;});
+    if(!active())return;if(loaded){node.replaceChildren(img);return;}
+   }catch(err){if(!active()||err?.status===401)return;}
+  }
+  if(active())placeholder("Không tải được ảnh");
+ }
+ queueMicrotask(()=>{
+  if(!active())return;
+  if(!window.IntersectionObserver){void load();return;}
+  const observer=new IntersectionObserver(entries=>{if(!entries.some(e=>e.isIntersecting))return;observer.disconnect();void load();},{rootMargin:"40px"});
+  observer.observe(node);
+ });
+ return node;
 }
+
 function fact(label, value) {
   const v = optionalText(value);
   return v ? [el("dt", { text: label }), el("dd", { text: v })] : [];
@@ -845,7 +884,29 @@ function renderPrivateImage(item, asset) {
   }).catch(err=>{caption.textContent=err.message||"Không tải được ảnh.";});
   return box;
 }
-function renderImagePreview(item, meta) {
+// Remove only the selected private attachment from a draft; never delete the stored file.
+function draftImageRemoval(item,asset){
+  if(!canSubmit()||item.status!=="draft"||!validAsset(item.id,asset))return null;
+  const msg=el("p",{class:"hint",role:"status",text:""});
+  const btn=el("button",{class:"btn btn-ghost draft-remove-image",type:"button",text:"Xóa ảnh","aria-label":"Xóa ảnh "+(asset.label||"đính kèm")});
+  let busy=false;
+  btn.addEventListener("click",async()=>{
+    if(busy||!btn.isConnected||!canSubmit())return;
+    if(document.querySelector('#detail [data-action="save-draft"]')?.closest(".confirm")?.hidden===false){msg.textContent="Hãy lưu hoặc hủy phần chỉnh sửa nội dung trước khi xóa ảnh.";return;}
+    if(!window.confirm("Xóa ảnh này khỏi bài nháp? Nội dung và file ảnh gốc vẫn được giữ nguyên."))return;
+    const epoch=sessionEpoch;busy=true;btn.disabled=true;msg.textContent="Đang xóa ảnh…";
+    try{
+      const r=await mediaCall("remove_image",{id:item.id,bucket:asset.bucket,path:asset.path,expected_updated_at:item.updated_at});
+      if(epoch!==sessionEpoch)return;
+      if(r.item?.id!==item.id||r.removed!==true||mediaAssets(r.item).some(a=>a.bucket===asset.bucket&&a.path===asset.path))throw Error("Máy chủ chưa xác nhận xóa ảnh. Hãy tải lại bài.");
+      mergeItem(r.item);toast("Đã xóa ảnh khỏi bài nháp. File gốc được giữ nguyên.");
+      if(state.selectedId===item.id&&sharedReview(state.view)){renderList();renderDetail();await refresh();}
+    }catch(err){if(epoch===sessionEpoch&&btn.isConnected){msg.textContent=err.message||"Không xóa được ảnh.";btn.disabled=false;}}
+    finally{busy=false;}
+  });
+  return el("div",{class:"draft-remove-image-controls"},btn,msg);
+}
+function renderImagePreview(item, meta, allowRemoval=false) {
   const assets = mediaAssets(item);
   const privateAssets = Array.isArray(assets) ? assets.filter(x=>["fanpage-draft-media",ORIGINALS,...(ISOLATED_PREVIEW?["fanpage-v52-preview-media"]:[])].includes(x?.bucket)&&x?.path) : [];
   const candidates = [
@@ -865,7 +926,7 @@ function renderImagePreview(item, meta) {
     } catch { /* URL không hợp lệ */ }
   }
   if (!entries.size && !privateAssets.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
-  return el("div", { class: "draft-media" }, ...privateAssets.map(asset=>renderPrivateImage(item,asset)), ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
+  return el("div", { class: "draft-media" }, ...privateAssets.map(asset=>{const figure=renderPrivateImage(item,asset),remove=allowRemoval?draftImageRemoval(item,asset):null;return remove?el("div",{class:"draft-media-entry"},figure,remove):figure;}), ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
     const link = el("a", { href: asset.url, target: "_blank", rel: "noopener noreferrer", text: asset.isLink ? "Mở thiết kế Canva" : "Mở ảnh gốc" });
     const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
     const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), class:"workspace-image", loading: "lazy", referrerpolicy: "no-referrer",
@@ -910,7 +971,7 @@ function renderDetail() {
     el("div", { class: "section-title", text: "Nội dung bài" }),
     el("div", { class: "body", text: str(item.body) }),
     el("div", { class: "section-title", text: "Hình ảnh trong bài đăng" }),
-    renderImagePreview(item, meta),
+    renderImagePreview(item, meta, true),
     canSubmit()&&SUBMITTABLE.includes(item.status)?renderBatchImages([item],item.id):null,
     tags.length ? el("div", { class: "section-title", text: "Hashtag" }) : null,
     tags.length ? el("div", { class: "tags" }, tags.map((t) => el("span", { class: "tag", text: `#${t.replace(/^#/, "")}` }))) : null,
