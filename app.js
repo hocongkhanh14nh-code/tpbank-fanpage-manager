@@ -926,7 +926,7 @@ function renderImagePreview(item, meta, allowRemoval=false) {
     } catch { /* URL không hợp lệ */ }
   }
   if (!entries.size && !privateAssets.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
-  return el("div", { class: "draft-media" }, ...privateAssets.map(asset=>el("div",{class:"draft-media-entry"},renderPrivateImage(item,asset),allowRemoval?draftImageRemoval(item,asset):null)), ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
+  return el("div", { class: "draft-media" }, ...privateAssets.map(asset=>{const figure=renderPrivateImage(item,asset),remove=allowRemoval?draftImageRemoval(item,asset):null;return remove?el("div",{class:"draft-media-entry"},figure,remove):figure;}), ...Array.from(entries.values()).slice(0,8).map((asset, index) => {
     const link = el("a", { href: asset.url, target: "_blank", rel: "noopener noreferrer", text: asset.isLink ? "Mở thiết kế Canva" : "Mở ảnh gốc" });
     const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
     const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), class:"workspace-image", loading: "lazy", referrerpolicy: "no-referrer",
