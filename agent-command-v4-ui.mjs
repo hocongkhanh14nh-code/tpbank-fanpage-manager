@@ -1,14 +1,33 @@
 import {interpret,LABELS} from "./agent-command-v4-policy.mjs";
 import {renderDraftPoster} from "./director-v4-poster.mjs";
+import {summarizeMetaReport} from "./director-v4-meta.mjs";
 const goalLabels={research:"Nghiên cứu xu hướng",engagement:"Đo tương tác",calendar:"Lịch nội dung",caption:"Caption",poster:"Brief poster",schedule:"Giờ đăng đề xuất",care:"Chăm sóc KH",sales:"Bán hàng",incident:"Kỹ thuật",audit:"Kiểm toán"};
 const states={queued:"Đã xếp hàng",pending_review:"Chờ Owner rà soát",accepted:"Đã xác nhận nội bộ",cancelled:"Đã hủy"};
-export function directorV4Panel(el,request=null,openDraft=null){
+export function directorV4Panel(el,request=null,openDraft=null,readMeta=null){
  const input=el("textarea",{"aria-label":"Yêu cầu AI Director V4",maxlength:1600,rows:5,placeholder:"Nhập mục tiêu công việc công khai, thời hạn và kết quả mong muốn.",style:"width:100%;box-sizing:border-box;max-width:100%;font-size:16px;resize:vertical"});
  const out=el("div",{role:"status","aria-live":"polite"}),history=el("div",{}),notice=el("p",{role:"status","aria-live":"polite"});
  const button=(text,onclick,primary=false)=>el("button",{type:"button",class:primary?"btn btn-primary":"btn btn-ghost",style:"min-height:44px;white-space:normal;max-width:100%",text,onclick});
  let parsed=null,busy=false,pending=null,enabled=false;
  const submit=button("Giao nhiệm vụ nội bộ",()=>run("prepare"),true);submit.disabled=true;
  const refresh=button("Tải nhiệm vụ",()=>run("list"));
+ const metaOut=el("div",{role:"status","aria-live":"polite"});
+ let metaBusy=false;
+ const metaRead=button("Đọc thống kê Facebook",async()=>{
+  if(metaBusy||busy||typeof readMeta!=="function")return;
+  metaBusy=true;metaRead.disabled=true;metaOut.textContent="Đang đọc báo cáo…";
+  try{const result=summarizeMetaReport(await readMeta());if(!result)throw Error("Không xác minh được báo cáo đúng Fanpage.");
+   const number=n=>n===null?"Chưa có dữ liệu":n.toLocaleString("vi-VN");
+   metaOut.replaceChildren(el("p",{text:"Meta · "+result.from+" – "+result.to}),
+    el("p",{text:"Bài feed đọc được: "+number(result.feedRows)+(result.feedComplete?"":" (chưa đầy đủ)")}),
+    el("p",{text:"Tương tác: "+number(result.engagement)+" · "+result.days+" ngày có dữ liệu"}),
+    el("p",{text:"Hai nhóm 7 ngày liên tiếp: "+number(result.prior)+" → "+number(result.recent)+(result.change===null?"":" · "+result.change+"%")}),
+    el("p",{class:"hint",text:"Chưa có reach. Đây là dữ liệu Meta đọc trong phiên, không phải Metricool, không phải xu hướng toàn thị trường; không gửi sang Groq."}));
+  }catch(e){metaOut.textContent=e?.message||"Không đọc được thống kê.";}
+  finally{metaBusy=false;metaRead.disabled=false;}
+ });
+ metaRead.disabled=typeof readMeta!=="function";
+ const metaBox=el("details",{class:"workspace-card"},el("summary",{text:"AI Analyst · Dữ liệu Meta"}),metaRead,metaOut);
+
  const snapshotInput=el("textarea",{"aria-label":"Số liệu Metricool tổng hợp",maxlength:1900,rows:3,placeholder:"JSON tổng hợp (không chứa ID, tên khách hàng, token)",style:"width:100%;box-sizing:border-box;font-size:16px"});
  const importButton=button("Lưu số liệu tham khảo",async()=>{
   if(busy||!request)return;
@@ -112,5 +131,5 @@ export function directorV4Panel(el,request=null,openDraft=null){
  }
  // No automatic network call on mount, no browser storage of raw requests.
  draw();
- return el("section",{class:"workspace-card","aria-label":"AI Director V4"},el("h2",{text:"AI DIRECTOR V4.0"}),el("p",{class:"hint",text:"Giao nhiệm vụ bằng tiếng Việt. Chỉ nhập nội dung công khai. Không tự duyệt, đăng bài, gửi tin hoặc thay đổi Production."}),input,el("div",{class:"row"},analyze,submit),out,evidenceBox,el("div",{class:"row"},refresh),notice,history);
+ return el("section",{class:"workspace-card","aria-label":"AI Director V4"},el("h2",{text:"AI DIRECTOR V4.0"}),el("p",{class:"hint",text:"Giao nhiệm vụ bằng tiếng Việt. Chỉ nhập nội dung công khai. Không tự duyệt, đăng bài, gửi tin hoặc thay đổi Production."}),input,el("div",{class:"row"},analyze,submit),out,metaBox,evidenceBox,el("div",{class:"row"},refresh),notice,history);
 }

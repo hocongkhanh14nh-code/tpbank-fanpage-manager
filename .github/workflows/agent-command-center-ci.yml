@@ -202,7 +202,7 @@ jobs:
         with:
           deno-version: v2.9.8
       - run: deno check --no-config supabase/functions/fanpage-director-v4/index.ts
-      - run: node --test tests/agent-command-v4.test.mjs tests/director-v4-groq.test.mjs
+      - run: node --test tests/agent-command-v4.test.mjs tests/director-v4-groq.test.mjs tests/director-v4-meta.test.mjs
       - name: Test additive migration on disposable PostgreSQL
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

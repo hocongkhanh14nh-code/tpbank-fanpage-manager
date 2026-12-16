@@ -562,7 +562,7 @@ async function showView(name,{keepFilter=false}={}) {
       await showView("content");
       if(directorEpoch!==sessionEpoch||role()!=="owner"||state.view!=="content")return;
       openNewDraft(prefill);
-    }:null));return;
+    }:null,LIVE_ORIGIN&&role()==="owner"?()=>api("insights_90d",{},META_FN_URL):null));return;
   }
   if(state.view==="care"){
     const target=document.getElementById("view-care");

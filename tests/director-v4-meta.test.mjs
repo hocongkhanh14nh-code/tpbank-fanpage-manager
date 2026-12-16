@@ -1,0 +1,7 @@
+import test from "node:test";import assert from "node:assert/strict";import {summarizeMetaReport} from "../director-v4-meta.mjs";
+const values=Array.from({length:14},(_,i)=>({end_time:new Date(Date.UTC(2026,11,1+i,17)).toISOString(),value:i<7?10:20}));
+const r={page_name:"Ngân hàng Tiên Phong - TPBank Phú Quốc",checked_at:"2026-12-16T00:00:00Z",period:{since:"2026-09-17T00:00:00Z",until:"2026-12-16T00:00:00Z"},posts:{ok:true,records:[{id:"not exported",permalink_url:"private",likes:2}],has_more:true},page_insights:{ok:true,metrics:[{name:"page_post_engagements",period:"day",values}]}};
+test("aggregate only, correct consecutive 7-day comparisons",()=>{const a=summarizeMetaReport(r);assert.equal(a.days,14);assert.equal(a.prior,70);assert.equal(a.recent,140);assert.equal(a.change,100);assert.equal(a.engagement,210);assert.equal(a.feedComplete,false);assert.equal(a.reach,null);assert.ok(!JSON.stringify(a).includes("not exported"));});
+test("wrong page rejected",()=>assert.equal(summarizeMetaReport({...r,page_name:"Other"}),null));
+test("missing not zero",()=>{const a=summarizeMetaReport({...r,posts:{ok:false},page_insights:{ok:false}});assert.equal(a.engagement,null);assert.equal(a.feedRows,null);assert.equal(a.change,null);});
+test("duplicate day and gaps prevent comparison",()=>{const a=summarizeMetaReport({...r,page_insights:{ok:true,metrics:[{name:"page_post_engagements",period:"day",values:[...values,values[0]]}]}});assert.equal(a.days,13);assert.equal(a.change,null);});
