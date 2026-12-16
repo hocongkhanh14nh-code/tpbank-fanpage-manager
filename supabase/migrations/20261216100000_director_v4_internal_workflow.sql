@@ -243,7 +243,7 @@ begin
    if jsonb_typeof(x) is distinct from 'object' then valid:=false;exit;end if;
    if (select array_agg(k2 order by k2) from jsonb_object_keys(x) k2) is distinct from array['caption','headline','posterBrief'] then valid:=false;exit;end if;
    foreach v in array array['headline','caption','posterBrief'] loop
-    if jsonb_typeof(x->v) is distinct from 'string' or length(btrim(x->>v))<1 or length(x->>v)>case v when 'headline' then 75 when 'caption' then 350 else 180 end or (x->>v) ~ '[0-9@<>[:cntrl:]]' then valid:=false;end if;
+    if jsonb_typeof(x->v) is distinct from 'string' or length(btrim(x->>v))<1 or length(x->>v)>(case v when 'headline' then 75 when 'caption' then 350 else 180 end) or (x->>v) ~ '[0-9@<>[:cntrl:]]' then valid:=false;end if;
    end loop;
   end loop;
  end if;
