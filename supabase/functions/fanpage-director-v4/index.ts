@@ -12,7 +12,7 @@ const dbUrl = Deno.env.get("SUPABASE_DB_URL");
 const key = Deno.env.get("SUPABASE_ANON_KEY") ??
   (() => { try { return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}").default; } catch { return null; } })();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const actions = ["list","prepare","accept","cancel"];
+const actions = ["list","prepare","accept","cancel","import_analytics"];
 let db: ReturnType<typeof postgres> | undefined;
 const errors: Record<string, [number, string]> = {
   forbidden: [403, "Chỉ Owner đang hoạt động."],
@@ -69,6 +69,7 @@ Deno.serve(async req => {
     if (Array.isArray(body)) return reply(400, {error:"Yêu cầu không hợp lệ."});
     const fields = Object.keys(body).length;
     const valid = body.action === "list" ? fields === 1 :
+      body.action === "import_analytics" ? fields===3 && body.confirm===true && body.brief && typeof body.brief==="object" && !Array.isArray(body.brief) :
       typeof body.id === "string" && uuid.test(body.id) && body.confirm === true
         && (body.action === "prepare" ? fields === 4 && body.brief && typeof body.brief === "object" && !Array.isArray(body.brief) : fields === 3 && body.brief === undefined);
     if (!valid) return reply(400, {error: "Yêu cầu không hợp lệ."});

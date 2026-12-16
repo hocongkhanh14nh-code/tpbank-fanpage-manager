@@ -8,6 +8,21 @@ export function directorV4Panel(el,request=null){
  let parsed=null,busy=false,pending=null,enabled=false;
  const submit=button("Giao nhiệm vụ nội bộ",()=>run("prepare"),true);submit.disabled=true;
  const refresh=button("Tải nhiệm vụ",()=>run("list"));
+ const snapshotInput=el("textarea",{"aria-label":"Số liệu Metricool tổng hợp",maxlength:1900,rows:3,placeholder:"JSON tổng hợp (không chứa ID, tên khách hàng, token)",style:"width:100%;box-sizing:border-box;font-size:16px"});
+ const importButton=button("Lưu số liệu tham khảo",async()=>{
+  if(busy||!request)return;
+  let b;try{b=JSON.parse(snapshotInput.value);}catch{notice.textContent="JSON không hợp lệ.";return;}
+  if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="feedPosts,from,hours,interactions,observedAt,reachSum,timingFrom,timingTo,to"){notice.textContent="Chỉ chấp nhận cấu trúc tổng hợp đã quy định.";return;}
+  // Construct a numeric/date-only envelope, never forward arbitrary JSON fields.
+  const date=/^\d{4}-\d{2}-\d{2}$/;
+  const stamp=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+  if(!["from","to","timingFrom","timingTo"].every(k=>typeof b[k]==="string"&&date.test(b[k]))||typeof b.observedAt!=="string"||!stamp.test(b.observedAt)||!["feedPosts","reachSum","interactions"].every(k=>Number.isSafeInteger(b[k])&&b[k]>=0)||!Array.isArray(b.hours)||b.hours.length>7||!b.hours.every(h=>h&&Object.keys(h).sort().join(",")==="day,hour,score"&&["day","hour","score"].every(k=>Number.isSafeInteger(h[k])&&h[k]>=0))){notice.textContent="Chỉ chấp nhận số nguyên, ngày và giờ theo cấu trúc.";return;}
+  busy=true;draw();
+  try{const r=check(await request("import_analytics",{brief:b,confirm:true}));if(r.imported!==true||r.provenance!=="owner_import_not_live")throw Error("Chưa xác nhận lưu.");snapshotInput.value="";notice.textContent="Đã lưu snapshot tham khảo. Nhiệm vụ mới sẽ dùng số liệu còn hiệu lực.";}
+  catch(e){notice.textContent=e?.message||"Không lưu được.";}finally{busy=false;draw();}
+ });
+ const evidenceBox=el("details",{class:"workspace-card"},el("summary",{text:"Dữ liệu Metricool tham khảo (tùy chọn)"}),el("p",{class:"hint",text:"Chỉ nhập snapshot tổng hợp từ chính Fanpage, không phải kết nối trực tiếp. Dữ liệu hết hạn sau 7 ngày. Giờ đăng chỉ là tham khảo."}),snapshotInput,importButton);
+
  input.addEventListener("input",()=>{if(!busy&&!pending){parsed=null;out.replaceChildren();draw();}});
  const analyze=button("Phân tích & phân công",()=>{
   if(busy||pending)return;
@@ -27,6 +42,7 @@ export function directorV4Panel(el,request=null){
  function draw(){
   input.disabled=busy||!!pending;analyze.disabled=busy||!!pending;refresh.disabled=busy||!request;
   submit.disabled=busy||!request||(!pending&&(!parsed||parsed.status!=="plan"));
+  snapshotInput.disabled=busy||!request;importButton.disabled=busy||!request;
   submit.textContent=pending?"Thử lại cùng mã nhiệm vụ":"Giao nhiệm vụ nội bộ";
  }
  function check(r){if(r?.scope!=="director_v4_internal"||r.sent!==false||r.dispatched!==false)throw Error("Chưa xác nhận chế độ an toàn.");return r;}
@@ -37,7 +53,9 @@ export function directorV4Panel(el,request=null){
   history.replaceChildren(...r.tasks.map(t=>{
    const card=el("section",{class:"workspace-card"},el("h4",{text:"Nhiệm vụ "+t.id.slice(0,8)}),el("p",{text:states[t.state]||"Chưa xác minh"}),el("p",{text:t.brief.startDate+" · "+t.brief.days+" ngày · "+t.brief.goals.map(g=>goalLabels[g]||g).join(", ")}));
    for(const a of t.result?.steps||[])card.append(el("p",{text:(LABELS[a.role]||a.role)+" · "+a.status+" — "+a.detail}));
-   for(const day of t.result?.calendar||[])card.append(el("p",{text:day.date+" · "+day.topic+" · "+day.poster+" · "+day.caption}));
+   for(const day of t.result?.calendar||[])card.append(el("p",{text:day.date+" · "+(day.time?day.time+" (tham khảo) · ":"")+day.topic+" · "+day.poster+" · "+day.caption}));
+   if(t.result?.facts?.sourceProof?.url==="https://tpb.vn/cn-thanh-toan-cho-ho-kinh-doanh-qr-van-nang")card.append(el("a",{href:t.result.facts.sourceProof.url,target:"_blank",rel:"noopener noreferrer",text:"Nguồn QR trong kho tri thức đã duyệt"}));
+   if(t.result?.facts?.analyticsProvenance==="owner_import_not_live")card.append(el("p",{class:"hint",text:"Metricool: Owner nhập, chưa xác minh trực tiếp · "+t.result.facts.analytics.from+" – "+t.result.facts.analytics.to}));
    if(t.result?.coverage)card.append(el("p",{class:"hint",text:t.result.coverage}));
    if(t.state==="pending_review"&&enabled)card.append(button("Xác nhận nội bộ",()=>run("accept",t.id)));
    if(["queued","pending_review"].includes(t.state))card.append(button("Hủy nhiệm vụ",()=>run("cancel",t.id)));
@@ -74,5 +92,5 @@ export function directorV4Panel(el,request=null){
  }
  // No automatic network call on mount, no browser storage of raw requests.
  draw();
- return el("section",{class:"workspace-card","aria-label":"AI Director V4"},el("h2",{text:"AI DIRECTOR V4.0"}),el("p",{class:"hint",text:"Giao nhiệm vụ bằng tiếng Việt. Chỉ nhập nội dung công khai. Không tự duyệt, đăng bài, gửi tin hoặc thay đổi Production."}),input,el("div",{class:"row"},analyze,submit),out,el("div",{class:"row"},refresh),notice,history);
+ return el("section",{class:"workspace-card","aria-label":"AI Director V4"},el("h2",{text:"AI DIRECTOR V4.0"}),el("p",{class:"hint",text:"Giao nhiệm vụ bằng tiếng Việt. Chỉ nhập nội dung công khai. Không tự duyệt, đăng bài, gửi tin hoặc thay đổi Production."}),input,el("div",{class:"row"},analyze,submit),out,evidenceBox,el("div",{class:"row"},refresh),notice,history);
 }
