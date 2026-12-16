@@ -8,6 +8,7 @@ export function directorV4Panel(el,request=null){
  let parsed=null,busy=false,pending=null,enabled=false;
  const submit=button("Giao nhiệm vụ nội bộ",()=>run("prepare"),true);submit.disabled=true;
  const refresh=button("Tải nhiệm vụ",()=>run("list"));
+ input.addEventListener("input",()=>{if(!busy&&!pending){parsed=null;out.replaceChildren();draw();}});
  const analyze=button("Phân tích & phân công",()=>{
   if(busy||pending)return;
   parsed=interpret(input.value);out.replaceChildren();
@@ -66,7 +67,9 @@ export function directorV4Panel(el,request=null){
     const hadPending=!!pending;render(check(await request("list")));
     if(hadPending&&!pending){parsed=null;input.value="";out.replaceChildren();}
    }
-  }catch(e){notice.textContent=(e?.message||"Chưa kết nối được.")+(pending?" Tải nhiệm vụ hoặc thử lại cùng mã.":"");}
+  }catch(e){notice.textContent=(e?.message||"Chưa kết nối được.")+(pending?" Tải nhiệm vụ hoặc thử lại cùng mã.":"");
+   if(e?.status===409){pending=null;parsed=null;out.replaceChildren();notice.textContent+=" Hãy tải nhiệm vụ và phân tích lại nếu cần.";}
+  }
   finally{busy=false;draw();}
  }
  // No automatic network call on mount, no browser storage of raw requests.

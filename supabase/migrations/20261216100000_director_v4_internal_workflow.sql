@@ -1,0 +1,127 @@
+-- Candidate only. Additive, off by default. Do not apply without separate release approval.
+create schema fanpage_director_v4;
+revoke all on schema fanpage_director_v4 from public, anon, authenticated, service_role;
+create table fanpage_director_v4.controls(singleton boolean primary key default true check(singleton), enabled boolean not null default false);
+insert into fanpage_director_v4.controls default values;
+create table fanpage_director_v4.tasks(
+ id uuid primary key, owner_id uuid not null, brief jsonb not null,
+ state text not null check(state in ('pending_review','accepted','cancelled')),
+ result jsonb not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create index director_v4_owner_recent on fanpage_director_v4.tasks(owner_id,created_at desc);
+create table fanpage_director_v4.events(
+ id bigint generated always as identity primary key, task_id uuid not null references fanpage_director_v4.tasks(id), actor uuid not null,
+ action text not null check(action in ('prepared','accepted','cancelled')), created_at timestamptz not null default now()
+);
+alter table fanpage_director_v4.controls enable row level security;
+alter table fanpage_director_v4.tasks enable row level security;
+alter table fanpage_director_v4.events enable row level security;
+revoke all on all tables in schema fanpage_director_v4 from public, anon, authenticated, service_role;
+revoke all on all sequences in schema fanpage_director_v4 from public, anon, authenticated, service_role;
+
+create function fanpage_director_v4.valid_brief(b jsonb) returns boolean language plpgsql stable security invoker set search_path=pg_catalog as $$
+declare d date; n integer; g jsonb; today date:=(now() at time zone 'Asia/Ho_Chi_Minh')::date;
+begin
+ if jsonb_typeof(b) is distinct from 'object' then return false; end if;
+ if (select array_agg(k order by k) from jsonb_object_keys(b) k) is distinct from array['days','goals','product','startDate'] then return false; end if;
+ if jsonb_typeof(b->'startDate') is distinct from 'string' or coalesce(b->>'startDate','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then return false; end if;
+ begin d:=(b->>'startDate')::date; exception when others then return false; end;
+ if to_char(d,'YYYY-MM-DD')<>b->>'startDate' or d<today or d>today+366 then return false; end if;
+ if jsonb_typeof(b->'days') is distinct from 'number' or coalesce(b->>'days','') !~ '^(1[0-9]|2[0-9]|30|[1-9])$' then return false; end if;
+ if jsonb_typeof(b->'product') is distinct from 'string' or coalesce(b->>'product','') not in ('general','qr','auto','softpos','pos','account','savings','credit_card') then return false; end if;
+ if jsonb_typeof(b->'goals') is distinct from 'array' then return false; end if;
+ n:=jsonb_array_length(b->'goals');
+ if n<1 or n>10 or (select count(distinct x) from jsonb_array_elements(b->'goals') x)<>n then return false; end if;
+ for g in select value from jsonb_array_elements(b->'goals') loop
+  if jsonb_typeof(g)<>'string' or (g#>>'{}') not in ('research','engagement','calendar','caption','poster','schedule','care','sales','incident','audit') then return false; end if;
+ end loop;
+ return true;
+end $$;
+
+-- Bounded internal artifacts; no LLM, external fetch, customer record, image generation or publishing.
+create function fanpage_director_v4.prepare_result(b jsonb, f jsonb) returns jsonb language plpgsql stable security invoker set search_path=pg_catalog as $$
+declare goals jsonb:=b->'goals'; steps jsonb:='[]'::jsonb; calendar jsonb:='[]'::jsonb;
+ marketing boolean:=goals ?| array['research','engagement','calendar','caption','poster','schedule'];
+ technical boolean:=goals ?| array['incident','audit'];
+ d date:=(b->>'startDate')::date; n integer:=(b->>'days')::integer; i integer;
+ topics text[]:=array['Câu hỏi thường gặp','Hướng dẫn tìm hiểu dịch vụ','Tình huống sử dụng','Mẹo giao dịch an toàn','Giải đáp thắc mắc','Câu chuyện địa phương','Tổng hợp và hỏi ý kiến'];
+ posters text[]:=array['Một câu hỏi lớn, một hình chủ đạo','Ba bước minh họa, chữ ngắn','Bối cảnh Phú Quốc, bố cục thoáng','Biểu tượng bảo mật, không dùng dữ liệu thật','Tiêu đề dễ đọc trên điện thoại','Ảnh địa phương được phép sử dụng','Một câu hỏi mở và điểm nhấn tím'];
+ product text:=case b->>'product' when 'qr' then 'QR Vạn năng' when 'auto' then 'vay mua ô tô' when 'softpos' then 'SoftPOS' when 'pos' then 'POS' when 'account' then 'tài khoản' when 'savings' then 'tiết kiệm' when 'credit_card' then 'thẻ tín dụng' else 'dịch vụ ngân hàng' end;
+begin
+ steps:=steps||jsonb_build_array(jsonb_build_object('role','director','status','completed_internal','detail','Đã xác thực yêu cầu có cấu trúc, xác định nhóm công việc và thời hạn.'));
+ if marketing then
+  steps:=steps||jsonb_build_array(jsonb_build_object('role','analyst','status','partial','detail',format('Dữ liệu nội bộ 30 ngày: %s bài đã đăng, %s bài chờ duyệt hiện tại. Chưa có số tương tác, reach hoặc nguồn trend trực tiếp.',f->>'published30',f->>'pending')));
+  for i in 0..n-1 loop
+   calendar:=calendar||jsonb_build_array(jsonb_build_object('date',to_char(d+i,'YYYY-MM-DD'),'topic',topics[1+i%7]||' — '||product,'poster',posters[1+i%7],'caption','Anh/chị muốn tìm hiểu điều gì về '||product||'? Hãy đặt câu hỏi chung, không chia sẻ thông tin cá nhân.','time',null,'source_verified',false));
+  end loop;
+  steps:=steps||jsonb_build_array(
+   jsonb_build_object('role','planner','status','completed_internal','detail',format('Đã lập %s mục nội dung theo ngày. Chưa đặt lịch thật.',n)),
+   jsonb_build_object('role','marketing','status','partial','detail','Đã tạo khung chủ đề, caption trung tính và brief poster; chưa có ảnh thiết kế, dữ liệu xu hướng hay kiểm chứng sản phẩm.'),
+   jsonb_build_object('role','publisher','status','blocked','detail','Chưa có dữ liệu giờ vàng được kiểm chứng và chưa có phê duyệt. Không đăng hay đặt lịch.'),
+   jsonb_build_object('role','auditor','status','partial','detail','Đề xuất đo reach, engagement và tỷ lệ tương tác; chưa có dữ liệu Metricool để tính.'));
+ end if;
+ if goals ? 'care' or goals ? 'sales' then steps:=steps||jsonb_build_array(jsonb_build_object('role','care','status','blocked','detail','Chưa kết nối adapter hội thoại trong V4. Không đọc hoặc gửi tin khách hàng.'));end if;
+ if goals ? 'sales' then steps:=steps||jsonb_build_array(jsonb_build_object('role','sales','status','blocked','detail','Chưa có adapter chuyển RBO và sự đồng ý của khách hàng. Không tạo lead.'));end if;
+ if technical then
+  steps:=steps||jsonb_build_array(jsonb_build_object('role','monitor','status','partial','detail',format('Có %s bài đã duyệt/hẹn giờ quá hạn trong dữ liệu nội bộ. Đây không phải kết luận lỗi hệ thống.',f->>'overdue')));
+  if not marketing then steps:=steps||jsonb_build_array(jsonb_build_object('role','auditor','status','partial','detail','Đã lấy số lượng bài quá hạn, cần log và trạng thái nhà cung cấp để xác minh.'));end if;
+  steps:=steps||jsonb_build_array(
+   jsonb_build_object('role','rootcause','status','blocked','detail','Thiếu log, mã lỗi và bằng chứng tái hiện. Không suy đoán nguyên nhân.'),
+   jsonb_build_object('role','engineer','status','blocked','detail','Chưa có quyền thực thi mã/CI qua V4. Không tự sửa Production.'),
+   jsonb_build_object('role','qa','status','partial','detail','Đã kiểm tra cấu trúc đầu vào; chưa nghiệm thu sửa lỗi độc lập.'));
+ end if;
+ steps:=steps||jsonb_build_array(
+  jsonb_build_object('role','compliance','status','partial','detail','Chỉ dùng caption trung tính, chưa xác minh điều kiện sản phẩm. Owner phải kiểm tra nguồn và duyệt.'),
+  jsonb_build_object('role','security','status','completed_internal','detail','Đã giới hạn đầu vào theo enum, không lưu yêu cầu nguyên văn, không gửi hay đăng thật.'));
+ return jsonb_build_object('steps',steps,'calendar',calendar,'facts',f,'coverage','Kết quả nội bộ theo quy tắc. Không phải nghiên cứu xu hướng trực tiếp, AI tạo ảnh, AI ngữ nghĩa hoặc 14 Agent tự trị. Các bước thiếu công cụ được giữ ở trạng thái partial/blocked.');
+end $$;
+
+create function fanpage_director_v4.request(p_actor uuid,p_action text,p_id uuid,p_brief jsonb) returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
+declare t fanpage_director_v4.tasks%rowtype; enabled boolean; facts jsonb; output jsonb;
+begin
+ perform 1 from fanpage.members where user_id=p_actor and role='owner' and is_active for share;
+ if not found then return jsonb_build_object('error','forbidden'); end if;
+ select c.enabled into enabled from fanpage_director_v4.controls c where singleton for share;
+ if p_action='list' then
+  if p_id is not null or p_brief is not null then return jsonb_build_object('error','invalid');end if;
+  select coalesce(jsonb_agg(to_jsonb(q) order by q.created_at desc,q.id),'[]'::jsonb) into output
+   from (select id,brief,state,result,created_at,updated_at from fanpage_director_v4.tasks where owner_id=p_actor order by created_at desc,id limit 20) q;
+  return jsonb_build_object('enabled',enabled is true and exists(select 1 from fanpage_care_v1.controls where id and live_enabled=false),'tasks',output);
+ end if;
+ if p_id is null or p_action is null or p_action not in ('prepare','accept','cancel') or (p_action<>'prepare' and p_brief is not null) then return jsonb_build_object('error','invalid'); end if;
+ if p_action<>'cancel' then
+  if enabled is not true then return jsonb_build_object('error','disabled');end if;
+  perform 1 from fanpage_care_v1.controls where id and live_enabled=false for share;
+  if not found then return jsonb_build_object('error','live_locked');end if;
+ end if;
+ if p_action='prepare' then
+  if not fanpage_director_v4.valid_brief(p_brief) then return jsonb_build_object('error','invalid');end if;
+  perform pg_advisory_xact_lock(225266,4);
+ end if;
+ select * into t from fanpage_director_v4.tasks where id=p_id and owner_id=p_actor for update;
+ if p_action='prepare' then
+  if found then
+   if t.brief<>p_brief or t.state='cancelled' then return jsonb_build_object('error','conflict');end if;
+  else
+   if exists(select 1 from fanpage_director_v4.tasks where owner_id=p_actor and brief=p_brief and state='pending_review') then return jsonb_build_object('error','duplicate_pending');end if;
+   if (select count(*) from fanpage_director_v4.tasks where owner_id=p_actor and created_at>=date_trunc('day',now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh')>=12 then return jsonb_build_object('error','daily_limit');end if;
+   -- Counts only, no body, titles, user/customer identifiers, or remote fetch.
+   select jsonb_build_object('published30',count(*) filter(where status='published' and published_at>=now()-interval '30 days'),'pending',count(*) filter(where status='pending_approval'),'overdue',count(*) filter(where status in ('approved','scheduled') and scheduled_at<now()),'asOf',now(),'source','fanpage.content_items aggregate') into facts
+    from fanpage.content_items where platform='facebook' and content_type='post';
+   output:=fanpage_director_v4.prepare_result(p_brief,facts);
+   insert into fanpage_director_v4.tasks(id,owner_id,brief,state,result) values(p_id,p_actor,p_brief,'pending_review',output) on conflict(id) do nothing returning * into t;
+   if not found then return jsonb_build_object('error','conflict');end if;
+   insert into fanpage_director_v4.events(task_id,actor,action) values(t.id,p_actor,'prepared');
+  end if;
+ elsif not found then return jsonb_build_object('error','not_found');
+ elsif p_action='accept' and t.state='pending_review' then
+  update fanpage_director_v4.tasks set state='accepted',updated_at=clock_timestamp() where id=t.id returning * into t;
+  insert into fanpage_director_v4.events(task_id,actor,action) values(t.id,p_actor,'accepted');
+ elsif p_action='cancel' and t.state='pending_review' then
+  update fanpage_director_v4.tasks set state='cancelled',updated_at=clock_timestamp() where id=t.id returning * into t;
+  insert into fanpage_director_v4.events(task_id,actor,action) values(t.id,p_actor,'cancelled');
+ elsif not ((p_action='accept' and t.state='accepted') or (p_action='cancel' and t.state='cancelled')) then return jsonb_build_object('error','conflict');
+ end if;
+ return jsonb_build_object('task',jsonb_build_object('id',t.id,'brief',t.brief,'state',t.state,'result',t.result,'created_at',t.created_at,'updated_at',t.updated_at));
+end $$;
+revoke all on all functions in schema fanpage_director_v4 from public, anon, authenticated, service_role;
