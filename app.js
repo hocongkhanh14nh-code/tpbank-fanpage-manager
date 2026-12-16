@@ -14,7 +14,7 @@ import {publishingLab} from "./publish-qa-v44.js";
 import {livePublishing as internalPublishing} from "./publish-live-internal.js";
 import {schedulerModeOf} from "./scheduler-capability.mjs";
 import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v39.js";
-import {ORIGINALS,requiresImage,normalizedAssets} from "./media-v39-policy.js";
+import {ORIGINALS,requiresImage,normalizedAssets,imageLink,visibleImageLinks} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
 import {commandCenter} from "./agent-command-ui.js";
 
@@ -660,7 +660,7 @@ function renderAiWorkspace(){
 }
 function renderWorkspaceSettings(){
   const target=document.getElementById("view-settings"),member=state.me?.member||{};
-  replaceNodes(target,viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("p",{class:"hint",id:"owner-self-approval",text:"Tự phê duyệt: "+(canSelfApprove()?"Được backend cấp quyền":"Không được backend cấp quyền")}),el("p",{class:"hint",id:"owner-override-status",text:canOwnerOverride()?"Owner: có thể kiểm tra thủ công khi chưa có kết quả, duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL vẫn bị chặn.":"Quyền duyệt ngoại lệ Owner: chưa được backend xác nhận."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
+  replaceNodes(target,viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("p",{class:"hint",id:"owner-self-approval",text:"Tự phê duyệt: "+(canSelfApprove()?"Được backend cấp quyền":"Không được backend cấp quyền")}),el("p",{class:"hint",id:"owner-override-status",text:canOwnerOverride()?"Owner: có thể kiểm tra thủ công, duyệt WARNING khi xác nhận; ghi chú không bắt buộc. Bài FAIL vẫn bị chặn.":"Quyền duyệt ngoại lệ Owner: chưa được backend xác nhận."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
   if(canManageReviewers())target.append(renderReviewerManagement());
 }
 function renderReviewerManagement(){
@@ -789,7 +789,7 @@ function renderList() {
 
 // Read-only thumbnail: use the actual attachment, never infer an image from the title.
 function editorialThumb(item){
- const assets=mediaAssets(item),meta=parseMeta(item.metadata)||{};
+ const assets=presentationAssets(item),meta=parseMeta(item.metadata)||{};
  const origin=new URL(CONFIG.supabaseUrl).origin,epoch=sessionEpoch;
  const node=el("span",{class:"premium-thumb","aria-hidden":"true"});
  const placeholder=(label)=>node.replaceChildren(el("span",{class:"premium-thumb-placeholder"},el("span",{class:"premium-thumb-symbol",text:"▧"}),el("span",{class:"premium-thumb-label",text:label})));
@@ -802,12 +802,13 @@ function editorialThumb(item){
  // The old six-poster endpoint signs only the exact manifest-linked attachment.
  const legacy=LEGACY_MEDIA_MANIFEST.find(x=>x.id===item.id);
  if(legacy&&assets.some(a=>a.bucket==="fanpage-draft-media"&&a.path===legacy.id+"/"+legacy.sha256+".webp"))sources.push({get:async()=>safeUrl((await api("sign",{id:item.id},MEDIA_FN_URL)).url,true)});
- const values=[...assets,item.image_url,item.media_url,item.cover_url,meta.image_url,meta.imageUrl,meta.cover_url,meta.thumbnail_url,...(Array.isArray(meta.images)?meta.images:[]),...(Array.isArray(meta.media)?meta.media:[]),...(Array.isArray(item.media)?item.media:[])];
+ const values=[...visibleImageLinks(item,CONFIG.supabaseUrl),item.image_url,item.media_url,item.cover_url,...(Array.isArray(item.media)?item.media:[])];
+ const hidden=["published","archived"].includes(item.status)&&Array.isArray(meta.hidden_internal_images)?meta.hidden_internal_images:[];
  const seen=new Set();
  for(const value of values){
-  if(value?.type==="canva_design"||value?.bucket)continue;
+  if(value?.type==="canva_design"||value?.isLink||value?.bucket)continue;
   const url=safeUrl(typeof value==="string"?value:value?.url||value?.src);
-  if(url&&!seen.has(url)){seen.add(url);sources.push({get:async()=>url});}
+  if(url&&!hidden.some(x=>x?.url===url)&&!seen.has(url)){seen.add(url);sources.push({get:async()=>url});}
  }
  placeholder(sources.length?"Đang tải ảnh…":(assets.length?"Ảnh chưa khả dụng":"Chưa có ảnh"));
  if(!sources.length)return node;
@@ -884,22 +885,42 @@ function renderPrivateImage(item, asset) {
   }).catch(err=>{caption.textContent=err.message||"Không tải được ảnh.";});
   return box;
 }
-// Remove only the selected private attachment from a draft; never delete the stored file.
+function presentationAssets(item){
+ const assets=mediaAssets(item),meta=parseMeta(item.metadata);
+ if(!["published","archived"].includes(item.status)||!Array.isArray(meta.hidden_internal_images))return assets;
+ return assets.filter(a=>!meta.hidden_internal_images.some(h=>h?.bucket===a?.bucket&&h?.path===a?.path));
+}
+// Detach eligible attachments; published/archived hide only from Content Studio.
 function draftImageRemoval(item,asset){
-  if(!canSubmit()||item.status!=="draft"||!validAsset(item.id,asset))return null;
+  const external=!!asset.url&&!asset.bucket;
+  if(!canSubmit()||(external?!visibleImageLinks(item,CONFIG.supabaseUrl).some(x=>x.url===asset.url):!validAsset(item.id,asset)))return null;
+  const locked=["approved","scheduled"].includes(item.status);
+  const historical=["published","archived"].includes(item.status);
+  if(historical&&!["owner","admin"].includes(role()))return null;
+  if(!["idea","draft","rejected","pending_approval","approved","scheduled","published","archived"].includes(item.status))return null;
   const msg=el("p",{class:"hint",role:"status",text:""});
   const btn=el("button",{class:"btn btn-ghost draft-remove-image",type:"button",text:"Xóa ảnh","aria-label":"Xóa ảnh "+(asset.label||"đính kèm")});
   let busy=false;
   btn.addEventListener("click",async()=>{
     if(busy||!btn.isConnected||!canSubmit())return;
+    if(locked){
+      msg.textContent="Cần Owner hủy lịch/hủy phê duyệt và đối soát Meta/Metricool trước khi xóa ảnh. Không thay đổi hàng đợi đang chạy.";
+      const target=item.status==="scheduled"?document.querySelector("#live-publish-item"):document.querySelector("#lifecycle-actions")||document.querySelector("#live-publish-item");
+      if(item.status==="approved"&&role()==="owner")target?.querySelector?.('[data-lifecycle="cancel_approval"]')?.click();
+      target?.scrollIntoView?.({block:"center"});
+      return;
+    }
     if(document.querySelector('#detail [data-action="save-draft"]')?.closest(".confirm")?.hidden===false){msg.textContent="Hãy lưu hoặc hủy phần chỉnh sửa nội dung trước khi xóa ảnh.";return;}
-    if(!window.confirm("Xóa ảnh này khỏi bài nháp? Nội dung và file ảnh gốc vẫn được giữ nguyên."))return;
+    const warning=historical?"Ẩn ảnh khỏi hiển thị Content Studio? Bài đã đăng, lịch sử và file gốc không thay đổi.":item.status==="pending_approval"?"Gỡ ảnh và đưa bài về Nháp để kiểm tra, duyệt lại? File gốc được giữ nguyên.":"Xóa ảnh khỏi bài? Nội dung và file ảnh gốc vẫn được giữ nguyên.";
+    if(!window.confirm(warning))return;
     const epoch=sessionEpoch;busy=true;btn.disabled=true;msg.textContent="Đang xóa ảnh…";
     try{
-      const r=await mediaCall("remove_image",{id:item.id,bucket:asset.bucket,path:asset.path,expected_updated_at:item.updated_at});
+      const r=await mediaCall("remove_image",{id:item.id,...(external?{image_url:asset.url}:{bucket:asset.bucket,path:asset.path}),expected_updated_at:item.updated_at});
       if(epoch!==sessionEpoch)return;
-      if(r.item?.id!==item.id||r.removed!==true||mediaAssets(r.item).some(a=>a.bucket===asset.bucket&&a.path===asset.path))throw Error("Máy chủ chưa xác nhận xóa ảnh. Hãy tải lại bài.");
-      mergeItem(r.item);toast("Đã xóa ảnh khỏi bài nháp. File gốc được giữ nguyên.");
+      if(r.item?.id!==item.id||r.removed!==true||(external?visibleImageLinks(r.item,CONFIG.supabaseUrl).some(a=>a.url===asset.url):presentationAssets(r.item).some(a=>a.bucket===asset.bucket&&a.path===asset.path))||(historical?r.presentation_only!==true:item.status==="pending_approval"&&r.item.status!=="draft"))throw Error("Máy chủ chưa xác nhận xóa ảnh. Hãy tải lại bài.");
+      mergeItem(r.item);
+      if(item.status==="pending_approval"){state.filter="draft";state.selectedId=item.id;renderFilters();}
+      toast(historical?"Đã ẩn ảnh trong Content Studio; không thay đổi Facebook.":"Đã gỡ ảnh. File gốc được giữ nguyên.");
       if(state.selectedId===item.id&&sharedReview(state.view)){renderList();renderDetail();await refresh();}
     }catch(err){if(epoch===sessionEpoch&&btn.isConnected){msg.textContent=err.message||"Không xóa được ảnh.";btn.disabled=false;}}
     finally{busy=false;}
@@ -907,22 +928,18 @@ function draftImageRemoval(item,asset){
   return el("div",{class:"draft-remove-image-controls"},btn,msg);
 }
 function renderImagePreview(item, meta, allowRemoval=false) {
-  const assets = mediaAssets(item);
+  const assets = presentationAssets(item);
   const privateAssets = Array.isArray(assets) ? assets.filter(x=>["fanpage-draft-media",ORIGINALS,...(ISOLATED_PREVIEW?["fanpage-v52-preview-media"]:[])].includes(x?.bucket)&&x?.path) : [];
-  const candidates = [
-    ...(Array.isArray(assets) ? assets.filter(x=>!privateAssets.includes(x)) : []),
-    item.image_url, item.media_url, item.cover_url, meta.image_url, meta.imageUrl, meta.cover_url, meta.thumbnail_url,
-    ...(Array.isArray(meta.images) ? meta.images : []),
-    ...(Array.isArray(meta.media) ? meta.media : []),
-    ...(Array.isArray(item.media) ? item.media : []),
-  ];
-  const entries = new Map();
+  const persisted=visibleImageLinks(item,CONFIG.supabaseUrl);
+  const candidates=[item.image_url,item.media_url,item.cover_url,...(Array.isArray(item.media)?item.media:[])];
+  const entries=new Map(persisted.map(x=>[x.url,x]));
+  const hidden=["published","archived"].includes(item.status)&&Array.isArray(meta.hidden_internal_images)?meta.hidden_internal_images:[];
   for (const value of candidates) {
     const raw = typeof value === "string" ? value : (value?.url || value?.src || "");
     try {
       const url = new URL(raw);
       if (url.protocol !== "https:" || url.username || url.password || !["canva.link","canva.com","www.canva.com",new URL(CONFIG.supabaseUrl).hostname,"tpb.vn"].includes(url.hostname)) continue;
-      entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
+      if(!hidden.some(x=>x?.url===url.href)&&!entries.has(url.href))entries.set(url.href, { url: url.href, isLink: value?.type === "canva_design", label: value?.label || "" });
     } catch { /* URL không hợp lệ */ }
   }
   if (!entries.size && !privateAssets.length) return el("p", { class: "hint", text: "Bài nháp chưa có hình ảnh đính kèm." });
@@ -931,7 +948,9 @@ function renderImagePreview(item, meta, allowRemoval=false) {
     const caption = el("figcaption", { text: asset.label || "Ảnh " + (index + 1) });
     const img = asset.isLink ? null : el("img", { src: asset.url, alt: "Ảnh bài đăng " + (index + 1), class:"workspace-image", loading: "lazy", referrerpolicy: "no-referrer",
       onerror: (event) => { event.currentTarget.hidden = true; caption.textContent = "Không tải được ảnh. Hãy kiểm tra đường dẫn."; } });
-    return el("figure", { class: "draft-media-item" }, img, caption, link);
+    const figure=el("figure",{class:"draft-media-item"},img,caption,link);
+    const remove=allowRemoval&&persisted.some(x=>x.url===asset.url)?draftImageRemoval(item,asset):null;
+    return remove?el("div",{class:"draft-media-entry"},figure,remove):figure;
   }));
 }
 
@@ -1036,107 +1055,104 @@ function renderDraftEditor(item) {
 }
 
 function renderActions(item, level, warningText = "") {
-  const box = el("div", { class: "actions" });
-  const error = el("div", { class: "alert alert-error", role: "alert", hidden: true });
-  const showError = (msg) => { error.textContent = msg; error.hidden = false; };
-
-  if (item.status === "pending_approval" && canApprove()) {
-    const note = el("textarea", { id: "review-note", maxlength: "1000", placeholder: level === "WARNING" ? "Ví dụ: Đã xác nhận biểu phí SoftPOS với P.KHCN ngày 05/12; đã chèn logo chuẩn." : "Ghi chú cho người soạn (bắt buộc khi từ chối)." });
-    const approve = el("button", { class: "btn btn-approve", type: "button", "data-action": "approve", text: "Duyệt" });
-    const reject = el("button", { class: "btn btn-reject", type: "button", "data-action": "reject", text: "Từ chối" });
-    const hint = el("p", { class: "hint" });
+  const box=el("div",{class:"actions"});
+  const error=el("div",{class:"alert alert-error",role:"alert",hidden:true});
+  const showError=msg=>{error.textContent=msg;error.hidden=false;};
+  const reloadError=(err,prefix="")=>{
+    showError(prefix+err.message+" Hãy tải lại để đối soát trước khi thao tác tiếp.");
+    error.append(el("button",{class:"btn btn-ghost",type:"button",text:"Tải lại bài",onclick:()=>refresh()}));
+  };
+  if(item.status==="pending_approval"&&canApprove()){
+    const note=el("textarea",{id:"review-note",maxlength:"1000",placeholder:"Ghi chú thêm nếu cần",rows:"2"});
+    const approve=el("button",{class:"btn btn-approve",type:"button","data-action":"approve",text:"Duyệt"});
+    const reject=el("button",{class:"btn btn-reject",type:"button","data-action":"reject",text:"Từ chối"});
+    const hint=el("p",{class:"hint",role:"status"});
     const ownerOverride=canOwnerOverride();
     const manualEligible=ownerOverride&&level==="NONE"&&item.platform==="facebook"&&item.content_type==="post"&&String(parseMeta(item.metadata).compliance?.overall||"").toUpperCase()!=="FAIL";
     const manualAck=manualEligible?el("input",{type:"checkbox",id:"manual-compliance-ack"}):null;
-    const manualRow=manualAck?el("label",{class:"ack",for:"manual-compliance-ack"},manualAck," Tôi đã kiểm tra nội dung, nguồn xác minh, poster và điều kiện sản phẩm; ghi rõ kết quả vào ghi chú."):null;
-    const manualBtn=manualEligible?el("button",{class:"btn btn-ghost",type:"button",text:"Xác nhận tuân thủ thủ công"}):null;
+    const manualRow=manualAck?el("label",{class:"ack",for:"manual-compliance-ack"},manualAck," Tôi đã trực tiếp kiểm tra nội dung, nguồn, poster, điều kiện sản phẩm và chấp nhận kết quả WARNING của kiểm tra thủ công."):null;
     const ackBox=level==="WARNING"?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
-    const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
+    const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox," Tôi xác nhận đã xử lý điểm cảnh báo: "+(warningText||"(xem kết quả tuân thủ phía trên)")):null;
     const internalQueue=LIVE_ORIGIN&&schedulerMode==="internal"&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&!!item.scheduled_at;
-    const confirmBox = el("div", { class: "confirm", hidden: true });
-    const update = () => {
-      const len = note.value.trim().length;
-      if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để người soạn sửa."; }
-      else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE || !ackBox.checked; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã tick xác nhận xử lý cảnh báo và ghi chú tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
-      else if (level === "NONE") { approve.disabled = true; hint.textContent = manualEligible ? "Owner có thể xác nhận kiểm tra tuân thủ thủ công; không yêu cầu Claude. Sau đó duyệt và đặt lịch như bình thường." : "Bài chưa có kết quả tuân thủ hợp lệ; cần người có thẩm quyền kiểm tra trước khi duyệt."; }
-      else { approve.disabled = false; hint.textContent = "Kiểm tra tuân thủ trước khi duyệt."; }
-      if(manualBtn)manualBtn.disabled=len<10||!manualAck.checked;
-      reject.disabled = len < MIN_REJECT_NOTE;
-      if (len < MIN_REJECT_NOTE) hint.textContent += ` Từ chối cần lý do tối thiểu ${MIN_REJECT_NOTE} ký tự.`;
-    };
-    note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
-    if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
-    if(manualAck)manualAck.addEventListener("change",update);
-    if(manualBtn)manualBtn.addEventListener("click",async()=>{
-      update();if(manualBtn.disabled)return;
-      if(!window.confirm("Xác nhận bạn đã trực tiếp kiểm tra nội dung, nguồn, poster và điều kiện sản phẩm? Kết quả sẽ lưu WARNING có ghi nhận Owner, chưa duyệt hoặc đặt lịch."))return;
-      manualBtn.disabled=true;manualAck.disabled=true;note.disabled=true;reject.disabled=true;error.hidden=true;
-      try{const res=await api("owner_manual_compliance",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_manual:true},OWNER_FN_URL);
-      if(res.manual_review!==true||res.item?.id!==item.id||res.item?.status!=="pending_approval")throw Error("Chưa xác nhận lưu kết quả. Tải lại bài trước khi thao tác.");
-      mergeItem(res.item);toast("Đã lưu xác nhận thủ công của Owner. Chưa duyệt hoặc đặt lịch.");await refresh();
-      }catch(err){if(err.status===401)return;showError(err.message);manualAck.disabled=false;note.disabled=false;update();}
-    });
+    const manualBtn=manualEligible?el("button",{class:"btn btn-approve",type:"button","data-action":"manual-approve",text:internalQueue?"Kiểm tra thủ công, duyệt & đặt lịch":"Kiểm tra thủ công & duyệt"}):null;
+    const confirmBox=el("div",{class:"confirm",hidden:true});
+    let busy=false,uncertain=false;
     if(internalQueue)approve.textContent="Duyệt & đặt lịch";
-    const ask = (decision) => {
-      update();
-      if (decision === "approve" ? approve.disabled : reject.disabled) return;
-      error.hidden = true;
-      const queue=decision==="approve"&&internalQueue;
-      const label = queue?"Xác nhận duyệt và đưa bài vào hàng đợi nội bộ? Chỉ đăng khi đến giờ.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho người soạn sửa theo lý do bạn ghi.";
-      const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
-      const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
-      yes.addEventListener("click", async () => {
-        yes.disabled = true; no.disabled = true; approve.disabled = true; reject.disabled = true;
-        try {
-          const res = queue?await publishCall("approve_queue",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_override:ackBox?.checked===true,confirm:true}):ownerOverride ? await api("owner_review",{id:item.id,expected_updated_at:item.updated_at,decision,note:note.value.trim(),acknowledge_override:ackBox?.checked===true},OWNER_FN_URL) : await api("review_content", { id: item.id, ...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}), decision, note: note.value.trim(), acknowledge_warning: decision === "approve" && level === "WARNING" ? ackBox.checked : false });
-          if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận được giao dịch hàng đợi. Tải lại trạng thái, không gửi lại.");
-          toast(queue?"Đã duyệt và vào hàng đợi nội bộ. Chưa đăng.":decision === "approve" ? "Đã duyệt nội dung. Chưa có lịch đăng." : "Đã từ chối bài.");
-          mergeItem(res.item);
-          await refresh();
-        } catch (err) {
-          if (err.status === 401) return;
-          confirmBox.hidden = true;
-          showError(err.message);
-          update();
-        }
-      });
-      confirmBox.replaceChildren(el("div", { text: label }), el("div", { class: "row" }, yes, no));
-      confirmBox.hidden = false;
+    if(manualBtn)approve.hidden=true;
+    const update=()=>{
+      approve.disabled=busy||uncertain||level==="FAIL"||level==="NONE"||(level==="WARNING"&&!ackBox.checked);
+      reject.disabled=busy||uncertain;
+      if(manualBtn)manualBtn.disabled=busy||uncertain||!manualAck.checked;
+      if(ackBox)ackBox.disabled=busy||uncertain;
+      if(manualAck)manualAck.disabled=busy||uncertain;
+      note.disabled=busy||uncertain;
+      hint.textContent=busy?"Đang xử lý…":uncertain?"Tải lại bài trước khi thao tác tiếp.":level==="FAIL"?"Bài FAIL không được duyệt.":level==="WARNING"?"Xác nhận cảnh báo rồi bấm duyệt. Ghi chú không bắt buộc.":level==="NONE"?(manualEligible?"Owner có thể kiểm tra thủ công và duyệt trong một luồng.":"Cần kết quả tuân thủ hợp lệ trước khi duyệt."):(internalQueue?"Duyệt và đưa vào hàng đợi; chỉ đăng khi đến giờ.":"Duyệt nội dung, chưa đăng bài.");
     };
-    approve.addEventListener("click", () => ask("approve"));
-    reject.addEventListener("click", () => ask("reject"));
+    if(ackBox)ackBox.addEventListener("change",update);
+    if(manualAck)manualAck.addEventListener("change",update);
+    const auditNote=(decision,manual=false)=>{
+      const typed=note.value.trim();
+      if(decision==="reject")return typed.length>=MIN_REJECT_NOTE?typed:("Từ chối: cần người soạn kiểm tra và chỉnh sửa."+(typed?" "+typed:""));
+      if(manual)return typed.length>=MIN_WARNING_NOTE?typed:("Owner xác nhận kiểm tra thủ công nội dung, nguồn, poster và điều kiện sản phẩm."+(typed?" "+typed:""));
+      if(level==="WARNING")return typed.length>=MIN_WARNING_NOTE?typed:("Người duyệt xác nhận đã xử lý cảnh báo tuân thủ."+(typed?" "+typed:""));
+      return typed;
+    };
+    async function review(decision,manual=false){
+      update();
+      if(busy||uncertain||(manual?manualBtn?.disabled:decision==="approve"?approve.disabled:reject.disabled))return;
+      const queue=decision==="approve"&&internalQueue;
+      const ack=manual||ackBox?.checked===true;
+      const message=auditNote(decision,manual).slice(0,1000);
+      let current=item,manualSaved=false;
+      busy=true;error.hidden=true;confirmBox.hidden=true;update();
+      try{
+        if(manual){
+          const checked=await api("owner_manual_compliance",{id:item.id,expected_updated_at:item.updated_at,note:message,acknowledge_manual:true},OWNER_FN_URL);
+          if(checked.manual_review!==true||checked.item?.id!==item.id||checked.item?.status!=="pending_approval"||complianceOf(checked.item).level!=="WARNING"||!checked.item.updated_at)throw Error("Chưa xác nhận kết quả kiểm tra thủ công.");
+          current=checked.item;manualSaved=true;mergeItem(current);
+        }
+        const payload={id:current.id,expected_updated_at:current.updated_at,note:message,acknowledge_override:ack};
+        const res=queue?await publishCall("approve_queue",{...payload,confirm:true}):ownerOverride?await api("owner_review",{...payload,decision},OWNER_FN_URL):await api("review_content",{id:item.id,...(ISOLATED_PREVIEW?{expected_updated_at:item.updated_at}:{}),decision,note:message,acknowledge_warning:decision==="approve"&&ack});
+        if(res.item?.id!==item.id||res.item?.status!==(decision==="approve"?"approved":"rejected"))throw Error("Chưa xác nhận trạng thái bài.");
+        if(queue&&(!res.job||res.job.content_id!==item.id||res.job.state!=="queued"))throw Error("Chưa xác nhận giao dịch hàng đợi.");
+        mergeItem(res.item);
+        toast(queue?"Đã duyệt và vào hàng đợi nội bộ. Chưa đăng.":decision==="approve"?"Đã duyệt nội dung.":"Đã từ chối bài.");
+        await refresh();
+      }catch(err){if(err.status===401)return;uncertain=true;reloadError(err,manualSaved?"Đã lưu kiểm tra thủ công; chưa xác nhận duyệt/đặt lịch. ":"");}
+      finally{busy=false;update();}
+    }
+    approve.addEventListener("click",()=>review("approve"));
+    if(manualBtn)manualBtn.addEventListener("click",()=>review("approve",true));
+    reject.addEventListener("click",()=>{
+      if(busy||uncertain)return;
+      confirmBox.replaceChildren(el("p",{text:"Từ chối bài và yêu cầu người soạn kiểm tra, chỉnh sửa?"}),el("div",{class:"row"},
+        el("button",{class:"btn btn-reject",type:"button","data-confirm":"reject",text:"Xác nhận từ chối",onclick:()=>review("reject")}),
+        el("button",{class:"btn btn-ghost",type:"button",text:"Hủy",onclick:()=>{confirmBox.hidden=true;}})));
+      confirmBox.hidden=false;
+    });
     update();
-    appendNodes(box,ackRow, manualRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, manualBtn, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    appendNodes(box,ackRow,manualRow,el("details",{class:"v51-fold"},el("summary",{text:"Ghi chú (không bắt buộc)"}),el("label",{for:"review-note",text:"Ghi chú duyệt"}),note),hint,el("div",{class:"row"},approve,manualBtn,reject),confirmBox,error);
     return box;
   }
-
-  if (SUBMITTABLE.includes(item.status) && canSubmit()) {
+  if(SUBMITTABLE.includes(item.status)&&canSubmit()){
     const missingRequired=requiresImage(item)&&!mediaAssets(item).some(a=>validAsset(item.id,a));
-    const send = el("button", { class: "btn btn-primary", type: "button", "data-action": "submit", disabled:missingRequired||undefined, text: "Gửi duyệt" });
-    const confirmBox = el("div", { class: "confirm", hidden: true });
-    send.addEventListener("click", () => {
-      error.hidden = true;
-      const yes = el("button", { class: "btn btn-primary", type: "button", "data-confirm": "submit", text: "Xác nhận gửi duyệt" });
-      const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
-      yes.addEventListener("click", async () => {
-        yes.disabled = true; no.disabled = true; send.disabled = true;
-        try {
-          await verifyRequiredImages({item,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin});
-          const res = await mediaCall("submit_content", { id: item.id, expected_updated_at:item.updated_at });
-          toast(canSelfApprove() ? "Đã gửi. Anh có thể duyệt ngay." : "Đã gửi duyệt. Người duyệt sẽ thấy bài ở mục Chờ duyệt.");
-          mergeItem(res.item);
-          if (canSelfApprove()) { state.filter = "pending_approval"; state.selectedId = item.id; renderFilters(); }
-          await refresh();
-        } catch (err) {
-          if (err.status === 401) return;
-          confirmBox.hidden = true; send.disabled = false; showError(err.message);
-        }
-      });
-      confirmBox.replaceChildren(el("div", { text: canSelfApprove() ? "Gửi bài sang Chờ duyệt? Bạn có thể tự duyệt sau khi kiểm tra tuân thủ." : "Gửi bài này cho người duyệt? Bạn sẽ không duyệt được chính bài mình đã gửi." }), el("div", { class: "row" }, yes, no));
-      confirmBox.hidden = false;
+    const send=el("button",{class:"btn btn-primary",type:"button","data-action":"submit",disabled:missingRequired||undefined,text:"Gửi duyệt"});
+    let busy=false;
+    send.addEventListener("click",async()=>{
+      if(busy||send.disabled)return;
+      busy=true;send.disabled=true;error.hidden=true;
+      try{
+        await verifyRequiredImages({item,call:mediaCall,origin:new URL(CONFIG.supabaseUrl).origin});
+        const res=await mediaCall("submit_content",{id:item.id,expected_updated_at:item.updated_at});
+        if(res.item?.id!==item.id||res.item?.status!=="pending_approval")throw Error("Chưa xác nhận gửi duyệt.");
+        mergeItem(res.item);
+        if(canSelfApprove()){state.filter="pending_approval";state.selectedId=item.id;renderFilters();}
+        toast(canSelfApprove()?"Đã gửi. Anh có thể duyệt ngay.":"Đã gửi duyệt.");
+        await refresh();
+      }catch(err){if(err.status!==401)reloadError(err);}
+      finally{busy=false;}
     });
-    appendNodes(box,missingRequired?el("p",{class:"alert alert-error",text:"Thiếu ảnh bắt buộc. Hãy tải ảnh gốc trước khi gửi duyệt."}):null,el("div", { class: "row" }, send), confirmBox, error,
-      el("p", { class: "hint", text: canSelfApprove() ? "Có thể duyệt ngay sau khi gửi." : "Gửi cho người có quyền duyệt." }));
+    appendNodes(box,missingRequired?el("p",{class:"alert alert-error",text:"Thiếu ảnh bắt buộc. Hãy tải ảnh gốc trước khi gửi duyệt."}):null,el("div",{class:"row"},send),error,el("p",{class:"hint",text:canSelfApprove()?"Có thể duyệt ngay sau khi gửi.":"Gửi cho người có quyền duyệt."}));
     return box;
   }
 
