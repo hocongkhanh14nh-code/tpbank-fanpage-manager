@@ -285,7 +285,7 @@ class TestWorkspace(unittest.TestCase):
         self.assertFalse(any(a=="owner_permissions" or a=="owner_review" for _,a,_ in self.calls))
     def test_manage_reviewers(self):
         self.login();self.tab("settings")
-        expect(self.page.locator("#owner-override-status")).to_have_text("Owner: duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL hoặc chưa kiểm tra cần xử lý trước khi duyệt.")
+        expect(self.page.locator("#owner-override-status")).to_have_text("Owner: có thể kiểm tra thủ công khi chưa có kết quả, duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL vẫn bị chặn.")
         expect(self.page.locator("#reviewer-list")).to_contain_text("Chưa có kiểm duyệt viên")
         self.page.fill("#reviewer-email","reviewer@example.invalid")
         self.page.fill("#reviewer-name","Kiểm duyệt QA")
