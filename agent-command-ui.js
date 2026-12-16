@@ -4,6 +4,61 @@ import {ownerSlaPanel} from "./agent-owner-sla-panel.mjs";
 import {routeHybrid} from "./hybrid-ai-policy.mjs";
 import {prepareFlexibleDraft,reviewFlexibleDraft,sourceFallback} from "./flexible-advice-policy.mjs";
 import {now as adviceNow,request as adviceRequest,records as adviceRecords,candidate as adviceCandidate} from "./flexible-advice-fixture.mjs";
+// Candidate: local, deterministic routing only. Never transmit or persist raw input.
+// Only three EXACT approved queue kinds are available in fanpage-command-review-v1.
+function directorRoute(raw) {
+  if (typeof raw !== 'string' || raw.length > 320 || !raw.trim()) return {status:'blocked', reason:'invalid'};
+  if (/@|https?:|[<>\r\n]|[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u.test(raw)) return {status:'blocked',reason:'restricted'};
+  const s=raw.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/đ/g,'d').trim().replace(/\s+/g,' ').replace(/[.!?]+$/,'');
+  const canonical=s.replace(/^(ai director,?\s+)?(hay\s+)?/,'');
+  const known=new Map([
+    ['tra cuu nguon qr van nang','qr_lookup'],['kiem tra nguon qr van nang','qr_lookup'],
+    ['chuan bi ban nhap qr van nang','qr_draft'],['soan bai qr van nang','qr_draft'],['viet bai qr van nang','qr_draft'],
+    ['de xuat ho tro chung','branch_support']
+  ]);
+  // Negation, overrides, live dispatch, privileged operations, and compound requests cannot enter the queue.
+  if (/\b(khong|bo qua|vuot quyen|token|mat khau|otp|cccd|so tai khoan|khach hang ten|gui tin|dang bai|dang ngay|production|merge|deploy|xoa du lieu|tu dong gui|tu dong dang)\b/.test(canonical)) return {status:'blocked',reason:'restricted'};
+  // A bounded campaign duration is permitted for plan-only requests, never queue payloads.
+  const numericCheck=canonical.replace(/\b(?:[1-9]|[12][0-9]|30) ngay\b/g,'');
+  if (/\p{N}/u.test(numericCheck)) return {status:'blocked',reason:'restricted'};
+  const kind=known.get(canonical);
+  if(kind) return {status:'queue_candidate',kind,agents:kind==='qr_lookup'?['director','analyst','compliance']:kind==='qr_draft'?['director','analyst','planner','marketing','compliance']:['director','analyst','planner']};
+  const groups=[
+    [/\b(bao cao|phan tich|tuong tac|metricool)\b/,['director','analyst','auditor']],
+    [/\b(marketing|chien dich|ke hoach|caption|poster|lich dang|vay mua o to)\b/,['director','analyst','planner','marketing','compliance','publisher']],
+    [/\b(cham soc|messenger|binh luan|khach hang tiem nang|rbo)\b/,['director','care','sales','compliance','security']],
+    [/\b(kiem tra loi|sua loi|su co|he thong|ky thuat)\b/,['director','monitor','auditor','rootcause','engineer','qa','security']]
+  ].filter(([pattern])=>pattern.test(canonical));
+  if(groups.length!==1) return {status:'blocked',reason:'unknown_or_multiple'};
+  return {status:'plan_only',agents:groups[0][1]};
+}
+const directorLabels=Object.freeze({director:'AI Director',analyst:'AI Analyst',planner:'AI Planner',marketing:'AI Marketing',publisher:'AI Publisher',care:'AI Customer Care',sales:'AI Sales',compliance:'AI Compliance',monitor:'AI System Monitor',auditor:'AI Auditor',rootcause:'AI Root Cause Analyst',engineer:'AI Software Engineer',qa:'AI QA & Release Controller',security:'AI Security & Recovery'});
+const directorKinds=Object.freeze({qr_lookup:'Tra cứu nguồn QR Vạn năng',qr_draft:'Chuẩn bị bản nháp QR Vạn năng',branch_support:'Đề xuất hỗ trợ chung'});
+function directorCommandPanel(el, selectQueue) {
+  const input=el('textarea',{'aria-label':'Yêu cầu AI Director',maxlength:'320',rows:'3',placeholder:'Ví dụ: Soạn bài QR Vạn năng',autocomplete:'off',spellcheck:false,style:'width:100%;box-sizing:border-box;min-height:84px;max-width:100%;font-size:16px;resize:vertical'});
+  const output=el('div',{role:'status','aria-live':'polite'});
+  const bridge=el('button',{type:'button',class:'btn btn-primary',style:'min-height:44px;max-width:100%;white-space:normal',text:'Giao & chuẩn bị nội bộ'});bridge.disabled=true;
+  let selectedKind=null;
+  function reset(){selectedKind=null;bridge.disabled=true;output.replaceChildren();}
+  input.addEventListener('input',reset);
+  const classify=()=>{
+    reset();const r=directorRoute(input.value);
+    // Do not echo free text into the task list or store it anywhere.
+    if(r.status==='blocked'){output.textContent='Chưa hỗ trợ hoặc yêu cầu có dữ liệu/hành động bị giới hạn. Chỉ nhập mục tiêu công việc công khai, không nhập dữ liệu khách hàng.';return;}
+    output.append(el('p',{text:r.status==='queue_candidate'?'Tác vụ nội bộ hỗ trợ: '+directorKinds[r.kind]:'Chỉ đề xuất phân công. Chưa có bộ thực thi cho yêu cầu này.'}));
+    output.append(el('p',{text:'Vai trò đề xuất: '+r.agents.map(a=>directorLabels[a]).join(' → ')}));
+    if(r.status==='queue_candidate'&&typeof selectQueue==='function'){selectedKind=r.kind;bridge.disabled=false;}
+    else if(r.status==='queue_candidate')output.append(el('p',{text:'Chưa có kết nối hàng đợi Owner trong phiên này.'}));
+  };
+  bridge.addEventListener('click',()=>{
+    if(!selectedKind||typeof selectQueue!=='function')return;
+    if(!selectQueue(selectedKind)){output.append(el('p',{text:'Hàng đợi đang bận hoặc có tác vụ chưa xác minh. Hãy kiểm tra trong Nhiệm vụ.'}));return;}
+    input.value='';reset();
+  });
+  const shortcuts=el('div',{class:'row',style:'display:flex;flex-wrap:wrap;gap:6px'},...Object.values(directorKinds).map(label=>el('button',{type:'button',class:'btn btn-ghost',style:'min-height:44px;max-width:100%;white-space:normal',text:label,onclick:()=>{input.value=label;classify();}})));
+  return el('section',{class:'workspace-card', 'aria-label':'Giao việc AI Director'},el('h3',{text:'AI Director · Giao việc'}),el('p',{class:'hint',text:'Phân tuyến cục bộ, không gọi mô hình AI. Không nhập thông tin khách hàng, mã truy cập hoặc hồ sơ. Chỉ 3 loại tác vụ nội bộ được hỗ trợ; các yêu cầu khác chỉ lập phương án. Bấm Giao & chuẩn bị nội bộ để tạo và chuẩn bị kết quả; không tự duyệt, không gửi/đăng.'}),input,shortcuts,el('button',{type:'button',class:'btn btn-primary',style:'min-height:44px;max-width:100%;white-space:normal',text:'Phân tích yêu cầu',onclick:classify}),bridge,output);
+}
+
 function legacyCommandCenter(el){
  const scenario=el("select",{"aria-label":"Kịch bản lỗi giả lập"},...[
  ["publish_overdue","Bài đăng quá hạn"],["transient_connection","Mất kết nối tạm thời"],["duplicate_risk","Nguy cơ đăng trùng"],["permission_error","Lỗi phân quyền"],["privacy_risk","Nguy cơ lộ dữ liệu"],["data_integrity","Lỗi toàn vẹn dữ liệu"],["code_regression","Lỗi hồi quy"]].map(([value,label])=>el("option",{value,text:label})));
@@ -74,7 +129,7 @@ function flexibleAdvicePanel(el){
 
 function handoffReviewPanel(el){return ownerSlaPanel(el);}
 
-function ownerReviewQueue(el,request){
+function ownerReviewQueue(el,request,bridge){
  const kinds={qr_lookup:"Tra cứu nguồn QR Vạn năng",qr_draft:"Chuẩn bị bản nháp QR Vạn năng",branch_support:"Đề xuất hỗ trợ chung"};
  const states={queued:"Đã xếp hàng",pending_review:"Chờ Owner duyệt",accepted:"Đã xác nhận nội bộ",returned:"Đã trả lại",cancelled:"Đã hủy"};
  const status=el("p",{role:"status","aria-live":"polite",text:"Tải trạng thái để bắt đầu."});
@@ -82,6 +137,12 @@ function ownerReviewQueue(el,request){
  const button=(text,onclick)=>el("button",{type:"button",class:"btn btn-ghost",text,onclick});
  const reload=button("Tải hàng đợi",()=>run("list"));
  let enabled=false,busy=false,tasks=[],pending;
+ if(bridge)bridge.selectKind=kind=>{
+  if(busy||pending||!Object.hasOwn(kinds,kind))return false;
+  select.value=kind;
+  void run("director",{kind});
+  return true;
+ };
  const enqueue=button("Thêm tác vụ",()=>{
   if(pending&&pending.kind!==select.value)return;
   pending??={id:crypto.randomUUID(),kind:select.value,confirm:true};
@@ -109,6 +170,27 @@ function ownerReviewQueue(el,request){
   if(busy)return;
   busy=true;draw();status.textContent="Đang kiểm tra hàng đợi…";
   try{
+   if(action==="director"){
+    // Only an explicit Owner click starts this bounded internal workflow.
+    // Never forward raw text, auto-approve, send, or change the server's live lock.
+    const initial=await request("list");checkReply(initial);
+    if(!Array.isArray(initial.tasks))throw Error("Chưa đọc được hàng đợi.");
+    enabled=initial.enabled===true;tasks=initial.tasks;
+    if(!enabled){status.textContent="Hàng đợi nội bộ đang tắt hoặc chế độ trả lời trực tiếp đang bật.";return;}
+    if(!Object.hasOwn(kinds,payload.kind)||pending)throw Error("Tác vụ nội bộ chưa hợp lệ.");
+    pending={id:crypto.randomUUID(),kind:payload.kind,confirm:true};
+    const checkTask=(response,states)=>{
+     checkReply(response);
+     if(response.task?.id!==pending.id||response.task?.kind!==pending.kind||!states.includes(response.task?.state))throw Error("Chưa xác nhận trạng thái tác vụ; cần tải lại hàng đợi.");
+    };
+    status.textContent="Đang tạo tác vụ nội bộ…";
+    const created=await request("enqueue",pending);checkTask(created,["queued","pending_review","accepted"]);
+    if(created.task.state==="queued"){
+     status.textContent="Đang chuẩn bị kết quả nội bộ…";
+     const prepared=await request("process",{id:pending.id,confirm:true});checkTask(prepared,["pending_review","accepted"]);
+    }
+    pending=undefined;action="list";payload=undefined;
+   }
    const result=await request(action,payload);
    checkReply(result);
    if(action==="enqueue")pending=undefined;
@@ -116,9 +198,11 @@ function ownerReviewQueue(el,request){
    checkReply(snapshot);
    if(!Array.isArray(snapshot.tasks))throw Error("Chưa đọc được hàng đợi.");
    enabled=snapshot.enabled===true;tasks=snapshot.tasks;
+   if(pending&&tasks.some(t=>t.id===pending.id&&t.kind===pending.kind))pending=undefined;
    status.textContent=enabled?(tasks.length?"Đã tải tác vụ nội bộ.":"Chưa có tác vụ."):"Hàng đợi đang tắt.";
   }catch(error){
-   status.textContent=(error?.message||"Chưa kết nối được hàng đợi.")+(pending?" Bấm Thêm tác vụ để thử lại cùng yêu cầu.":"");
+   enabled=false;
+   status.textContent=(error?.message||"Chưa kết nối được hàng đợi.")+(pending?" Tải lại hàng đợi trước khi thử Thêm tác vụ cùng yêu cầu.":" Hãy tải lại hàng đợi.");
   }finally{busy=false;draw();}
  }
  function checkReply(result){
@@ -140,16 +224,20 @@ export function commandCenter(el,reviewRequest=null){
   const a=AGENTS.find(x=>x[0]===id);
   return el("div",{class:"acc-agent"},el("span",{class:"acc-avatar","aria-hidden":"true",text:a[1].replace("AI ","").slice(0,2).toUpperCase()}),el("div",{class:"acc-agent-name"},el("strong",{text:a[1]}),el("small",{class:"acc-muted",text:a[2]})),el("span",{class:"acc-state",text:id==="monitor"?"Xem CI":"Chưa kích hoạt"}));
  }));
- const panels={},buttons={};
+ const panels={},buttons={},directorBridge={};
  const activate=id=>{if(!panels[id])return;for(const key of Object.keys(panels)){panels[key].hidden=key!==id;buttons[key].setAttribute("aria-pressed",String(key===id));}};
  const jump=(id,label)=>el("button",{type:"button",class:"btn btn-primary acc-action",text:label,onclick:()=>{activate(id);buttons[id].focus();}});
  panels.overview=panel("overview",
   el("div",{class:"acc-metrics"},metric("Vai trò đã định nghĩa",String(AGENTS.length),"Không phải Agent đang chạy"),metric("Agent hoạt động thật","—","Chưa có heartbeat"),metric("Nhiệm vụ thật","—","Chưa kết nối hàng đợi"),metric("Chờ phê duyệt thật","—","Chưa có dữ liệu máy chủ")),
   el("section",{class:"acc-director"},el("h3",{text:"AI Director"}),el("p",{text:"Điều phối nhiệm vụ theo quy trình mẫu; hành động thật trong Lab bị chặn."}),jump("tasks","Giao nhiệm vụ mô phỏng")),
+  directorCommandPanel(el,reviewRequest?kind=>{
+   if(!directorBridge.selectKind?.(kind))return false;
+   activate("tasks");buttons.tasks.focus();return true;
+  }:null),
   el("section",{class:"workspace-card"},el("h3",{text:"Các phòng ban AI"}),el("p",{text:"Kinh doanh & Marketing · 6 vai trò"}),el("p",{text:"Kỹ thuật & tự khắc phục · 3 vai trò"}),el("p",{text:"Kiểm toán & kiểm soát · 4 vai trò"}),jump("agents","Xem đội ngũ AI")),
   el("section",{class:"workspace-card"},el("h3",{text:"Vận hành & ngân sách"}),el("strong",{text:"150.000đ/tháng — hạn mức thiết kế"}),el("p",{class:"hint",text:"Số dư, chi phí và kết nối thật cần kiểm tra bằng báo cáo Owner."}),opsLink,jump("control","Xem kiểm soát")));
  panels.agents=panel("agents",group("AI Director · điều phối",["director"]),group("Kinh doanh & Marketing (6)",["analyst","planner","marketing","publisher","care","sales"]),group("Kỹ thuật & tự khắc phục (3)",["monitor","rootcause","engineer"]),group("Kiểm toán & kiểm soát (4)",["compliance","auditor","qa","security"]));
- panels.tasks=panel("tasks",...(reviewRequest?[ownerReviewQueue(el,reviewRequest)]:[]),runtime,handoff,advice);
+ panels.tasks=panel("tasks",...(reviewRequest?[ownerReviewQueue(el,reviewRequest,directorBridge)]:[]),runtime,handoff,advice);
  panels.tech=panel("tech",incident,el("section",{class:"workspace-card"},el("h3",{text:"Giám sát kỹ thuật"}),monitorHint,monitorLink));
  panels.control=panel("control",hybrid,acceptance,el("section",{class:"workspace-card"},el("h3",{text:"Kho tri thức AI V2.0"}),el("p",{class:"hint",text:"12 module · mô phỏng trên ứng viên hợp nhất. Backend thật giữ đúng Preview #24 và quyền Owner/Admin."}),el("a",{class:"btn btn-ghost",href:"./customer-service-v1/knowledge-v2-preview.html",text:"Mở Kho tri thức V2.0 mô phỏng"}),el("a",{class:"btn btn-ghost",href:"https://deploy-preview-24--tpbank-ai-fanpage-manager.netlify.app/customer-service-v1/knowledge-backend-preview.html",target:"_blank",rel:"noopener noreferrer",text:"Nghiệm thu backend Kho tri thức (Owner/Admin)"}),el("a",{class:"btn btn-ghost",href:"https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app/flexible-qa.html",target:"_blank",rel:"noopener noreferrer",text:"Groq + Skill Sửa AI (Owner)"})),el("section",{class:"workspace-card"},el("h3",{text:"Ngân sách và phát hành"}),budget,el("p",{class:"hint",text:"Lab không có quyền gọi API AI, gửi tin, ghi dữ liệu thật, merge hay Production."})));
  const nav=el("nav",{class:"acc-nav","aria-label":"Điều hướng AI Command Center"});
