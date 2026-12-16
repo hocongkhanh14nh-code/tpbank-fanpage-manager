@@ -106,6 +106,87 @@ try:
         page.get_by_role("button",name="Kiểm soát",exact=True).click()
         expect(page.get_by_role("link",name="Mở Kho tri thức V2.0 mô phỏng")).to_have_attribute("href","./customer-service-v1/knowledge-v2-preview.html")
         expect(page.get_by_role("link",name="Nghiệm thu backend Kho tri thức (Owner/Admin)")).to_have_attribute("href","https://deploy-preview-24--tpbank-ai-fanpage-manager.netlify.app/customer-service-v1/knowledge-backend-preview.html")
+        # R4: exercise actual commandCenter DOM, with a strictly in-page fake Owner API.
+        # No external network, no credentials, no live queue.
+        page.goto(origin+"/agent-command-lab.html")
+        page.evaluate("""async () => {
+          const {commandCenter} = await import('/agent-command-ui.js');
+          function el(tag, attrs={}, ...children) {
+            const n=document.createElement(tag);
+            for(const [k,v] of Object.entries(attrs)){
+              if(k==='text')n.textContent=v;
+              else if(k==='onclick')n.addEventListener('click',v);
+              else if(k==='checked')n.checked=v;
+              else n.setAttribute(k,String(v));
+            }
+            n.append(...children);return n;
+          }
+          const h=window.directorFixture={calls:[],tasks:[],enabled:true,failFinalList:true,failEnqueue:false};
+          const envelope={scope:'owner_review_queue',sent:false,dispatched:false};
+          async function request(action,payload){
+            h.calls.push({action,payload});
+            if(action==='list'){
+              if(h.failFinalList&&h.tasks.some(t=>t.state==='pending_review'))throw Error('fixture list timeout');
+              return {...envelope,enabled:h.enabled,tasks:h.tasks.map(t=>({...t}))};
+            }
+            if(action==='enqueue'){
+              if(h.failEnqueue)throw Error('fixture enqueue timeout');
+              let task=h.tasks.find(t=>t.id===payload.id);
+              if(!task){task={id:payload.id,kind:payload.kind,state:'queued'};h.tasks.push(task);}
+              return {...envelope,task:{...task}};
+            }
+            const task=h.tasks.find(t=>t.id===payload.id);
+            if(!task)throw Error('fixture missing task');
+            if(action==='process'){task.state='pending_review';task.result={text:'Fixture public QR result'};}
+            else if(action==='accept')task.state='accepted';
+            else throw Error('fixture unexpected action');
+            return {...envelope,task:{...task}};
+          }
+          document.querySelector('#agent-lab').replaceChildren(commandCenter(el,request));
+        }""")
+        def director_command(text):
+            page.get_by_role("button",name="Tổng quan",exact=True).click()
+            page.get_by_label("Yêu cầu AI Director").fill(text)
+            page.get_by_role("button",name="Phân tích yêu cầu").click()
+        def fixture_actions():
+            return page.evaluate("window.directorFixture.calls.map(x=>x.action)")
+        director_command("Soạn bài QR Vạn năng")
+        page.get_by_role("button",name="Giao & chuẩn bị nội bộ").click()
+        expect(page.get_by_text("fixture list timeout",exact=False)).to_be_visible()
+        expect(page.get_by_role("button",name="Thêm tác vụ",exact=True)).to_be_disabled()
+        assert fixture_actions()==["list","enqueue","process","list"],fixture_actions()
+        director_command("Soạn bài QR Vạn năng")
+        page.get_by_role("button",name="Giao & chuẩn bị nội bộ").click()
+        expect(page.get_by_text("Hàng đợi đang bận hoặc có tác vụ chưa xác minh.",exact=False)).to_be_visible()
+        assert fixture_actions()==["list","enqueue","process","list"],fixture_actions()
+        page.evaluate("window.directorFixture.failFinalList=false")
+        page.get_by_role("button",name="Nhiệm vụ",exact=True).click()
+        page.get_by_role("button",name="Tải hàng đợi").click()
+        expect(page.get_by_text("Fixture public QR result",exact=True)).to_be_visible()
+        expect(page.get_by_role("button",name="Xác nhận nội bộ")).to_be_enabled()
+        assert page.evaluate("window.directorFixture.tasks.length")==1
+        assert page.evaluate("window.directorFixture.tasks[0].state")=="pending_review"
+        assert "accept" not in fixture_actions()
+        assert page.evaluate("Object.keys(window.directorFixture.calls[1].payload).sort().join(',')")=="confirm,id,kind"
+        page.get_by_role("button",name="Xác nhận nội bộ").click()
+        expect(page.get_by_text("Đã xác nhận nội bộ",exact=True)).to_be_visible()
+        director_command("Soạn bài QR Vạn năng và đăng ngay")
+        expect(page.get_by_role("button",name="Giao & chuẩn bị nội bộ")).to_be_disabled()
+        director_command("Lập kế hoạch Marketing vay mua ô tô")
+        expect(page.get_by_text("Chỉ đề xuất phân công.",exact=False)).to_be_visible()
+        expect(page.get_by_role("button",name="Giao & chuẩn bị nội bộ")).to_be_disabled()
+        page.evaluate("window.directorFixture.enabled=false")
+        director_command("Đề xuất hỗ trợ chung")
+        page.get_by_role("button",name="Giao & chuẩn bị nội bộ").click()
+        expect(page.get_by_text("Hàng đợi nội bộ đang tắt hoặc chế độ trả lời trực tiếp đang bật.",exact=True)).to_be_visible()
+        assert page.evaluate("window.directorFixture.tasks.length")==1
+        assert fixture_actions().count("enqueue")==1
+        # The non-Owner lab retains only a plan; no backend bridge.
+        page.goto(origin+"/agent-command-lab.html")
+        director_command("Soạn bài QR Vạn năng")
+        expect(page.get_by_role("button",name="Giao & chuẩn bị nội bộ")).to_be_disabled()
+        expect(page.get_by_text("Chưa có kết nối hàng đợi Owner trong phiên này.",exact=True)).to_be_visible()
+        print("Director R4 actual DOM / mock API reconciliation PASS")
         # Exact Preview 22 root provides PWA login and a separate QA link; no live API.
         preview = "https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app"
         denied = "https://deploy-preview-220--tpbank-ai-fanpage-manager.netlify.app"

@@ -19,6 +19,7 @@ on:
       - 'scripts/agent-semantic-qa.mjs'
       - 'supabase/functions/fanpage-agent-ops-qa-v1/**'
       - 'tests/agent-operational.test.mjs'
+      - 'tests/agent-command-review.local.sql'
       - 'workspace.css'
       - 'hybrid-ai-policy.mjs'
       - 'flexible-advice-*.mjs'
@@ -99,3 +100,43 @@ jobs:
       - name: Verify preinstalled Chromium
         run: python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()"
       - run: python tests/agent-runtime-browser.py
+
+
+  director_isolated_database_and_build:
+    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/director-v3-isolated-base-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: director_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d director_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - name: Check existing command review Edge entry
+        run: deno check --no-config supabase/functions/fanpage-command-review-v1/index.ts
+      - name: Existing migration on disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp supabase/migrations/20261213133000_command_owner_review_queue.sql "$PG_CONTAINER:/tmp/command-review.sql"
+          docker cp tests/agent-command-review.local.sql "$PG_CONTAINER:/tmp/test.sql"
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d director_fixture -f /tmp/test.sql
+      - name: Run existing Netlify build scripts locally in CI, no deployment
+        run: |
+          bash scripts/build-ocr-assets.sh
+          bash scripts/build-knowledge-hub-assets.sh
+      - name: Verify service worker shell references
+        run: |
+          node --input-type=module -e 'import {readFileSync,existsSync} from "node:fs"; const sw=readFileSync("sw.js","utf8"); const paths=sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/"\.\/([^"]+)"/g); for(const [,p] of paths){if(!existsSync(p))throw Error("missing shell "+p);} console.log("Service worker shell files exist");'

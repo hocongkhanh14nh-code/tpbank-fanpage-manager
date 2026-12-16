@@ -86,7 +86,11 @@ test("Marketing V1.3 workflow has ten steps, three viable concepts and caption-o
 import {readFileSync} from "node:fs";
 test("PWA caches both new imported shell modules and bumps cache version",()=>{
  const sw=readFileSync(new URL("../sw.js",import.meta.url),"utf8");
- assert.match(sw,/const CACHE = "fm-shell-command-review-release-r1";/);
+ assert.match(sw,/const CACHE = "fm-shell-director-v3-r4-poster-remove";/);
+ assert.ok(!sw.includes('const CACHE = "fm-shell-content-studio-poster-remove-r1";'));
+ assert.ok(!sw.includes('const CACHE = "fm-shell-command-review-release-r1";'));
+ assert.ok(!sw.includes('const CACHE = "fm-shell-director-command-v3-candidate-r3";'));
+ assert.ok(sw.includes('"./agent-command-ui.js"'));
  assert.ok(!sw.includes('const CACHE = "fm-shell-integrated-release-ca894a3-20261210-r2";'));
  assert.ok(!sw.includes('const CACHE = "fm-shell-integrated-ai-v2-sla-r3";'));
  assert.ok(!sw.includes('const CACHE = "fm-shell-agent-ops-preview-r2";'));
