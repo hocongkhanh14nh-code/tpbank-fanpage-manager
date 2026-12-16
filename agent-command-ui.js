@@ -214,7 +214,7 @@ function ownerReviewQueue(el,request,bridge){
   el("div",{class:"row"},reload,select,enqueue),status,rows);
 }
 
-export function commandCenter(el,reviewRequest=null){
+export function commandCenter(el,reviewRequest=null,options={}){
  const legacy=legacyCommandCenter(el);
  const [heading,intro,opsLink,operations,engineering,runtime,handoff,hybrid,advice,acceptance,monitorHint,monitorLink,incident,budget]=Array.from(legacy.children);
  if(legacy.children.length!==14||!opsLink||!runtime||!incident||!budget)return legacy;
@@ -229,11 +229,11 @@ export function commandCenter(el,reviewRequest=null){
  const jump=(id,label)=>el("button",{type:"button",class:"btn btn-primary acc-action",text:label,onclick:()=>{activate(id);buttons[id].focus();}});
  panels.overview=panel("overview",
   el("div",{class:"acc-metrics"},metric("Vai trò đã định nghĩa",String(AGENTS.length),"Không phải Agent đang chạy"),metric("Agent hoạt động thật","—","Chưa có heartbeat"),metric("Nhiệm vụ thật","—","Chưa kết nối hàng đợi"),metric("Chờ phê duyệt thật","—","Chưa có dữ liệu máy chủ")),
-  el("section",{class:"acc-director"},el("h3",{text:"AI Director"}),el("p",{text:"Điều phối nhiệm vụ theo quy trình mẫu; hành động thật trong Lab bị chặn."}),jump("tasks","Giao nhiệm vụ mô phỏng")),
-  directorCommandPanel(el,reviewRequest?kind=>{
+  el("section",{class:"acc-director"},el("h3",{text:"AI Director"}),el("p",{text:options.onDirector?"Mở giao nhiệm vụ V4.0. Tác vụ cũ vẫn có trong Nhiệm vụ.":"Điều phối nhiệm vụ theo quy trình mẫu; hành động thật trong Lab bị chặn."}),options.onDirector?el("button",{type:"button",class:"btn btn-primary acc-action",text:"Giao nhiệm vụ",onclick:options.onDirector}):jump("tasks","Giao nhiệm vụ mô phỏng")),
+  ...(options.onDirector?[]:[directorCommandPanel(el,reviewRequest?kind=>{
    if(!directorBridge.selectKind?.(kind))return false;
    activate("tasks");buttons.tasks.focus();return true;
-  }:null),
+  }:null)]),
   el("section",{class:"workspace-card"},el("h3",{text:"Các phòng ban AI"}),el("p",{text:"Kinh doanh & Marketing · 6 vai trò"}),el("p",{text:"Kỹ thuật & tự khắc phục · 3 vai trò"}),el("p",{text:"Kiểm toán & kiểm soát · 4 vai trò"}),jump("agents","Xem đội ngũ AI")),
   el("section",{class:"workspace-card"},el("h3",{text:"Vận hành & ngân sách"}),el("strong",{text:"150.000đ/tháng — hạn mức thiết kế"}),el("p",{class:"hint",text:"Số dư, chi phí và kết nối thật cần kiểm tra bằng báo cáo Owner."}),opsLink,jump("control","Xem kiểm soát")));
  panels.agents=panel("agents",group("AI Director · điều phối",["director"]),group("Kinh doanh & Marketing (6)",["analyst","planner","marketing","publisher","care","sales"]),group("Kỹ thuật & tự khắc phục (3)",["monitor","rootcause","engineer"]),group("Kiểm toán & kiểm soát (4)",["compliance","auditor","qa","security"]));

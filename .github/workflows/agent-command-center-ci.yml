@@ -147,7 +147,7 @@ jobs:
 
 
   content_review_backend:
-    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/content-review-base-')
+    if: github.event_name == 'pull_request' && (startsWith(github.base_ref, 'qa/content-review-base-') || startsWith(github.base_ref, 'qa/director-v4-base-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -161,7 +161,7 @@ jobs:
       - run: node tests/media_v39.mjs
 
   content_review_regression:
-    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/content-review-base-')
+    if: github.event_name == 'pull_request' && (startsWith(github.base_ref, 'qa/content-review-base-') || startsWith(github.base_ref, 'qa/director-v4-base-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:

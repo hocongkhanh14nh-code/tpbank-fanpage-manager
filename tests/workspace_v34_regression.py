@@ -41,6 +41,18 @@ class TestWorkspace(unittest.TestCase):
         if "/auth/v1/token" in url:return ok({"access_token":"synthetic-token","refresh_token":"synthetic-refresh","expires_in":3600,"user":{"email":"qa@example.invalid"}})
         if "/auth/v1/" in url:return ok({})
         b=json.loads(r.request.post_data or "{}");a=b.get("action");self.calls.append((url.rsplit("/",1)[-1],a,b))
+        if url.endswith("/fanpage-director-v4"):
+            if self.role!="owner":return ok({"error":"forbidden"},403)
+            env={"scope":"director_v4_internal","sent":False,"dispatched":False}
+            if not hasattr(self,"director_tasks"):self.director_tasks=[]
+            if a=="list":return ok({**env,"enabled":True,"tasks":self.director_tasks})
+            if a=="prepare":
+                task=next((t for t in self.director_tasks if t["id"]==b["id"]),None)
+                if task is None:
+                    task={"id":b["id"],"brief":b["brief"],"state":"pending_review","result":{"steps":[{"role":"analyst","status":"partial","detail":"Synthetic aggregate"}],"calendar":[]}}
+                    self.director_tasks.append(task)
+                return ok({**env,"task":task})
+            return ok({"error":"invalid"},400)
         if url.endswith("/fanpage-media-v39"):
             if a=="create_draft":
                 if self.role not in ["owner","admin","editor"]:return ok({"error":"forbidden"},403)
@@ -309,6 +321,29 @@ class TestWorkspace(unittest.TestCase):
         self.assertEqual(self.items[3]["status"],"published")
         self.assertEqual(self.items[3]["metadata"]["image_url"],target)
         self.assertEqual(len(self.items[3]["metadata"]["hidden_internal_images"]),1)
+    def test_director_v4_owner_entry_and_structured_request(self):
+        self.live_test=True;self.login()
+        expect(self.page.locator("#tab-director")).to_be_visible()
+        self.page.get_by_role("button",name="Giao nhiệm vụ AI",exact=True).click()
+        expect(self.page.get_by_role("heading",name="AI DIRECTOR V4.0")).to_be_visible()
+        self.page.get_by_label("Yêu cầu AI Director V4").fill("Nghiên cứu xu hướng, nội dung, poster và tăng tương tác trong 7 ngày")
+        self.page.get_by_role("button",name="Phân tích & phân công").click()
+        expect(self.page.get_by_text("Phân công đề xuất:",exact=False)).to_be_visible()
+        self.assertFalse(any(fn=="fanpage-director-v4" for fn,_,_ in self.calls))
+        self.page.get_by_role("button",name="Giao nhiệm vụ nội bộ").click()
+        expect(self.page.get_by_text("Chờ Owner rà soát",exact=True)).to_be_visible()
+        payloads=[b for fn,a,b in self.calls if fn=="fanpage-director-v4" and a=="prepare"]
+        self.assertEqual(len(payloads),1)
+        self.assertEqual(set(payloads[0]),{"action","id","confirm","brief"})
+        self.assertEqual(set(payloads[0]["brief"]),{"goals","startDate","days","product"})
+        self.assertEqual(payloads[0]["brief"]["days"],7)
+        self.tab("ai")
+        expect(self.page.get_by_role("button",name="Giao nhiệm vụ",exact=True)).to_be_visible()
+        expect(self.page.get_by_label("Yêu cầu AI Director",exact=True)).to_have_count(0)
+    def test_director_v4_editor_cannot_enter(self):
+        self.role="editor";self.login()
+        expect(self.page.locator("#tab-director")).to_have_count(0)
+        self.assertFalse(any(fn=="fanpage-director-v4" for fn,_,_ in self.calls))
     def test_owner_manual_review_and_approve_without_typing(self):
         self.items[-1].update({"platform":"facebook","content_type":"post"})
         self.login();self.tab("review");self.select("5")

@@ -42,7 +42,7 @@ export function interpret(raw,today=todayVN()){
  const matches=products.filter(([,p])=>new RegExp(p).test(s)).map(([k])=>k);
  const product=matches.length===1?matches[0]:"general";
  const roleSet=new Set(["director","compliance","security"]);
- if(goals.some(g=>["research","engagement","calendar","caption","poster","schedule"].includes(g)))for(const r of ["analyst","planner","marketing","publisher"])roleSet.add(r);
+ if(goals.some(g=>["research","engagement","calendar","caption","poster","schedule"].includes(g)))for(const r of ["analyst","planner","marketing","publisher","auditor"])roleSet.add(r);
  if(goals.includes("care"))roleSet.add("care");
  if(goals.includes("sales")){roleSet.add("care");roleSet.add("sales");}
  if(goals.includes("engagement"))roleSet.add("auditor");

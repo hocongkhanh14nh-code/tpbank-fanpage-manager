@@ -603,7 +603,7 @@ async function renderOverview(){
     const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),null);
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
     replaceNodes(target,viewHeading("Tổng quan",""),
-      el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Bản nháp · Phê duyệt · Lịch đăng"})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
+      el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Bản nháp · Phê duyệt · Lịch đăng"})),el("div",{class:"row"},...(["owner","admin"].includes(role())?[el("button",{class:"btn btn-primary",type:"button",text:"Giao nhiệm vụ AI",onclick:()=>showView("director")})]:[]),el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
       el("div",{class:"workspace-metrics"},metric("Chờ duyệt",c.pending_approval,"pending_approval"),metric("Bản nháp",c.drafts,"draft"),metric("Đã duyệt",c.approved,"approved"),metric("Đã đăng",c.published,"published")),
       el("div",{class:"workspace-split premium-overview-sections"},el("div",{class:"workspace-card"},el("h3",{text:"Cần xử lý"}),pending.length?pending.map(itemRow):el("p",{class:"empty",text:"Không có bài chờ duyệt trong danh sách."})),el("div",{class:"workspace-card"},el("h3",{text:"Lịch dự kiến"}),upcoming.length?upcoming.map(itemRow):el("p",{class:"empty",text:"Chưa có lịch sắp tới trong danh sách."}))),el("div",{class:"premium-quick"},...[[canSubmit()?"Tạo bài mới":"Content Studio","✎",async()=>{await showView("content");if(canSubmit())openNewDraft();}],["Lịch nội dung","▦",()=>showView("calendar")],["Kho ảnh","▧",()=>showView("media")],["Thống kê FB","▥",()=>showView("facebook")]].map(([label,icon,fn])=>el("button",{class:"btn btn-ghost",type:"button",onclick:fn},el("span",{"aria-hidden":"true",text:icon}),label))),
       items.length>=200?el("p",{class:"hint",text:"Máy chủ hiện giới hạn danh sách 200 bài; số đếm tổng lấy từ dashboard."}):null);
@@ -662,8 +662,7 @@ function renderAiWorkspace(){
     const review = LIVE_ORIGIN && role()==="owner"
       ? (action,payload)=>api(action,payload,COMMAND_REVIEW_FN_URL)
       : null;
-    target.prepend(commandCenter(el,review));
-    target.prepend(el("section",{class:"workspace-card"},el("h3",{text:"AI Director V4.0"}),el("button",{type:"button",class:"btn btn-primary",text:"Mở giao nhiệm vụ",onclick:()=>showView("director")})));
+    target.prepend(commandCenter(el,review,{onDirector:()=>showView("director")}));
   }
   if(requiresSkill&&mayReadSkill)void loadSkill();
 }
