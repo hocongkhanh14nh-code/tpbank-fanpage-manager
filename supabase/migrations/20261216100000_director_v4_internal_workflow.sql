@@ -152,7 +152,7 @@ begin
   if p_id is not null or p_brief is not null then return jsonb_build_object('error','invalid');end if;
   select coalesce(jsonb_agg(to_jsonb(q) order by q.created_at desc,q.id),'[]'::jsonb) into output
    from (select id,brief,state,result,created_at,updated_at from fanpage_director_v4.tasks where owner_id=p_actor order by created_at desc,id limit 20) q;
-  return jsonb_build_object('enabled',enabled is true and exists(select 1 from fanpage_care_v1.controls where id and live_enabled=false),'tasks',output,'groqEnabled',exists(select 1 from fanpage_director_v4.controls where singleton and enabled and groq_enabled));
+  return jsonb_build_object('enabled',enabled is true and exists(select 1 from fanpage_care_v1.controls where id and live_enabled=false),'tasks',output,'groqEnabled',exists(select 1 from fanpage_director_v4.controls gc where gc.singleton and gc.enabled and gc.groq_enabled));
  end if;
  if p_action='import_analytics' then
   if p_id is not null or not fanpage_director_v4.valid_analytics(p_brief) then return jsonb_build_object('error','invalid');end if;
