@@ -17,6 +17,7 @@ import {batchMediaPanel,originalImagePanel,verifyRequiredImages} from "./media-v
 import {ORIGINALS,requiresImage,normalizedAssets,imageLink,visibleImageLinks} from "./media-v39-policy.js";
 import {validAsset} from "./preview-media-policy.js";
 import {commandCenter} from "./agent-command-ui.js";
+import {directorV4Panel} from "./agent-command-v4-ui.mjs";
 
 const FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName}`;
 const OWNER_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-owner-v36`;
@@ -24,6 +25,7 @@ const SKILL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-marketing-skill
 const CARE_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v37`;
 const CARE_STATUS_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v1-prod-status`;
 const COMMAND_REVIEW_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-command-review-v1`;
+const DIRECTOR_V4_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-director-v4`;
 const PUBLISH_PREFLIGHT_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-v43`;
 const LIVE_PUBLISH_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-live-v45`;
 const LIVE_ORIGIN = location.origin==="https://tpbank-ai-fanpage-manager.netlify.app";
@@ -41,7 +43,7 @@ const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v4
 const CONTROL_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-care-control-v40`;
 const MEDIA_V39_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-media-v39`;
 const META_FN_URL = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.metaFunctionName}`;
-const VIEWS = ["dashboard","content","review","calendar","media","posts","facebook","relaunch","ai","care","settings"];
+const VIEWS = ["dashboard","director","content","review","calendar","media","posts","facebook","relaunch","ai","care","settings"];
 const SESSION_KEY = "fm.session.v1";
 const ACTIVE_KEY = "fm.lastActive.v1";
 const VIEW_KEY = "fm.view.v1";
@@ -499,12 +501,13 @@ function renderShell() {
       el("div", { text: ROLE[member.role] || member.role || "" })),
     install,
     el("button", { class: "btn-top", type: "button", onclick: () => signOutLocal("Bạn đã đăng xuất."), text: "Đăng xuất" }));
-  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê FB"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
+  const navLabels = [["dashboard","Tổng quan"],["content","Content Studio"],...(["owner","admin"].includes(role())?[["care","Chăm sóc KH AI"],["director","Giao nhiệm vụ"]]:[]),["calendar","Lịch nội dung"],["media","Hình ảnh"],["facebook","Thống kê FB"],["ai","AI Agent"],["settings","Cài đặt"],["relaunch","Kế hoạch 30 ngày"]];
   const tabs=el("nav",{class:"tabs",role:"tablist","aria-label":"Màn hình"},navLabels.map(([id,label])=>el("button",{class:"tab",type:"button",role:"tab",id:"tab-"+id,"data-view":id,onclick:()=>showView(id),text:label})));
   enableNavSwipe(tabs);
   const overview=el("section",{id:"view-dashboard",role:"tabpanel","aria-labelledby":"tab-dashboard",hidden:true});
   const mediaView=el("section",{id:"view-media",role:"tabpanel","aria-labelledby":"tab-media",hidden:true});
   const aiView=el("section",{id:"view-ai",role:"tabpanel","aria-labelledby":"tab-ai",hidden:true});
+  const directorView=el("section",{id:"view-director",role:"tabpanel","aria-labelledby":"tab-director",hidden:true});
   const careView=el("section",{id:"view-care",role:"tabpanel","aria-labelledby":"tab-care",hidden:true});
   const settingsView=el("section",{id:"view-settings",role:"tabpanel","aria-labelledby":"tab-settings",hidden:true});
   const reviewView = el("div", { id: "view-review", role: "tabpanel", "aria-labelledby": "tab-content" },
@@ -519,7 +522,7 @@ function renderShell() {
   const calendarView = el("div", { id: "view-calendar", role: "tabpanel", "aria-labelledby": "tab-calendar", hidden: true });
   const facebookView = el("div", { id: "view-facebook", class: "fb-view", role: "tabpanel", "aria-labelledby": "tab-facebook", hidden: true });
   const relaunchView = el("div", { id: "view-relaunch", role: "tabpanel", "aria-labelledby": "tab-relaunch", hidden: true });
-  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
+  const wrap = el("div", { class: "wrap", id: "wrap" }, overview,directorView,reviewView,calendarView,mediaView,facebookView,aiView,careView,settingsView,relaunchView);
   mount(header, tabs, wrap);
   calendar.mount(calendarView);
   facebook.mount(facebookView);
@@ -550,6 +553,17 @@ async function showView(name,{keepFilter=false}={}) {
   if(state.view==="dashboard")return renderOverview();
   if(state.view==="media")return renderMediaWorkspace();
   if(state.view==="ai")return renderAiWorkspace();
+  if(state.view==="director"){
+    const target=document.getElementById("view-director");
+    if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
+    const directorEpoch=sessionEpoch;
+    replaceNodes(target,directorV4Panel(el,LIVE_ORIGIN&&role()==="owner"?(action,payload)=>api(action,payload,DIRECTOR_V4_URL):null,LIVE_ORIGIN&&role()==="owner"?async prefill=>{
+      if(directorEpoch!==sessionEpoch||role()!=="owner"||state.view!=="director"||!target.isConnected)return;
+      await showView("content");
+      if(directorEpoch!==sessionEpoch||role()!=="owner"||state.view!=="content")return;
+      openNewDraft(prefill);
+    }:null,LIVE_ORIGIN&&role()==="owner"?()=>api("insights_90d",{},META_FN_URL):null));return;
+  }
   if(state.view==="care"){
     const target=document.getElementById("view-care");
     if(!["owner","admin"].includes(role())){target.textContent="Chỉ Owner/Admin được truy cập.";return;}
@@ -595,7 +609,7 @@ async function renderOverview(){
     const metric=(label,value,filter)=>el("button",{class:"workspace-metric v51-status-tile",type:"button","data-status":filter,onclick:()=>{state.filter=filter;state.selectedId=null;state.search="";const input=document.getElementById("search-content");if(input)input.value="";showView(filter==="draft"?"content":filter==="published"?"posts":"review",{keepFilter:true});}},el("small",{text:label}),el("strong",{text:Number.isFinite(value)?String(value):"—"}),null);
     const pending=items.filter(i=>i.status==="pending_approval").slice(0,4),upcoming=items.filter(i=>i.scheduled_at&&Date.parse(i.scheduled_at)>=Date.now()&&!["archived","published"].includes(i.status)).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4);
     replaceNodes(target,viewHeading("Tổng quan",""),
-      el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Bản nháp · Phê duyệt · Lịch đăng"})),el("div",{class:"row"},el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
+      el("div",{class:"workspace-hero"},el("div",{},el("p",{class:"eyebrow",text:"EDITORIAL WORKSPACE"}),el("h2",{text:"Điều phối nội dung hôm nay"}),el("p",{class:"hint",text:"Bản nháp · Phê duyệt · Lịch đăng"})),el("div",{class:"row"},...(["owner","admin"].includes(role())?[el("button",{class:"btn btn-primary",type:"button",text:"Giao nhiệm vụ AI",onclick:()=>showView("director")})]:[]),el("button",{class:"btn btn-primary",type:"button",text:"Mở Content Studio",onclick:()=>showView("content")}),el("button",{class:"btn btn-ghost",type:"button",text:"Xem lịch",onclick:()=>showView("calendar")}))),
       el("div",{class:"workspace-metrics"},metric("Chờ duyệt",c.pending_approval,"pending_approval"),metric("Bản nháp",c.drafts,"draft"),metric("Đã duyệt",c.approved,"approved"),metric("Đã đăng",c.published,"published")),
       el("div",{class:"workspace-split premium-overview-sections"},el("div",{class:"workspace-card"},el("h3",{text:"Cần xử lý"}),pending.length?pending.map(itemRow):el("p",{class:"empty",text:"Không có bài chờ duyệt trong danh sách."})),el("div",{class:"workspace-card"},el("h3",{text:"Lịch dự kiến"}),upcoming.length?upcoming.map(itemRow):el("p",{class:"empty",text:"Chưa có lịch sắp tới trong danh sách."}))),el("div",{class:"premium-quick"},...[[canSubmit()?"Tạo bài mới":"Content Studio","✎",async()=>{await showView("content");if(canSubmit())openNewDraft();}],["Lịch nội dung","▦",()=>showView("calendar")],["Kho ảnh","▧",()=>showView("media")],["Thống kê FB","▥",()=>showView("facebook")]].map(([label,icon,fn])=>el("button",{class:"btn btn-ghost",type:"button",onclick:fn},el("span",{"aria-hidden":"true",text:icon}),label))),
       items.length>=200?el("p",{class:"hint",text:"Máy chủ hiện giới hạn danh sách 200 bài; số đếm tổng lấy từ dashboard."}):null);
@@ -654,7 +668,7 @@ function renderAiWorkspace(){
     const review = LIVE_ORIGIN && role()==="owner"
       ? (action,payload)=>api(action,payload,COMMAND_REVIEW_FN_URL)
       : null;
-    target.prepend(commandCenter(el,review));
+    target.prepend(commandCenter(el,review,{onDirector:()=>showView("director")}));
   }
   if(requiresSkill&&mayReadSkill)void loadSkill();
 }

@@ -187,6 +187,43 @@ try:
         expect(page.get_by_role("button",name="Giao & chuẩn bị nội bộ")).to_be_disabled()
         expect(page.get_by_text("Chưa có kết nối hàng đợi Owner trong phiên này.",exact=True)).to_be_visible()
         print("Director R4 actual DOM / mock API reconciliation PASS")
+        # V4 actual panel at phone width, strictly intercepted mock queue.
+        page.goto(origin+"/agent-command-lab.html")
+        page.evaluate("""async () => {
+          const {directorV4Panel}=await import('/agent-command-v4-ui.mjs');
+          function el(tag,attrs={},...children){const n=document.createElement(tag);for(const [k,v] of Object.entries(attrs)){if(k==='text')n.textContent=v;else if(k==='onclick')n.addEventListener('click',v);else n.setAttribute(k,String(v));}n.append(...children);return n;}
+          const f=window.v4Fixture={tasks:[],calls:[]};const env={scope:'director_v4_internal',sent:false,dispatched:false};
+          async function request(action,payload){f.calls.push({action,payload});if(action==='list')return {...env,enabled:true,tasks:f.tasks};if(action==='prepare'){const task={id:payload.id,brief:payload.brief,state:'pending_review',result:{steps:[{role:'analyst',status:'partial',detail:'Fixture aggregate only'}],calendar:[],coverage:'Fixture'}};f.tasks.push(task);return {...env,task};}throw Error('unexpected');}
+          document.querySelector('#agent-lab').replaceChildren(directorV4Panel(el,request));
+        }""")
+        page.get_by_label("Yêu cầu AI Director V4").fill("Nghiên cứu trend, nội dung và poster, tăng tương tác trong 7 ngày")
+        page.get_by_role("button",name="Phân tích & phân công").click()
+        expect(page.get_by_text("Phân công đề xuất:",exact=False)).to_be_visible()
+        assert page.evaluate("window.v4Fixture.calls.length")==0
+        page.get_by_role("button",name="Giao nhiệm vụ nội bộ").click()
+        expect(page.get_by_text("Chờ Owner rà soát",exact=True)).to_be_visible()
+        assert page.evaluate("window.v4Fixture.tasks.length")==1
+        assert page.evaluate("Object.keys(window.v4Fixture.calls[1].payload).sort().join(',')")=="brief,confirm,id"
+        assert page.evaluate("Object.keys(window.v4Fixture.calls[1].payload.brief).sort().join(',')")=="days,goals,product,startDate"
+        assert page.get_by_role("button",name="Tra cứu nguồn QR Vạn năng",exact=True).count()==0
+        assert page.get_by_role("button",name="Chuẩn bị bản nháp QR Vạn năng",exact=True).count()==0
+        for width in [320,375,390,430]:
+            page.set_viewport_size({"width":width,"height":844})
+            assert page.locator('[aria-label="AI Director V4"]').evaluate("(n)=>n.scrollWidth<=n.clientWidth+2")
+        page.set_viewport_size({"width":390,"height":844})
+        page.get_by_label("Yêu cầu AI Director V4").fill("Poster OTP 123456")
+        page.get_by_role("button",name="Phân tích & phân công").click()
+        expect(page.get_by_role("button",name="Giao nhiệm vụ nội bộ")).to_be_disabled()
+        # Local rendering uses only the approved bundled logo; no image service.
+        png = page.evaluate("""async () => {
+          const {renderDraftPoster}=await import('/director-v4-poster.mjs');
+          const url=await renderDraftPoster('Anh chị muốn tìm hiểu QR Vạn năng?');
+          const img=new Image();img.src=url;await img.decode();
+          return {type:url.slice(0,22),w:img.naturalWidth,h:img.naturalHeight,bytes:url.length};
+        }""")
+        assert png["type"]=="data:image/png;base64," and png["w"]==1080 and png["h"]==1080 and png["bytes"]>10000,png
+        print("Director V4 local branded PNG canvas PASS")
+        print("Director V4 mobile DOM / mock task persistence PASS")
         # Exact Preview 22 root provides PWA login and a separate QA link; no live API.
         preview = "https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app"
         denied = "https://deploy-preview-220--tpbank-ai-fanpage-manager.netlify.app"

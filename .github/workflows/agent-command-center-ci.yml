@@ -20,6 +20,10 @@ on:
       - 'supabase/functions/fanpage-agent-ops-qa-v1/**'
       - 'tests/agent-operational.test.mjs'
       - 'tests/agent-command-review.local.sql'
+      - 'tests/agent-director-v4.local.sql'
+      - 'tests/agent-command-v4.test.mjs'
+      - 'supabase/functions/fanpage-director-v4/**'
+      - 'supabase/migrations/20261216100000_director_v4_internal_workflow.sql'
       - 'workspace.css'
       - 'hybrid-ai-policy.mjs'
       - 'flexible-advice-*.mjs'
@@ -143,7 +147,7 @@ jobs:
 
 
   content_review_backend:
-    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/content-review-base-')
+    if: github.event_name == 'pull_request' && (startsWith(github.base_ref, 'qa/content-review-base-') || startsWith(github.base_ref, 'qa/director-v4-base-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -157,7 +161,7 @@ jobs:
       - run: node tests/media_v39.mjs
 
   content_review_regression:
-    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/content-review-base-')
+    if: github.event_name == 'pull_request' && (startsWith(github.base_ref, 'qa/content-review-base-') || startsWith(github.base_ref, 'qa/director-v4-base-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
@@ -173,3 +177,40 @@ jobs:
           python -m http.server 4173 --bind 127.0.0.1 > /tmp/ui-http.log 2>&1 &
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
           python tests/workspace_v34_regression.py
+
+
+  director_v4_backend:
+    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'qa/director-v4-base-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: director_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d director_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - run: deno check --no-config supabase/functions/fanpage-director-v4/index.ts
+      - run: node --test tests/agent-command-v4.test.mjs tests/director-v4-groq.test.mjs tests/director-v4-meta.test.mjs
+      - name: Test additive migration on disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp supabase/migrations/20261216100000_director_v4_internal_workflow.sql "$PG_CONTAINER:/tmp/director-v4.sql"
+          docker cp tests/agent-director-v4.local.sql "$PG_CONTAINER:/tmp/test.sql"
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d director_fixture -f /tmp/test.sql
+      - name: Build existing application assets without deployment
+        run: |
+          bash scripts/build-ocr-assets.sh
+          bash scripts/build-knowledge-hub-assets.sh
