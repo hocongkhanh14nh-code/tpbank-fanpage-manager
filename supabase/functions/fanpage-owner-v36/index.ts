@@ -9,7 +9,7 @@ const database=Deno.env.get("SUPABASE_DB_URL")||"";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let db:any;
 function sql(){if(!database)throw Error("UNAVAILABLE");return db??=postgres(database,{ssl:"require",prepare:false,max:1,connect_timeout:10,idle_timeout:20});}
-const messages:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi xác nhận."],ACK_REQUIRED:[400,"Cảnh báo cần xác nhận và ghi lý do tối thiểu 10 ký tự."],COMPLIANCE_BLOCKED:[409,"Cần kết quả tuân thủ hợp lệ trước khi duyệt."],INVALID:[400,"Thông tin không hợp lệ."],AUTH_ACCOUNT_REQUIRED:[404,"Chưa tìm thấy tài khoản đăng nhập đã xác thực email. Hãy tạo tài khoản Auth trước."],ROLE_CONFLICT:[409,"Tài khoản đã có vai trò khác; không tự ghi đè quyền."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."]};
+const messages:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được sử dụng chức năng này."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],NOT_FOUND:[404,"Không tìm thấy bản ghi."],STALE:[409,"Dữ liệu đã thay đổi. Tải lại trước khi xác nhận."],ACK_REQUIRED:[400,"Cảnh báo cần xác nhận và ghi lý do tối thiểu 10 ký tự."],COMPLIANCE_BLOCKED:[409,"Cần kết quả tuân thủ hợp lệ trước khi duyệt."],INVALID:[400,"Thông tin không hợp lệ."],AUTH_ACCOUNT_REQUIRED:[404,"Chưa tìm thấy tài khoản đăng nhập đã xác thực email. Hãy tạo tài khoản Auth trước."],ROLE_CONFLICT:[409,"Tài khoản đã có vai trò khác; không tự ghi đè quyền."],MEDIA_REQUIRED:[409,"Cần xác nhận ảnh gốc đã có trong kho riêng PWA."],ACTION_NOT_ALLOWED:[403,"Thao tác không được phép."]};
 Deno.serve(async(req:Request)=>{
  const origin=req.headers.get("origin")||"";
  const cors={"Access-Control-Allow-Origin":ALLOWED_ORIGINS.has(origin)?origin:"null","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin","Cache-Control":"no-store"};
@@ -24,7 +24,7 @@ Deno.serve(async(req:Request)=>{
   const raw=await req.text();if(raw.length>12000)return reply(413,{error:"Yêu cầu quá lớn."});
   let b:any;try{b=JSON.parse(raw)}catch{throw Error("INVALID")}
   if(!b||typeof b!=="object"||Array.isArray(b))throw Error("INVALID");
-  if(!["owner_permissions","owner_review","list_reviewers","grant_reviewer","revoke_reviewer"].includes(b.action))throw Error("ACTION_NOT_ALLOWED");
+  if(!["owner_permissions","owner_review","owner_manual_compliance","list_reviewers","grant_reviewer","revoke_reviewer"].includes(b.action))throw Error("ACTION_NOT_ALLOWED");
   const auth=await fetch(url+"/auth/v1/user",{headers:{apikey:key,authorization},signal:AbortSignal.timeout(10000)});
   if(!auth.ok)return reply(401,{error:"Phiên đăng nhập không hợp lệ."});
   const user=await auth.json();if(typeof user.id!=="string"||!uuid.test(user.id))return reply(401,{error:"Phiên không hợp lệ."});
@@ -60,8 +60,25 @@ Deno.serve(async(req:Request)=>{
     return {revoked:true};
    }
    if(typeof b.id!=="string"||!uuid.test(b.id)||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
-   const [item]=await tx`SELECT status,metadata,updated_at,updated_at=date_trunc('milliseconds',updated_at) AS exact_ms, date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
+   const [item]=await tx`SELECT status,metadata,platform,content_type,updated_at,updated_at=date_trunc('milliseconds',updated_at) AS exact_ms, date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
    if(!item)throw Error("NOT_FOUND");if(item.status!=="pending_approval")throw Error("NOT_PENDING");if(!item.version_ok)throw Error("STALE");
+   if(b.action==="owner_manual_compliance"){
+    if(item.platform!=="facebook"||item.content_type!=="post")throw Error("INVALID");
+    if(effectiveCompliance(item.metadata)!=="NONE")throw Error("COMPLIANCE_BLOCKED");
+    let meta=item.metadata;
+    for(let i=0;i<2&&typeof meta==="string";i++){try{meta=JSON.parse(meta)}catch{throw Error("INVALID")}}
+    if(!meta||typeof meta!=="object"||Array.isArray(meta))throw Error("INVALID");
+    if(String(meta.compliance?.overall||"").toUpperCase()==="FAIL")throw Error("COMPLIANCE_BLOCKED");
+    const [image]=await tx`SELECT fanpage_preview_v39.media_present(id,media_assets) AS present FROM fanpage.content_items WHERE id=${b.id}::uuid`;
+    if(image?.present!==true)throw Error("MEDIA_REQUIRED");
+    if(b.acknowledge_manual!==true||b.note.trim().length<10)throw Error("ACK_REQUIRED");
+    const recordedAt=new Date().toISOString();
+    const record={overall:"WARNING",notes:"Owner xác nhận kiểm tra thủ công nội dung, nguồn và poster: "+b.note.trim(),review_method:"owner_manual",reviewer_id:user.id,reviewed_at:recordedAt};
+    const history=Array.isArray(meta.manual_compliance_history)?meta.manual_compliance_history:[];
+    const next={...meta,requires_compliance_check:false,compliance:record,manual_compliance_history:[...history,{...record,previous_compliance:meta.compliance??null}].slice(-20)};
+    const [updated]=await tx`UPDATE fanpage.content_items SET metadata=${JSON.stringify(next)}::jsonb,updated_by=${user.id}::uuid,updated_at=now() WHERE id=${b.id}::uuid RETURNING *`;
+    return {item:updated,manual_review:true,compliance_level:"WARNING"};
+   }
    // Existing callers omit decision and continue to approve; only an authenticated active Owner reaches this branch.
    const requested=b.decision??"approve";
    if(!["approve","reject"].includes(requested))throw Error("INVALID");

@@ -257,7 +257,7 @@ async function api(action,payload={},url=FN_URL) {
   const epoch=sessionEpoch;
   const isRead=url===FN_URL&&["dashboard","list_content"].includes(action);
   if(!isRead){
-    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","reschedule_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&action==="owner_review")||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
+    const changes = (url===LIVE_PUBLISH_URL&&["approve_queue","queue_approved","reschedule_queue","cancel","sync","set_enabled"].includes(action))||(url===MEDIA_V39_URL&&["upload_original","create_draft","require_image","submit_content"].includes(action))||(url===CARE_FN_URL&&["cancel_approval","cancel_schedule","archive_post","restore_post"].includes(action))||(url===OWNER_FN_URL&&["owner_review","owner_manual_compliance"].includes(action))||(url===FN_URL&&["save_content","submit_content","review_content","reschedule_content","archive_content","restore_content"].includes(action))||(url===MEDIA_FN_URL&&action==="upload");
     if(changes)invalidateReads();
     try { const r=await rawApi(action,payload,url); if(epoch!==sessionEpoch)throw new ApiError("Phiên đăng nhập đã thay đổi.",401); return r; }
     finally {if(changes)invalidateReads();}
@@ -660,7 +660,7 @@ function renderAiWorkspace(){
 }
 function renderWorkspaceSettings(){
   const target=document.getElementById("view-settings"),member=state.me?.member||{};
-  replaceNodes(target,viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("p",{class:"hint",id:"owner-self-approval",text:"Tự phê duyệt: "+(canSelfApprove()?"Được backend cấp quyền":"Không được backend cấp quyền")}),el("p",{class:"hint",id:"owner-override-status",text:canOwnerOverride()?"Owner: duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL hoặc chưa kiểm tra cần xử lý trước khi duyệt.":"Quyền duyệt ngoại lệ Owner: chưa được backend xác nhận."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
+  replaceNodes(target,viewHeading("Cài đặt","Quyền truy cập và kết nối"),el("div",{class:"workspace-card"},el("h3",{text:"Tài khoản"}),el("p",{text:member.display_name||state.me?.user?.email||""}),el("p",{class:"hint",text:"Vai trò: "+(ROLE[member.role]||member.role||"—")}),el("p",{class:"hint",text:"Backend: "+(state.me?.api_version||"Chưa xác nhận")}),el("p",{class:"hint",id:"owner-self-approval",text:"Tự phê duyệt: "+(canSelfApprove()?"Được backend cấp quyền":"Không được backend cấp quyền")}),el("p",{class:"hint",id:"owner-override-status",text:canOwnerOverride()?"Owner: có thể kiểm tra thủ công khi chưa có kết quả, duyệt WARNING khi xác nhận và ghi lý do. Bài FAIL vẫn bị chặn.":"Quyền duyệt ngoại lệ Owner: chưa được backend xác nhận."}),el("div",{class:"row"},el("button",{class:"btn btn-ghost",type:"button",text:"Kết nối Facebook",onclick:()=>showView("facebook")}),el("button",{class:"btn btn-ghost",type:"button",text:"Đăng xuất",onclick:()=>signOutLocal("")}))));
   if(canManageReviewers())target.append(renderReviewerManagement());
 }
 function renderReviewerManagement(){
@@ -985,28 +985,43 @@ function renderActions(item, level, warningText = "") {
     const reject = el("button", { class: "btn btn-reject", type: "button", "data-action": "reject", text: "Từ chối" });
     const hint = el("p", { class: "hint" });
     const ownerOverride=canOwnerOverride();
+    const manualEligible=ownerOverride&&level==="NONE"&&item.platform==="facebook"&&item.content_type==="post"&&String(parseMeta(item.metadata).compliance?.overall||"").toUpperCase()!=="FAIL";
+    const manualAck=manualEligible?el("input",{type:"checkbox",id:"manual-compliance-ack"}):null;
+    const manualRow=manualAck?el("label",{class:"ack",for:"manual-compliance-ack"},manualAck," Tôi đã kiểm tra nội dung, nguồn xác minh, poster và điều kiện sản phẩm; ghi rõ kết quả vào ghi chú."):null;
+    const manualBtn=manualEligible?el("button",{class:"btn btn-ghost",type:"button",text:"Xác nhận tuân thủ thủ công"}):null;
     const ackBox=level==="WARNING"?el("input",{type:"checkbox",id:"warning-ack","data-role":"warning-ack"}):null;
     const ackRow=ackBox?el("label",{class:"ack",for:"warning-ack"},ackBox,` Tôi xác nhận đã xử lý điểm cảnh báo: ${warningText || "(xem kết quả tuân thủ phía trên)"}`):null;
     const internalQueue=LIVE_ORIGIN&&schedulerMode==="internal"&&ownerOverride&&item.platform==="facebook"&&item.content_type==="post"&&!!item.scheduled_at;
     const confirmBox = el("div", { class: "confirm", hidden: true });
     const update = () => {
       const len = note.value.trim().length;
-      if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để Claude sửa."; }
+      if (level === "FAIL") { approve.disabled = true; hint.textContent = "Bài đang FAIL tuân thủ: không được duyệt. Hãy từ chối và ghi lý do để người soạn sửa."; }
       else if (level === "WARNING") { approve.disabled = len < MIN_WARNING_NOTE || !ackBox.checked; hint.textContent = `Bài còn WARNING: chỉ duyệt khi đã tick xác nhận xử lý cảnh báo và ghi chú tối thiểu ${MIN_WARNING_NOTE} ký tự (đang có ${len}).`; }
-      else if (level === "NONE") { approve.disabled = true; hint.textContent = "Bài chưa có kết quả tuân thủ: chưa được duyệt. Nhờ Claude kiểm tra tuân thủ trước."; }
+      else if (level === "NONE") { approve.disabled = true; hint.textContent = manualEligible ? "Owner có thể xác nhận kiểm tra tuân thủ thủ công; không yêu cầu Claude. Sau đó duyệt và đặt lịch như bình thường." : "Bài chưa có kết quả tuân thủ hợp lệ; cần người có thẩm quyền kiểm tra trước khi duyệt."; }
       else { approve.disabled = false; hint.textContent = "Kiểm tra tuân thủ trước khi duyệt."; }
+      if(manualBtn)manualBtn.disabled=len<10||!manualAck.checked;
       reject.disabled = len < MIN_REJECT_NOTE;
       if (len < MIN_REJECT_NOTE) hint.textContent += ` Từ chối cần lý do tối thiểu ${MIN_REJECT_NOTE} ký tự.`;
     };
     note.addEventListener("input", () => { update(); confirmBox.hidden = true; });
     if (ackBox) ackBox.addEventListener("change", () => { update(); confirmBox.hidden = true; });
+    if(manualAck)manualAck.addEventListener("change",update);
+    if(manualBtn)manualBtn.addEventListener("click",async()=>{
+      update();if(manualBtn.disabled)return;
+      if(!window.confirm("Xác nhận bạn đã trực tiếp kiểm tra nội dung, nguồn, poster và điều kiện sản phẩm? Kết quả sẽ lưu WARNING có ghi nhận Owner, chưa duyệt hoặc đặt lịch."))return;
+      manualBtn.disabled=true;manualAck.disabled=true;note.disabled=true;reject.disabled=true;error.hidden=true;
+      try{const res=await api("owner_manual_compliance",{id:item.id,expected_updated_at:item.updated_at,note:note.value.trim(),acknowledge_manual:true},OWNER_FN_URL);
+      if(res.manual_review!==true||res.item?.id!==item.id||res.item?.status!=="pending_approval")throw Error("Chưa xác nhận lưu kết quả. Tải lại bài trước khi thao tác.");
+      mergeItem(res.item);toast("Đã lưu xác nhận thủ công của Owner. Chưa duyệt hoặc đặt lịch.");await refresh();
+      }catch(err){if(err.status===401)return;showError(err.message);manualAck.disabled=false;note.disabled=false;update();}
+    });
     if(internalQueue)approve.textContent="Duyệt & đặt lịch";
     const ask = (decision) => {
       update();
       if (decision === "approve" ? approve.disabled : reject.disabled) return;
       error.hidden = true;
       const queue=decision==="approve"&&internalQueue;
-      const label = queue?"Xác nhận duyệt và đưa bài vào hàng đợi nội bộ? Chỉ đăng khi đến giờ.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho Claude sửa theo lý do bạn ghi.";
+      const label = queue?"Xác nhận duyệt và đưa bài vào hàng đợi nội bộ? Chỉ đăng khi đến giờ.":decision === "approve" ? (ownerOverride&&level!=="PASS"?"Xác nhận duyệt ngoại lệ "+level+"? Kết quả tuân thủ không đổi. Không tự đăng bài.":"Duyệt bài này? Chưa đăng bài lên fanpage.") : "Từ chối bài này? Bài sẽ quay về cho người soạn sửa theo lý do bạn ghi.";
       const yes = el("button", { class: decision === "approve" ? "btn btn-approve" : "btn btn-reject", type: "button", "data-confirm": decision, text: decision === "approve" ? "Xác nhận duyệt" : "Xác nhận từ chối" });
       const no = el("button", { class: "btn btn-ghost", type: "button", text: "Huỷ", onclick: () => { confirmBox.hidden = true; } });
       yes.addEventListener("click", async () => {
@@ -1030,7 +1045,7 @@ function renderActions(item, level, warningText = "") {
     approve.addEventListener("click", () => ask("approve"));
     reject.addEventListener("click", () => ask("reject"));
     update();
-    appendNodes(box,ackRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
+    appendNodes(box,ackRow, manualRow, el("label", { for: "review-note", text: "Ghi chú duyệt" }), note, manualBtn, hint, el("div", { class: "row" }, approve, reject), confirmBox, error);
     return box;
   }
 
