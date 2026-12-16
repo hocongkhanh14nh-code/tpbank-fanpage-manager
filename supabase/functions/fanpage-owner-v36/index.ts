@@ -60,7 +60,7 @@ Deno.serve(async(req:Request)=>{
     return {revoked:true};
    }
    if(typeof b.id!=="string"||!uuid.test(b.id)||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
-   const [item]=await tx`SELECT status,metadata,platform,content_type,fanpage_preview_v39.media_present(id,media_assets) AS media_present,updated_at,updated_at=date_trunc('milliseconds',updated_at) AS exact_ms, date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
+   const [item]=await tx`SELECT status,metadata,platform,content_type,updated_at,updated_at=date_trunc('milliseconds',updated_at) AS exact_ms, date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
    if(!item)throw Error("NOT_FOUND");if(item.status!=="pending_approval")throw Error("NOT_PENDING");if(!item.version_ok)throw Error("STALE");
    if(b.action==="owner_manual_compliance"){
     if(item.platform!=="facebook"||item.content_type!=="post")throw Error("INVALID");
@@ -69,7 +69,8 @@ Deno.serve(async(req:Request)=>{
     for(let i=0;i<2&&typeof meta==="string";i++){try{meta=JSON.parse(meta)}catch{throw Error("INVALID")}}
     if(!meta||typeof meta!=="object"||Array.isArray(meta))throw Error("INVALID");
     if(String(meta.compliance?.overall||"").toUpperCase()==="FAIL")throw Error("COMPLIANCE_BLOCKED");
-    if(!item.media_present)throw Error("MEDIA_REQUIRED");
+    const [image]=await tx`SELECT fanpage_preview_v39.media_present(id,media_assets) AS present FROM fanpage.content_items WHERE id=${b.id}::uuid`;
+    if(image?.present!==true)throw Error("MEDIA_REQUIRED");
     if(b.acknowledge_manual!==true||b.note.trim().length<10)throw Error("ACK_REQUIRED");
     const recordedAt=new Date().toISOString();
     const record={overall:"WARNING",notes:"Owner xác nhận kiểm tra thủ công nội dung, nguồn và poster: "+b.note.trim(),review_method:"owner_manual",reviewer_id:user.id,reviewed_at:recordedAt};
