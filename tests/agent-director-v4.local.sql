@@ -6,6 +6,10 @@ create table fanpage.content_items(platform text,content_type text,status text,p
 create schema fanpage_care_v1;create table fanpage_care_v1.controls(id boolean primary key,live_enabled boolean);
 create table fanpage_care_v1.knowledge(question text,visibility text,status text,valid_from timestamptz,valid_until timestamptz,source_url text,approved_by uuid,scope jsonb,answer text,source_hash text,version text);
 insert into fanpage.members values('00000000-0000-4000-8000-000000000001','owner',true),('00000000-0000-4000-8000-000000000002','owner',true),('00000000-0000-4000-8000-000000000003','admin',true),('00000000-0000-4000-8000-000000000004','owner',false);
+create table fanpage_care_v1.providers(provider text primary key,model text,enabled boolean,data_authorized boolean);
+create table fanpage_care_v1.monthly_budget(month_start date primary key,cap_vnd bigint,spent_vnd bigint,reserved_vnd bigint);
+insert into fanpage_care_v1.providers values('groq','openai/gpt-oss-20b',true,true);
+insert into fanpage_care_v1.monthly_budget values(date_trunc('month',now() at time zone 'Asia/Ho_Chi_Minh')::date,150000,0,0);
 insert into fanpage_care_v1.controls values(true,false);
 insert into fanpage.content_items values('facebook','post','published',now(),null),('facebook','post','pending_approval',null,null),('facebook','post','scheduled',null,now()-interval '1 day'),('instagram','post','published',now(),null);
 \i /tmp/director-v4.sql
@@ -15,7 +19,7 @@ declare a uuid:='00000000-0000-4000-8000-000000000001';b uuid:='00000000-0000-40
  r jsonb; i integer; snapshot jsonb:=jsonb_build_object('from',to_char(current_date-5,'YYYY-MM-DD'),'to',to_char(current_date-1,'YYYY-MM-DD'),'timingFrom',to_char(current_date-6,'YYYY-MM-DD'),'timingTo',to_char(current_date-1,'YYYY-MM-DD'),'observedAt',to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'feedPosts',3,'reachSum',1000,'interactions',50,'hours',jsonb_build_array(jsonb_build_object('day',extract(isodow from (now() at time zone 'Asia/Ho_Chi_Minh')::date+7)::int,'hour',10,'score',9)));
 begin
  if has_schema_privilege('authenticated','fanpage_director_v4','USAGE') or has_schema_privilege('anon','fanpage_director_v4','USAGE') or has_function_privilege('service_role','fanpage_director_v4.request(uuid,text,uuid,jsonb)','EXECUTE') then raise exception 'private privileges';end if;
- if (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='fanpage_director_v4' and c.relname in ('controls','tasks','events','analytics') and c.relrowsecurity)<>4 then raise exception 'RLS';end if;
+ if (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='fanpage_director_v4' and c.relname in ('controls','tasks','events','analytics','ai_runs') and c.relrowsecurity)<>5 then raise exception 'RLS';end if;
  if fanpage_director_v4.request(a,'list',null,null)->>'enabled' is distinct from 'false' then raise exception 'default off';end if;
  if fanpage_director_v4.request(a,'prepare',task_key,brief)->>'error' is distinct from 'disabled' then raise exception 'disabled';end if;
  update fanpage_director_v4.controls set enabled=true;
@@ -44,6 +48,14 @@ begin
  if fanpage_director_v4.request(a,'prepare',task_key,brief)#>>'{task,id}' is distinct from task_key::text or (select count(*) from fanpage_director_v4.events where task_id=task_key)<>1 then raise exception 'idempotency';end if;
  if fanpage_director_v4.request(a,'prepare',other,brief)->>'error' is distinct from 'duplicate_pending' then raise exception 'duplicate pending';end if;
  if jsonb_array_length(fanpage_director_v4.request(b,'list',null,null)->'tasks')<>0 or fanpage_director_v4.request(b,'accept',task_key,null)->>'error' is distinct from 'not_found' then raise exception 'owner isolation';end if;
+ if fanpage_director_v4.reserve_ai(a,task_key)->>'error' is distinct from 'disabled' then raise exception 'groq default off';end if;
+ update fanpage_director_v4.controls set groq_enabled=true;
+ if fanpage_director_v4.reserve_ai(b,task_key)->>'error' is distinct from 'not_found' then raise exception 'cross owner ai';end if;
+ if fanpage_director_v4.reserve_ai(a,task_key)->>'reserved' is distinct from 'true' then raise exception 'reserve';end if;
+ if fanpage_director_v4.reserve_ai(a,task_key)->>'error' is distinct from 'already_attempted' or (select reserved_vnd from fanpage_care_v1.monthly_budget)<>1000 then raise exception 'duplicate reserve';end if;
+ if fanpage_director_v4.request(a,'accept',task_key,null)->>'error' is distinct from 'conflict' then raise exception 'inflight approval';end if;
+ if fanpage_director_v4.finish_ai(a,task_key,'{"status":"review_required","draft":{"ideas":[{"headline":"A","caption":"A caption","posterBrief":"A brief"},{"headline":"B","caption":"B caption","posterBrief":"B brief"},{"headline":"C","caption":"C caption","posterBrief":"C brief"}]},"usage":{"input":10,"output":20}}')->>'aiState' is distinct from 'review_required' then raise exception 'store AI review';end if;
+ if (select reserved_vnd from fanpage_care_v1.monthly_budget)<>1000 then raise exception 'hold until reconciliation';end if;
  if fanpage_director_v4.request(a,'accept',task_key,null)#>>'{task,state}' is distinct from 'accepted' then raise exception 'accept';end if;
  if fanpage_director_v4.request(a,'accept',task_key,null)#>>'{task,state}' is distinct from 'accepted' or (select count(*) from fanpage_director_v4.events where task_id=task_key)<>2 then raise exception 'accept idempotency';end if;
  r:=fanpage_director_v4.request(a,'prepare',other,brief);

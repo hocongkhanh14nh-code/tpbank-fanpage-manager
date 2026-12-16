@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
+import {generatePublicIdeas} from "./groq-public.mjs";
 
 const url = Deno.env.get("SUPABASE_URL");
 const qaOrigin = "https://pwa-command-qa--tpbank-ai-fanpage-manager.netlify.app";
@@ -12,7 +13,7 @@ const dbUrl = Deno.env.get("SUPABASE_DB_URL");
 const key = Deno.env.get("SUPABASE_ANON_KEY") ??
   (() => { try { return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}").default; } catch { return null; } })();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const actions = ["list","prepare","accept","cancel","import_analytics"];
+const actions = ["list","prepare","accept","cancel","import_analytics","enrich"];
 let db: ReturnType<typeof postgres> | undefined;
 const errors: Record<string, [number, string]> = {
   forbidden: [403, "Chỉ Owner đang hoạt động."],
@@ -25,6 +26,9 @@ const errors: Record<string, [number, string]> = {
   daily_limit: [429, "Đã đạt giới hạn tác vụ trong ngày."],
   conflict: [409, "Trạng thái tác vụ đã thay đổi."],
   duplicate_pending: [409, "Đã có nhiệm vụ tương tự chờ duyệt. Tải nhiệm vụ để đối soát."],
+  provider_disabled: [409,"Groq chưa được phép dùng cho tác vụ này."],
+  already_attempted: [409,"Tác vụ đã có lần gọi AI. Không tự gọi lại."],
+  budget_hold: [429,"Ngân sách dự phòng không đủ hoặc chưa được thiết lập."],
 };
 
 Deno.serve(async req => {
@@ -80,6 +84,25 @@ Deno.serve(async req => {
     const actor = (await auth.json())?.id;
     if (typeof actor !== "string" || !uuid.test(actor)) return reply(401, {error: "Phiên không hợp lệ."});
     db ??= postgres(dbUrl, {ssl:"require",max:1,prepare:false,connect_timeout:8,idle_timeout:10});
+    if(body.action==="enrich"){
+      // Separate key and runtime authorization: no shared customer-care key, no price verification.
+      const groqKey=Deno.env.get("DIRECTOR_GROQ_KEY");
+      if(Deno.env.get("DIRECTOR_GROQ_FREE_OR_CAPPED_AUTHORIZED")!=="true"||!groqKey||!(/^[A-Za-z0-9_.-]{10,512}$/.test(groqKey)))return reply(409,{error:"Chưa cấu hình key Groq riêng và giới hạn sử dụng."});
+      const reserved=await db.begin(async tx=>{
+        await tx`set local statement_timeout='8s'`;
+        const [row]=await tx`select fanpage_director_v4.reserve_ai(${actor}::uuid,${body.id}::uuid) as result`;
+        return row.result;
+      });
+      if(reserved.error){const [status,error]=errors[reserved.error]??[409,"Chưa sẵn sàng."];return reply(status,{error,code:reserved.error});}
+      const generated=await generatePublicIdeas({brief:reserved.brief,key:groqKey});
+      const finished=await db.begin(async tx=>{
+        await tx`set local statement_timeout='8s'`;
+        const [row]=await tx`select fanpage_director_v4.finish_ai(${actor}::uuid,${body.id}::uuid,${JSON.stringify(generated)}::jsonb) as result`;
+        return row.result;
+      });
+      if(finished.error)return reply(409,{error:"Chưa xác nhận kết quả AI. Tải lại nhiệm vụ; không gọi lại."});
+      return reply(200,{...finished,scope:"director_v4_internal",sent:false,dispatched:false});
+    }
     const result = await db.begin(async tx => {
       await tx`set local statement_timeout='8s'`;
       const [row] = await tx`select fanpage_director_v4.request(${actor}::uuid,${body.action}::text,${body.id??null}::uuid,${body.brief===undefined?null:JSON.stringify(body.brief)}::jsonb) as result`;

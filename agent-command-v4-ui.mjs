@@ -1,4 +1,5 @@
 import {interpret,LABELS} from "./agent-command-v4-policy.mjs";
+import {renderDraftPoster} from "./director-v4-poster.mjs";
 const goalLabels={research:"Nghiên cứu xu hướng",engagement:"Đo tương tác",calendar:"Lịch nội dung",caption:"Caption",poster:"Brief poster",schedule:"Giờ đăng đề xuất",care:"Chăm sóc KH",sales:"Bán hàng",incident:"Kỹ thuật",audit:"Kiểm toán"};
 const states={queued:"Đã xếp hàng",pending_review:"Chờ Owner rà soát",accepted:"Đã xác nhận nội bộ",cancelled:"Đã hủy"};
 export function directorV4Panel(el,request=null,openDraft=null){
@@ -53,10 +54,23 @@ export function directorV4Panel(el,request=null,openDraft=null){
   history.replaceChildren(...r.tasks.map(t=>{
    const card=el("section",{class:"workspace-card"},el("h4",{text:"Nhiệm vụ "+t.id.slice(0,8)}),el("p",{text:states[t.state]||"Chưa xác minh"}),el("p",{text:t.brief.startDate+" · "+t.brief.days+" ngày · "+t.brief.goals.map(g=>goalLabels[g]||g).join(", ")}));
    for(const a of t.result?.steps||[])card.append(el("p",{text:(LABELS[a.role]||a.role)+" · "+a.status+" — "+a.detail}));
+   if(t.result?.aiState)card.append(el("p",{class:"hint",text:"Groq: "+(t.result.aiState==="review_required"?"Có bản nháp AI, chưa xác minh nguồn.":"Đã giữ khoản dự phòng; chưa đối soát. Không tự gọi lại.")}));
+   if(t.state==="pending_review"&&enabled&&r.groqEnabled===true&&!t.result?.aiState&&t.brief.goals.some(g=>["calendar","caption","poster","engagement","research","schedule"].includes(g)))card.append(button("AI phát triển nội dung",()=>run("enrich",t.id),true));
+   for(const idea of t.result?.aiDraft?.ideas||[]){
+    const tile=el("div",{class:"workspace-card"},el("strong",{text:idea.headline}),el("p",{text:idea.caption}),el("p",{text:idea.posterBrief}));
+    if(t.state==="accepted"&&enabled&&typeof openDraft==="function")tile.append(button("Mở nháp AI",()=>{if(!busy&&tile.isConnected)openDraft({title:idea.headline,body:idea.caption,tags:["TPBank","TPBankPhuQuoc"],source_notes:"Groq: ý tưởng công khai chưa kiểm chứng. Brief poster: "+idea.posterBrief,pillar:"",format:"organic"});}));
+    const preview=el("div",{});
+    tile.append(button("Tạo poster PNG nháp",async()=>{try{const data=await renderDraftPoster(idea.headline);if(!data||!tile.isConnected)return;preview.replaceChildren(el("img",{src:data,alt:"Poster nháp cần kiểm tra",style:"width:100%;height:auto;max-width:420px"}),el("a",{href:data,download:"director-poster-draft.png",text:"Lưu PNG nháp"}));}catch(e){preview.textContent=e?.message||"Không tạo được poster.";}}),preview);
+    card.append(tile);
+   }
    for(const day of t.result?.calendar||[]){
     const row=el("div",{class:"workspace-card"},el("p",{text:day.date+" · "+(day.time?day.time+" (tham khảo) · ":"")+day.topic+" · "+day.poster+" · "+day.caption}));
     if(t.state==="accepted"&&enabled&&typeof openDraft==="function"&&typeof day.topic==="string"&&day.topic.trim()&&day.topic.length<=200&&typeof day.caption==="string"&&day.caption.trim()&&day.caption.length<=8000){
      row.append(button("Mở nháp "+day.date,()=>{if(!busy&&row.isConnected)openDraft({title:day.topic,body:day.caption,tags:["TPBank","TPBankPhuQuoc"],source_notes:("Director V4: bản gợi ý theo quy tắc; chưa kiểm chứng nội dung, chưa có poster. Ngày đề xuất "+day.date+". Brief poster: "+String(day.poster||"").slice(0,400)).slice(0,1000),pillar:"",format:"organic"});}));
+    }
+    if(t.brief.goals.includes("poster")&&typeof day.topic==="string"){
+     const preview=el("div",{});
+     row.append(button("Tạo poster PNG nháp",async()=>{try{const data=await renderDraftPoster(day.topic);if(!data||!row.isConnected)return;preview.replaceChildren(el("img",{src:data,alt:"Poster nháp cần kiểm tra",style:"width:100%;height:auto;max-width:420px"}),el("a",{href:data,download:"director-poster-draft.png",text:"Lưu PNG nháp"}));}catch(e){preview.textContent=e?.message||"Không tạo được poster.";}}),preview);
     }
     card.append(row);
    }

@@ -13,6 +13,15 @@ create table fanpage_director_v4.events(
  id bigint generated always as identity primary key, task_id uuid not null references fanpage_director_v4.tasks(id), actor uuid not null,
  action text not null check(action in ('prepared','accepted','cancelled')), created_at timestamptz not null default now()
 );
+-- Groq is separately default-off. Fixed internal reserve is not a provider billing guarantee.
+alter table fanpage_director_v4.controls add column groq_enabled boolean not null default false;
+create table fanpage_director_v4.ai_runs(
+ task_id uuid primary key references fanpage_director_v4.tasks(id), owner_id uuid not null,
+ month_start date not null, reserved_vnd bigint not null check(reserved_vnd=1000),
+ state text not null check(state in ('reserved','review_required','uncertain')), created_at timestamptz not null default now(),
+ finished_at timestamptz, usage jsonb
+);
+alter table fanpage_director_v4.ai_runs enable row level security;
 create table fanpage_director_v4.analytics (
  owner_id uuid primary key, snapshot jsonb not null, imported_at timestamptz not null default now()
 );
@@ -143,7 +152,7 @@ begin
   if p_id is not null or p_brief is not null then return jsonb_build_object('error','invalid');end if;
   select coalesce(jsonb_agg(to_jsonb(q) order by q.created_at desc,q.id),'[]'::jsonb) into output
    from (select id,brief,state,result,created_at,updated_at from fanpage_director_v4.tasks where owner_id=p_actor order by created_at desc,id limit 20) q;
-  return jsonb_build_object('enabled',enabled is true and exists(select 1 from fanpage_care_v1.controls where id and live_enabled=false),'tasks',output);
+  return jsonb_build_object('enabled',enabled is true and exists(select 1 from fanpage_care_v1.controls where id and live_enabled=false),'tasks',output,'groqEnabled',exists(select 1 from fanpage_director_v4.controls where singleton and enabled and groq_enabled));
  end if;
  if p_action='import_analytics' then
   if p_id is not null or not fanpage_director_v4.valid_analytics(p_brief) then return jsonb_build_object('error','invalid');end if;
@@ -186,6 +195,7 @@ begin
    insert into fanpage_director_v4.events(task_id,actor,action) values(t.id,p_actor,'prepared');
   end if;
  elsif not found then return jsonb_build_object('error','not_found');
+ elsif p_action='accept' and t.state='pending_review' and t.result->>'aiState'='reserved' and exists(select 1 from fanpage_director_v4.ai_runs where task_id=t.id and state='reserved' and created_at>now()-interval '60 seconds') then return jsonb_build_object('error','conflict');
  elsif p_action='accept' and t.state='pending_review' then
   update fanpage_director_v4.tasks set state='accepted',updated_at=clock_timestamp() where id=t.id returning * into t;
   insert into fanpage_director_v4.events(task_id,actor,action) values(t.id,p_actor,'accepted');
@@ -196,4 +206,52 @@ begin
  end if;
  return jsonb_build_object('task',jsonb_build_object('id',t.id,'brief',t.brief,'state',t.state,'result',t.result,'created_at',t.created_at,'updated_at',t.updated_at));
 end $$;
+
+-- Reserve once under shared existing monthly budget. No price lookup; retain all reservations for reconciliation.
+create function fanpage_director_v4.reserve_ai(a uuid,k uuid) returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
+declare t fanpage_director_v4.tasks%rowtype; mo date:=date_trunc('month',now() at time zone 'Asia/Ho_Chi_Minh')::date;
+begin
+ perform 1 from fanpage.members where user_id=a and role='owner' and is_active for share;
+ if not found then return jsonb_build_object('error','forbidden');end if;
+ perform 1 from fanpage_director_v4.controls where singleton and enabled and groq_enabled for share;
+ if not found then return jsonb_build_object('error','disabled');end if;
+ perform 1 from fanpage_care_v1.controls where id and live_enabled=false for share;
+ if not found then return jsonb_build_object('error','live_locked');end if;
+ perform 1 from fanpage_care_v1.providers where provider='groq' and model='openai/gpt-oss-20b' and enabled and data_authorized for share;
+ if not found then return jsonb_build_object('error','provider_disabled');end if;
+ select * into t from fanpage_director_v4.tasks where id=k and owner_id=a for update;
+ if not found then return jsonb_build_object('error','not_found');end if;
+ if t.state<>'pending_review' or not (t.brief->'goals' ?| array['calendar','caption','poster','engagement','research','schedule']) then return jsonb_build_object('error','conflict');end if;
+ if exists(select 1 from fanpage_director_v4.ai_runs where task_id=k) then return jsonb_build_object('error','already_attempted');end if;
+ update fanpage_care_v1.monthly_budget set reserved_vnd=reserved_vnd+1000
+ where month_start=mo and cap_vnd>0 and spent_vnd>=0 and reserved_vnd>=0 and spent_vnd+reserved_vnd+1000<=least(cap_vnd,150000);
+ if not found then return jsonb_build_object('error','budget_hold');end if;
+ insert into fanpage_director_v4.ai_runs(task_id,owner_id,month_start,reserved_vnd,state) values(k,a,mo,1000,'reserved');
+ update fanpage_director_v4.tasks set result=result||'{"aiState":"reserved"}'::jsonb,updated_at=clock_timestamp() where id=k;
+ return jsonb_build_object('brief',t.brief,'reserved',true);
+end $$;
+create function fanpage_director_v4.finish_ai(a uuid,k uuid,p jsonb) returns jsonb language plpgsql security invoker set search_path=pg_catalog as $$
+declare t fanpage_director_v4.tasks%rowtype; x jsonb; v text; status text:='uncertain'; valid boolean:=false;
+begin
+ select * into t from fanpage_director_v4.tasks where id=k and owner_id=a for update;
+ if not found then return jsonb_build_object('error','not_found');end if;
+ perform 1 from fanpage_director_v4.ai_runs where task_id=k and owner_id=a and state='reserved' for update;
+ if not found then return jsonb_build_object('error','conflict');end if;
+ if t.state='pending_review' and p->>'status'='review_required' and jsonb_typeof(p->'draft'->'ideas')='array' then
+  valid:=jsonb_array_length(p->'draft'->'ideas')=3 and jsonb_typeof(p->'usage'->'input')='number' and jsonb_typeof(p->'usage'->'output')='number';
+  for x in select value from jsonb_array_elements(p->'draft'->'ideas') loop
+   if jsonb_typeof(x) is distinct from 'object' then valid:=false;exit;end if;
+   if (select array_agg(k2 order by k2) from jsonb_object_keys(x) k2) is distinct from array['caption','headline','posterBrief'] then valid:=false;exit;end if;
+   foreach v in array array['headline','caption','posterBrief'] loop
+    if jsonb_typeof(x->v) is distinct from 'string' or length(btrim(x->>v))<1 or length(x->>v)>case v when 'headline' then 75 when 'caption' then 350 else 180 end or (x->>v) ~ '[0-9@<>[:cntrl:]]' then valid:=false;end if;
+   end loop;
+  end loop;
+ end if;
+ if valid then status:='review_required';end if;
+ update fanpage_director_v4.ai_runs set state=status,finished_at=clock_timestamp(),usage=case when valid then p->'usage' else null end where task_id=k;
+ update fanpage_director_v4.tasks set result=result||jsonb_build_object('aiState',status)||case when valid then jsonb_build_object('aiDraft',p->'draft') else '{}'::jsonb end,updated_at=clock_timestamp() where id=k;
+ -- No release/settlement from an unverified provider bill. No retries or automatic fallback.
+ return jsonb_build_object('aiState',status,'reservationHeld',true);
+end $$;
+
 revoke all on all functions in schema fanpage_director_v4 from public, anon, authenticated, service_role;
