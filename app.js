@@ -31,10 +31,10 @@ const COMMAND_QA_ACTIVE = COMMAND_QA?.origin === location.origin;
 const AUTH_CONFIG = COMMAND_QA_ACTIVE ? COMMAND_QA : CONFIG;
 const COMMAND_QA_FN = COMMAND_QA_ACTIVE && COMMAND_QA.supabaseUrl ? `${COMMAND_QA.supabaseUrl}/functions/v1/fanpage-command-review-v1` : null;
 const RELEASE_PREVIEW=location.origin==="https://deploy-preview-22--tpbank-ai-fanpage-manager.netlify.app";
-const ISOLATED_PREVIEW=RELEASE_PREVIEW||["https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app"].includes(location.origin);
+const ISOLATED_PREVIEW=RELEASE_PREVIEW||["https://deploy-preview-15--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-16--tpbank-ai-fanpage-manager.netlify.app","https://deploy-preview-26--tpbank-ai-fanpage-manager.netlify.app"].includes(location.origin);
 // Candidate supports only the canonical Production and isolated Preview origins, plus the existing local QA harness.
 const APP_ORIGIN_ALLOWED=COMMAND_QA ? COMMAND_QA_ACTIVE : LIVE_ORIGIN||ISOLATED_PREVIEW||location.origin==="http://127.0.0.1:4173";
-const UNSUPPORTED_ORIGIN_MESSAGE="Tên miền chưa được cấp phép. Hãy mở ứng dụng từ địa chỉ Production hoặc Preview #16 chính thức.";
+const UNSUPPORTED_ORIGIN_MESSAGE="Tên miền chưa được cấp phép. Hãy mở ứng dụng từ địa chỉ Production hoặc Preview chính thức đã được cấp phép.";
 const PREVIEW_FN_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-v52-preview`;
 const PREVIEW_CARE_URL=`${CONFIG.supabaseUrl}/functions/v1/fanpage-care-v52-status`;
 const PUBLISH_QA_URL = `${CONFIG.supabaseUrl}/functions/v1/fanpage-publish-qa-v44`;
