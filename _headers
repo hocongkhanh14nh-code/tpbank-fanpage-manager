@@ -11,3 +11,10 @@
 
 /icons/fanpage-home-v1-*.png
   Cache-Control: public, max-age=31536000, immutable
+
+/metricool-connect/*
+  Cache-Control: no-store
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  X-Robots-Tag: noindex, nofollow
+  Referrer-Policy: no-referrer
