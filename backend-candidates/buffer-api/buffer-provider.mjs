@@ -1,4 +1,5 @@
 // Server module only. No embedded credentials, cron, public handlers or automatic retries.
+import {inspectRemote} from './reconcile.mjs';
 import {DESTINATION as dest} from './schedule-contract.mjs';
 import {selectChannel} from './release-source/fanpage-buffer-probe-v1/probe.mjs';
 const check=(ok,code)=>{if(!ok) throw Error(code)};
@@ -61,7 +62,7 @@ export function bufferProvider({key,db,fetcher=fetch,clock=Date.now}){
   approved=collision||rows.length>=10?null:JSON.stringify(job);
   return {exactDestination:true,calendarComplete:true,collision,paused:false,limit:10,pending:rows.length,reservations:0};
  }
- return Object.freeze({kind:'buffer',preflight,
+ return Object.freeze({kind:'buffer',preflight,inspect:job=>inspectRemote(job,graph,clock()),
   async upload(file){
    check(approved&&!submitted&&file.bytes instanceof Uint8Array&&file.bytes.length===file.size&&file.size>=16&&file.size<=8388608&&
     Object.hasOwn(types,file.ext)&&types[file.ext]===file.mimeType&&JSON.parse(approved).images[receipts.length]?.sha256===file.sha256&&await hash(file.bytes)===file.sha256,'BAD_UPLOAD');

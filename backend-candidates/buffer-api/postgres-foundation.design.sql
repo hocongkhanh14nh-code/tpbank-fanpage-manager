@@ -29,6 +29,7 @@ create function fanpage_buffer_v1.claim_job() returns table(job_id uuid,lease uu
 language plpgsql security invoker set search_path='' as $body$
 declare picked uuid; l uuid; old record;
 begin
+ if not coalesce((select auto_enabled from fanpage_publish_v45.settings where singleton for share),false) then return; end if;
  if not coalesce((select enabled from fanpage_buffer_v1.control where singleton for update),false) then return; end if;
  for old in
   update fanpage_publish_v45.jobs j
@@ -73,6 +74,17 @@ revoke all on function fanpage_buffer_v1.reserve_request(text) from public,anon,
 
 -- All callers remain private. Lock order: control -> content -> job -> lease.
 -- Fail closed on an expired lease, changed approval, inactive owner, handoff or image manifest.
+create function fanpage_buffer_v1.decoded(v jsonb) returns jsonb
+language plpgsql immutable strict security invoker set search_path='' as $body$
+begin
+ for i in 1..2 loop
+  exit when jsonb_typeof(v)<>'string';
+  v:=(v#>>'{}')::jsonb;
+ end loop;
+ return v;
+exception when invalid_text_representation then return null;
+end $body$;
+
 create function fanpage_buffer_v1.valid_context(p_id uuid,p_nonce uuid,p_state text)
 returns boolean language plpgsql security invoker set search_path='' as $body$
 declare j fanpage_publish_v45.jobs%rowtype; i fanpage.content_items%rowtype;
@@ -85,6 +97,7 @@ begin
  select * into i from fanpage.content_items where id=c for update;
  select * into j from fanpage_publish_v45.jobs where id=p_id and provider='buffer' for update;
  select * into k from fanpage_buffer_v1.leases where job_id=p_id and nonce=p_nonce for update;
+ if not coalesce((select auto_enabled from fanpage_publish_v45.settings where singleton),false) then return false; end if;
  if i.id is null or j.id is null or k.job_id is null or k.expires_at<=clock_timestamp()
   or j.state is distinct from p_state or j.attempts<>(case when p_state='reserved' then 0 else 1 end)
   or i.status<>'approved' or i.platform<>'facebook' or i.content_type<>'post'
@@ -95,6 +108,8 @@ begin
  if a.id is distinct from j.approval_id or a.action is distinct from 'approved' or a.reviewer_id is distinct from i.approved_by then return false; end if;
  select * into m from fanpage.members where user_id=i.approved_by for share;
  if m.role is distinct from 'owner' or m.is_active is distinct from true then return false; end if;
+ i.metadata:=fanpage_buffer_v1.decoded(i.metadata);
+ i.media_assets:=fanpage_buffer_v1.decoded(i.media_assets);
  if jsonb_typeof(i.metadata) is distinct from 'object' or coalesce(i.metadata->>'requires_compliance_check','false')='true'
   or coalesce(i.metadata#>>'{compliance,stale_since}','')<>'' then return false; end if;
  level:=upper(coalesce(i.metadata#>>'{compliance,overall}',''));
@@ -118,8 +133,8 @@ declare result jsonb;
 begin
  if not fanpage_buffer_v1.valid_context(p_id,p_nonce,'reserved') then return null; end if;
  select jsonb_build_object('id',j.id,'contentId',i.id,'provider',j.provider,'snapshot',j.snapshot,'approved',true,
- 'snapshotCurrent',true,'ownerActive',true,'warningAck',true,'compliance',upper(i.metadata#>>'{compliance,overall}'),
- 'dueAt',extract(epoch from i.scheduled_at)*1000,'images',i.media_assets,'message',i.body)
+ 'snapshotCurrent',true,'ownerActive',true,'warningAck',true,'compliance',upper(fanpage_buffer_v1.decoded(i.metadata)#>>'{compliance,overall}'),
+ 'dueAt',extract(epoch from i.scheduled_at)*1000,'images',fanpage_buffer_v1.decoded(i.media_assets),'message',i.body)
  into result from fanpage_publish_v45.jobs j join fanpage.content_items i on i.id=j.content_id where j.id=p_id;
  return result;
 end $body$;
@@ -140,7 +155,7 @@ begin
  if p_asset is null or length(p_asset) not between 1 and 256 or p_hash is null or p_hash !~ '^[a-f0-9]{64}$' then return false; end if;
  if not fanpage_buffer_v1.valid_context(p_id,p_nonce,'sending') then return false; end if;
  select assets into recorded from fanpage_buffer_v1.leases where job_id=p_id;
- select snapshot->'media_assets' into manifest from fanpage_publish_v45.jobs where id=p_id;
+ select fanpage_buffer_v1.decoded(snapshot->'media_assets') into manifest from fanpage_publish_v45.jobs where id=p_id;
  idx:=jsonb_array_length(recorded);
  if idx>=jsonb_array_length(manifest) or (manifest->idx->>'sha256') is distinct from p_hash
    or exists(select 1 from jsonb_array_elements(recorded) x where x->>'id'=p_asset) then return false; end if;
@@ -155,7 +170,7 @@ begin
  update fanpage_buffer_v1.leases k set create_started=true
  from fanpage_publish_v45.jobs j where k.job_id=p_id and j.id=k.job_id and k.nonce=p_nonce
  and k.create_started=false and j.remote_id is null
- and jsonb_array_length(k.assets)=jsonb_array_length(j.snapshot->'media_assets');
+ and jsonb_array_length(k.assets)=jsonb_array_length(fanpage_buffer_v1.decoded(j.snapshot->'media_assets'));
  return found;
 end $body$;
 
@@ -195,7 +210,9 @@ begin
  end if;
  if p_state='scheduled' then
   if j.remote_id is null or not k.create_started or p_reason<>'BUFFER_READBACK_VERIFIED' or not fanpage_buffer_v1.valid_context(p_id,p_nonce,'sending')
-   or jsonb_array_length(k.assets)<>jsonb_array_length(j.snapshot->'media_assets') then return false; end if;
+   or jsonb_array_length(k.assets)<>jsonb_array_length(fanpage_buffer_v1.decoded(j.snapshot->'media_assets')) then return false; end if;
+  select coalesce(jsonb_agg(x.value->>'id' order by x.ord),'[]'::jsonb) into receipts from jsonb_array_elements(k.assets) with ordinality x(value,ord);
+ elsif p_state='uncertain' and k.create_started then
   select coalesce(jsonb_agg(x.value->>'id' order by x.ord),'[]'::jsonb) into receipts from jsonb_array_elements(k.assets) with ordinality x(value,ord);
  else receipts:=j.photo_ids; end if;
  update fanpage_publish_v45.jobs set state=p_state,reason=p_reason,photo_ids=receipts,revision=revision+1,updated_at=now(),

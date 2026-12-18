@@ -12,7 +12,7 @@ export function queueChange(job){
  return "blocked";
 }
 export function calendarLabel(status,scheduledAt,job,now=Date.now()){
- if(status==="published"||job?.state==="published")return "Meta đã đăng · chưa xác minh công khai";
+ if(status==="published"||job?.state==="published")return "Đã đăng";
  if(job?.state==="scheduled")return "Đã hẹn giờ Facebook";
  if(job?.state==="uncertain")return "Cần đối soát · không đăng lại";
  if(job?.state==="blocked")return "Bị chặn";

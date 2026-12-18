@@ -1,10 +1,14 @@
+import {reconcileOne} from './remote-state.mjs';
 import {bufferProvider,approvedStorage} from './buffer-provider.mjs';
 import {createPostgresStore} from './postgres-foundation.mjs';
 // Server-only entry. No route or timer is registered here. claim_job verifies the database switch.
 export async function runServerTick({sql,storage,key,enabled=false}){
  if(enabled!==true)return {state:'disabled',reason:'LIVE_RELEASE_CLOSED'};
  const db=createPostgresStore(sql);
- return dispatch({db,provider:bufferProvider({key,db}),storage:approvedStorage(storage),clock:Date.now});
+ const provider=bufferProvider({key,db});
+ const reconciled=await reconcileOne(sql,provider);
+ const result=await dispatch({db,provider,storage:approvedStorage(storage),clock:Date.now});
+ return {...result,reconciled};
 }
 // A provider adapter MUST NOT retry mutations; db methods MUST be atomic and validate the lease.
 export async function runBufferWorker({db,provider,storage,clock=Date.now,mode}){

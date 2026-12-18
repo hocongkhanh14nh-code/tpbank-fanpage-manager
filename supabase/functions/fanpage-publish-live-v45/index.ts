@@ -1,3 +1,17 @@
+import {runServerTick} from "./worker.mjs";
+async function bufferEnabled(tx:any){
+ const [cfg]=await tx`SELECT enabled FROM fanpage_buffer_v1.control WHERE singleton`;
+ if(!cfg)throw Error("DISABLED");
+ return cfg.enabled===true;
+}
+async function bufferTick(){
+ const db=sql();
+ if(!await bufferEnabled(db))return;
+ const key=Deno.env.get("FANPAGE_BUFFER_API_KEY");
+ if(!key||!SERVICE||!URL_BASE)throw Error("DISABLED");
+ const storage=createClient(URL_BASE,SERVICE,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(u,opts)=>fetch(u,{...opts,signal:AbortSignal.timeout(10000)})}}).storage;
+ return await runServerTick({sql:db,key,storage,enabled:true});
+}
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.7";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
@@ -14,7 +28,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let db:any;
 function sql(){if(!DB)throw Error("UNAVAILABLE");return db??=postgres(DB,{ssl:"require",prepare:false,max:3,connect_timeout:8,idle_timeout:20});}
 const iso=(v:any)=>v?new Date(v).toISOString():null;
-function publicJob(j:any){return {id:j.id,content_id:j.content_id,title:j.snapshot?.title,state:j.state,scheduled_at:j.snapshot?.scheduled_at,remote_id:j.remote_id,reason:j.reason,attempts:j.attempts,revision:Number(j.revision),permalink:j.permalink,verified_published_at:j.verified_published_at,updated_at:j.updated_at};}
+function publicJob(j:any){return {id:j.id,provider:j.provider,content_id:j.content_id,title:j.snapshot?.title,state:j.state,scheduled_at:j.snapshot?.scheduled_at,remote_id:j.remote_id,reason:j.reason,attempts:j.attempts,revision:Number(j.revision),permalink:j.permalink,verified_published_at:j.verified_published_at,updated_at:j.updated_at};}
 async function audit(tx:any,id:string,state:string,reason:string){await tx`INSERT INTO fanpage_publish_v45.events(job_id,state,reason) VALUES(${id}::uuid,${state},${reason})`;}
 async function owner(tx:any,uid:string){const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${uid}::uuid`;if(m?.role!=="owner"||m.is_active!==true)throw Error("FORBIDDEN");}
 async function config(tx:any){const [s]=await tx`SELECT * FROM fanpage_publish_v45.settings WHERE singleton FOR UPDATE`;if(!s)throw Error("UNAVAILABLE");return s;}
@@ -24,7 +38,7 @@ async function digest(b:Uint8Array){return Array.from(new Uint8Array(await crypt
 function mime(b:Uint8Array){if(b.length<16)return "";const s=(i:number,n:number)=>String.fromCharCode(...b.slice(i,i+n));if(b[0]===137&&s(1,3)==="PNG"&&b[4]===13&&b[5]===10&&b[6]===26&&b[7]===10)return "image/png";if(b[0]===255&&b[1]===216&&b[2]===255&&b[b.length-2]===255&&b[b.length-1]===217)return "image/jpeg";if(s(0,4)==="RIFF"&&s(8,4)==="WEBP")return "image/webp";return "";}
 async function prepare(job:any){
  const data=await sql().begin(async(tx:any)=>{
-  const [row]=await tx`SELECT i.*,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${job.id}::uuid AND NOT EXISTS (SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL)`;
+  const [row]=await tx`SELECT i.*,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${job.id}::uuid AND j.provider='meta' AND NOT EXISTS (SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL)`;
   if(!row?.unchanged||row.status!=="approved")throw Error("STALE");
   const [ap]=await tx`SELECT action,reviewer_id,note FROM fanpage.approval_events WHERE content_id=${row.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;
   if(ap?.action!=="approved"||ap.reviewer_id!==row.approved_by)throw Error("NOT_APPROVED");
@@ -52,26 +66,26 @@ async function reserve(){
   const cfg=await config(tx);const ready=await cutoverReady(tx);
   await tx`UPDATE fanpage_publish_v45.settings SET last_tick=now(),last_tick_result='running' WHERE singleton`;
   // An interrupted reserve has made no provider write. Sending/cancelling is ambiguous.
-  const expired=await tx`UPDATE fanpage_publish_v45.jobs SET state=CASE WHEN state='reserved' THEN 'blocked' ELSE 'uncertain' END,reason=CASE WHEN reason LIKE 'INTERNAL_%' THEN 'INTERNAL_WORKER_INTERRUPTED' ELSE 'WORKER_INTERRUPTED' END,revision=revision+1,updated_at=now(),next_check_at=now() WHERE state IN ('reserved','sending','canceling') AND updated_at<now()-interval '5 minutes' RETURNING id,state`;
+  const expired=await tx`UPDATE fanpage_publish_v45.jobs SET state=CASE WHEN state='reserved' THEN 'blocked' ELSE 'uncertain' END,reason=CASE WHEN reason LIKE 'INTERNAL_%' THEN 'INTERNAL_WORKER_INTERRUPTED' ELSE 'WORKER_INTERRUPTED' END,revision=revision+1,updated_at=now(),next_check_at=now() WHERE provider='meta' AND state IN ('reserved','sending','canceling') AND updated_at<now()-interval '5 minutes' RETURNING id,state`;
   for(const r of expired)await audit(tx,r.id,r.state,"WORKER_INTERRUPTED");
-  if((await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE state IN ('reserved','sending','canceling') LIMIT 1`).length)return null;
-  const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE (state='queued' AND ${cfg.auto_enabled&&ready}::boolean AND (reason IS DISTINCT FROM 'INTERNAL_QUEUE' OR next_check_at<=now())) OR (state IN ('scheduled','uncertain','cancel_requested') AND next_check_at<=now()) ORDER BY CASE state WHEN 'cancel_requested' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,next_check_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`;
+  if((await tx`SELECT id FROM fanpage_publish_v45.jobs WHERE provider='meta' AND state IN ('reserved','sending','canceling') LIMIT 1`).length)return null;
+  const rows=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE provider='meta' AND ((state='queued' AND ${cfg.auto_enabled&&ready}::boolean AND (reason IS DISTINCT FROM 'INTERNAL_QUEUE' OR next_check_at<=now())) OR (state IN ('scheduled','uncertain','cancel_requested') AND next_check_at<=now())) ORDER BY CASE state WHEN 'cancel_requested' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,next_check_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`;
   const j=rows[0];if(!j)return null;
-  if(j.state==="queued"||j.state==="cancel_requested"){const state=j.state==="queued"?"reserved":"canceling";const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid RETURNING *`;await audit(tx,j.id,state,"WORKER_RESERVED");return r;}
+  if(j.state==="queued"||j.state==="cancel_requested"){const state=j.state==="queued"?"reserved":"canceling";const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid AND provider='meta' RETURNING *`;await audit(tx,j.id,state,"WORKER_RESERVED");return r;}
   // Only one reader per time interval; reads are safe to repeat.
-  const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET next_check_at=now()+interval '5 minutes',revision=revision+1 WHERE id=${j.id}::uuid RETURNING *`;return r;
+  const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET next_check_at=now()+interval '5 minutes',revision=revision+1 WHERE id=${j.id}::uuid AND provider='meta' RETURNING *`;return r;
  });
 }
 async function transition(j:any,state:string,reason:string,remote:any=null){
  return sql().begin(async(tx:any)=>{
   // consistent lock order: content then job; no mutation to an unrelated post.
   const [content]=await tx`SELECT * FROM fanpage.content_items WHERE id=${j.content_id}::uuid FOR UPDATE`;
-  const [cur]=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE id=${j.id}::uuid FOR UPDATE`;
+  const [cur]=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE id=${j.id}::uuid AND provider='meta' FOR UPDATE`;
   if(!content||!cur||Number(cur.revision)!==Number(j.revision)||cur.state!==j.state)return false;
   if(["scheduled","published"].includes(state)&&!remote?.id)throw Error("REMOTE_UNVERIFIED");
   const id=remote?.id||cur.remote_id;
   if(internalJob(cur)&&!reason.startsWith("INTERNAL_"))reason="INTERNAL_"+reason;
-  await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},reason=${reason},remote_id=${id},permalink=coalesce(${remote?.permalink||null},permalink),verified_published_at=coalesce(${remote?.published_at||null}::timestamptz,verified_published_at),revision=revision+1,updated_at=now(),next_check_at=now()+interval '5 minutes' WHERE id=${j.id}::uuid`;
+  await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},reason=${reason},remote_id=${id},permalink=coalesce(${remote?.permalink||null},permalink),verified_published_at=coalesce(${remote?.published_at||null}::timestamptz,verified_published_at),revision=revision+1,updated_at=now(),next_check_at=now()+interval '5 minutes' WHERE id=${j.id}::uuid AND provider='meta'`;
   if(state==="scheduled"&&content.status==="approved")await tx`UPDATE fanpage.content_items SET status='scheduled',updated_at=now() WHERE id=${content.id}::uuid`;
   if(state==="published"&&["approved","scheduled"].includes(content.status))await tx`UPDATE fanpage.content_items SET status='published',published_at=${remote.published_at}::timestamptz,updated_at=now() WHERE id=${content.id}::uuid`;
   if(state==="cancelled"&&content.status==="scheduled"){await tx`UPDATE fanpage.content_items SET status='approved',updated_at=now() WHERE id=${content.id}::uuid`;}
@@ -86,17 +100,17 @@ async function send(j:any){
  catch(e){await transition(j,"blocked",e instanceof Error&&/^[A-Z_]+$/.test(e.message)?e.message:"PRECHECK_FAILED");return "blocked";}
  const ready=await sql().begin(async(tx:any)=>{
   const cfg=await config(tx);if(!cfg.auto_enabled)return false;
-  const [c]=await tx`SELECT i.id,i.status,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${j.id}::uuid AND NOT EXISTS (SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL) FOR UPDATE OF i`;
+  const [c]=await tx`SELECT i.id,i.status,fanpage_publish_v45.snapshot(i)=j.snapshot AS unchanged FROM fanpage.content_items i JOIN fanpage_publish_v45.jobs j ON j.content_id=i.id WHERE j.id=${j.id}::uuid AND j.provider='meta' AND NOT EXISTS (SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL) FOR UPDATE OF i`;
   if(!c?.unchanged||c.status!=="approved")return false;
   const [m]=await tx`SELECT role,is_active FROM fanpage.members WHERE user_id=${context.uid}::uuid`;if(m?.role!=="owner"||!m.is_active)return false;
   const a=await account(tx);if(!a||iso(a.updated_at)!==iso(sa.a.updated_at)||(context.internal?!scheduleWindow(context.at,Date.now(),"dispatch"):context.at-Math.floor(Date.now()/1000)<720))return false;
-  const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state='sending',attempts=1,revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid AND state='reserved' AND revision=${j.revision} AND attempts=0 RETURNING *`;if(!r)return false;await audit(tx,j.id,"sending","WRITE_RESERVED");return r;
+  const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state='sending',attempts=1,revision=revision+1,updated_at=now() WHERE id=${j.id}::uuid AND provider='meta' AND state='reserved' AND revision=${j.revision} AND attempts=0 RETURNING *`;if(!r)return false;await audit(tx,j.id,"sending","WRITE_RESERVED");return r;
  });
  if(!ready){await transition(j,"blocked","STOPPED_OR_STALE");return "blocked";}
  const stage=async(s:any)=>{
   // Persist provider IDs immediately; never overwrite known IDs with null.
   const result=await sql().begin(async(tx:any)=>{
-   const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET remote_id=coalesce(${s.remote_id||null},remote_id),photo_ids=CASE WHEN ${Array.isArray(s.photo_ids)}::boolean THEN ${tx.json(s.photo_ids||[])} ELSE photo_ids END,updated_at=now() WHERE id=${ready.id}::uuid AND state='sending' AND revision=${ready.revision} RETURNING id`;if(!r)throw Error("STALE");return r;
+   const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET remote_id=coalesce(${s.remote_id||null},remote_id),photo_ids=CASE WHEN ${Array.isArray(s.photo_ids)}::boolean THEN ${tx.json(s.photo_ids||[])} ELSE photo_ids END,updated_at=now() WHERE id=${ready.id}::uuid AND provider='meta' AND state='sending' AND revision=${ready.revision} RETURNING id`;if(!r)throw Error("STALE");return r;
   });
  };
  try{const r=await provider.schedule(context,stage);if((r.state===(context.internal?"published":"scheduled"))&&r.id&&await transition(ready,r.state,"META_VERIFIED",r))return r.state;await transition(ready,"uncertain","META_WRITE_UNCERTAIN",r.id?{id:r.id}:null);return "uncertain";}
@@ -112,6 +126,7 @@ async function reconcile(j:any){
 }
 async function tick(){
  const started=Date.now(), results=[];
+ try{const b=await bufferTick();if(b&&b.state!=='idle')results.push(b.state)}catch{results.push('buffer_error')}
  for(let i=0;i<4&&Date.now()-started<20000;i++){
   const j=await reserve();
   if(!j)break;
@@ -122,6 +137,7 @@ async function tick(){
  return result;
 }
 const errs:Record<string,[number,string]>={FORBIDDEN:[403,"Chỉ Owner được thực hiện."],INVALID:[400,"Yêu cầu không hợp lệ."],STALE:[409,"Bài đã thay đổi, hãy tải lại."],NOT_PENDING:[409,"Bài không còn chờ duyệt."],ACK_REQUIRED:[400,"Cảnh báo cần xác nhận và ghi lý do tối thiểu 10 ký tự."],COMPLIANCE_BLOCKED:[409,"Cần kết quả tuân thủ hợp lệ trước khi đặt lịch."],DISABLED:[409,"Chưa bật tự động xuất bản."],NOT_FOUND:[404,"Không tìm thấy giao dịch."],LOCKED:[409,"Giao dịch đang được bảo vệ."],SCHEDULE_WINDOW:[409,"Giờ đăng phải từ hiện tại đến tối đa 75 ngày; tác vụ quá giờ cần kiểm tra lại."],INVALID_IMAGES:[409,"Cần 1–4 ảnh hợp lệ."],META_PERMISSION:[409,"Cần kiểm tra quyền Meta."]};
+errs.BUFFER_WINDOW=[409,"Vui lòng chọn giờ đăng Buffer cách hiện tại ít nhất 21 phút."];
 errs.METRICOOL_HANDOFF_ACTIVE=[409,"Bài đã được giữ cho Metricool. Hãy đối soát trước khi thu hồi duyệt hoặc đổi kênh."];
 errs.META_JOB_ACTIVE=[409,"Bài còn giao dịch Meta chưa được xác nhận hủy."];
 errs.METRICOOL_SCHEDULE_EXPIRED=[409,"Giờ đăng đã qua hoặc chưa hợp lệ. Hãy kiểm tra lịch trước khi chuyển."];
@@ -168,7 +184,7 @@ Deno.serve(async(req:Request)=>{
    if(b.confirm!==true||typeof b.enabled!=="boolean")throw Error("INVALID");await config(tx);
    if(b.enabled&&!(await cutoverReady(tx)))throw Error("CUTOVER_BLOCKED");
    await tx`UPDATE fanpage_publish_v45.settings SET auto_enabled=${b.enabled},enabled_at=CASE WHEN ${b.enabled} THEN now() ELSE enabled_at END,enabled_by=${uid}::uuid WHERE singleton`;
-   if(!b.enabled){const rows=await tx`UPDATE fanpage_publish_v45.jobs SET state='blocked',reason='OWNER_STOP',revision=revision+1,updated_at=now() WHERE state='queued' RETURNING id`;for(const r of rows)await audit(tx,r.id,"blocked","OWNER_STOP");}return {enabled:b.enabled};
+   if(!b.enabled){const rows=await tx`UPDATE fanpage_publish_v45.jobs SET state='blocked',reason='OWNER_STOP',revision=revision+1,updated_at=now() WHERE provider IN ('meta','buffer') AND state='queued' RETURNING id`;for(const r of rows)await audit(tx,r.id,"blocked","OWNER_STOP");}return {enabled:b.enabled};
   }
   if(["reschedule_queue","approve_queue","queue_approved"].includes(b.action)){
    if(b.expected_scheduler_mode!=="internal_v1")throw Error("INVALID");
@@ -177,20 +193,21 @@ Deno.serve(async(req:Request)=>{
   if(b.action==="reschedule_queue"){
    if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.scheduled_at!=="string")throw Error("INVALID");
    const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");
+   const route=await bufferEnabled(tx)?"buffer":"meta";
    const [i]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;
    if(!i||i.status!=="approved")throw Error("NOT_PENDING");if(!i.version_ok)throw Error("STALE");
    const [h]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${i.id}::uuid AND released_at IS NULL`;if(h)throw Error("METRICOOL_HANDOFF_ACTIVE");
    const [ap]=await tx`SELECT id,action,reviewer_id,note FROM fanpage.approval_events WHERE content_id=${i.id}::uuid ORDER BY created_at DESC,id DESC LIMIT 1`;if(ap?.action!=="approved"||ap.reviewer_id!==i.approved_by)throw Error("NOT_APPROVED");await owner(tx,i.approved_by);
-   const jobs=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE content_id=${i.id}::uuid ORDER BY created_at DESC FOR UPDATE`;if(jobs.length>1)throw Error("LOCKED");const j=jobs[0],change=queueChange(j);if(change==="blocked"||(j&&j.approval_id!==ap.id))throw Error("LOCKED");
+   const jobs=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE content_id=${i.id}::uuid ORDER BY created_at DESC FOR UPDATE`;if(jobs.length>1||jobs.some((row:any)=>row.provider!==route))throw Error("LOCKED");const j=jobs[0],change=queueChange(j);if(change==="blocked"||(j&&j.approval_id!==ap.id))throw Error("LOCKED");
    const at=Date.parse(b.scheduled_at);if(!scheduleWindow(Math.floor(at/1000),Date.now()))throw Error("SCHEDULE_WINDOW");
    const a=await account(tx),proposed={...i,scheduled_at:new Date(at).toISOString(),updated_at:iso(i.updated_at)};
-   const check=preflight({item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:ap,confirm:true,live:true,internal:true});if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
+   const check=preflight({route,item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:ap,confirm:true,live:true,internal:true});if(route==="buffer"&&Date.parse(proposed.scheduled_at)<Date.now()+21*60000)throw Error("BUFFER_WINDOW");if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
     if(effectiveCompliance(i.metadata)==="WARNING"&&!validWarningApprovalNote(ap.note))throw Error("ACK_REQUIRED");
    // Update the job snapshot first within the same locked transaction, preserving the content guard.
    let saved:any;
-   if(change==="update"){[saved]=await tx`UPDATE fanpage_publish_v45.jobs j SET snapshot=fanpage_publish_v45.snapshot(i)||jsonb_build_object('scheduled_at',${proposed.scheduled_at}::timestamptz),next_check_at=${proposed.scheduled_at}::timestamptz,revision=j.revision+1,updated_at=now() FROM fanpage.content_items i WHERE i.id=j.content_id AND j.id=${j.id}::uuid AND j.state='queued' AND j.attempts=0 AND j.snapshot=fanpage_publish_v45.snapshot(i) RETURNING j.*`;if(!saved)throw Error("STALE");}
+   if(change==="update"){[saved]=await tx`UPDATE fanpage_publish_v45.jobs j SET snapshot=fanpage_publish_v45.snapshot(i)||jsonb_build_object('scheduled_at',${proposed.scheduled_at}::timestamptz),next_check_at=${proposed.scheduled_at}::timestamptz,revision=j.revision+1,updated_at=now() FROM fanpage.content_items i WHERE i.id=j.content_id AND j.id=${j.id}::uuid AND j.provider=${route} AND j.state='queued' AND j.attempts=0 AND j.snapshot=fanpage_publish_v45.snapshot(i) RETURNING j.*`;if(!saved)throw Error("STALE");}
    const [updated]=await tx`UPDATE fanpage.content_items SET scheduled_at=${proposed.scheduled_at}::timestamptz,updated_at=now(),updated_by=${uid}::uuid WHERE id=${i.id}::uuid RETURNING *`;
-   if(change==="create"){[saved]=await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot,reason,next_check_at) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;}
+   if(change==="create"){[saved]=await tx`INSERT INTO fanpage_publish_v45.jobs(provider,content_id,approval_id,snapshot,reason,next_check_at) SELECT ${route},id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;}
    const [proof]=await tx`SELECT j.snapshot=fanpage_publish_v45.snapshot(i) AND j.next_check_at=i.scheduled_at AS valid FROM fanpage_publish_v45.jobs j JOIN fanpage.content_items i ON i.id=j.content_id WHERE j.id=${saved.id}::uuid`;if(proof?.valid!==true)throw Error("STALE");
    await audit(tx,saved.id,"queued","INTERNAL_RESCHEDULED");return {item:updated,job:publicJob(saved)};
   }
@@ -198,6 +215,7 @@ Deno.serve(async(req:Request)=>{
    const recovery=b.action==="queue_approved";
    if(b.confirm!==true||!UUID.test(b.id||"")||typeof b.expected_updated_at!=="string"||!Number.isFinite(Date.parse(b.expected_updated_at))||typeof b.note!=="string"||b.note.length>1000)throw Error("INVALID");
    const cfg=await config(tx);if(!cfg.auto_enabled)throw Error("DISABLED");
+   const route=await bufferEnabled(tx)?"buffer":"meta";
    const [i]=await tx`SELECT *,date_trunc('milliseconds',updated_at)=date_trunc('milliseconds',${b.expected_updated_at}::timestamptz) AS version_ok FROM fanpage.content_items WHERE id=${b.id}::uuid FOR UPDATE`;if(!i)throw Error("NOT_FOUND");if(i.status!==(recovery?"approved":"pending_approval"))throw Error("NOT_PENDING");if(!i.version_ok)throw Error("STALE");
    const [handoff]=await tx`SELECT id FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${i.id}::uuid AND released_at IS NULL`;
    if(handoff)throw Error("METRICOOL_HANDOFF_ACTIVE");
@@ -207,11 +225,11 @@ Deno.serve(async(req:Request)=>{
    const requestedAt=b.publish_now===true?new Date(Date.now()+1000).toISOString():b.scheduled_at??iso(i.scheduled_at);if(typeof requestedAt!=="string"||!scheduleWindow(Math.floor(Date.parse(requestedAt)/1000),Date.now()))throw Error("SCHEDULE_WINDOW");
    const a=await account(tx);
    const proposed={...i,status:"approved",approved_at:new Date().toISOString(),approved_by:uid,updated_at:iso(i.updated_at),scheduled_at:requestedAt};
-   const check=preflight({item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:{action:"approved"},confirm:true,live:true,internal:true});if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
+   const check=preflight({route,item:proposed,account:a,now:Date.now(),expectedVersion:proposed.updated_at,approvalEvent:{action:"approved"},confirm:true,live:true,internal:true});if(route==="buffer"&&Date.parse(proposed.scheduled_at)<Date.now()+21*60000)throw Error("BUFFER_WINDOW");if(!check.ok||check.assets.length>4)throw Error(check.errors[0]||"INVALID_IMAGES");
    const note=(decision.override?"[OWNER_OVERRIDE "+decision.level+"] ":"")+(recovery?"[OWNER_RECONFIRMED_QUEUE] ":"")+b.note.trim();
    const [updated]=await tx`UPDATE fanpage.content_items SET status='approved',approved_by=${uid}::uuid,approved_at=now(),scheduled_at=${requestedAt}::timestamptz,updated_by=${uid}::uuid,updated_at=now() WHERE id=${i.id}::uuid RETURNING *`;
    const [ap]=await tx`INSERT INTO fanpage.approval_events(content_id,action,reviewer_id,note) VALUES(${i.id}::uuid,'approved',${uid}::uuid,${note}) RETURNING id`;
-   const [j]=await tx`INSERT INTO fanpage_publish_v45.jobs(content_id,approval_id,snapshot,reason,next_check_at) SELECT id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;await audit(tx,j.id,"queued","INTERNAL_APPROVED_AND_QUEUED");return {item:updated,job:publicJob(j)};
+   const [j]=await tx`INSERT INTO fanpage_publish_v45.jobs(provider,content_id,approval_id,snapshot,reason,next_check_at) SELECT ${route},id,${ap.id}::uuid,fanpage_publish_v45.snapshot(i),${INTERNAL_REASON},scheduled_at FROM fanpage.content_items i WHERE id=${i.id}::uuid RETURNING *`;await audit(tx,j.id,"queued","INTERNAL_APPROVED_AND_QUEUED");return {item:updated,job:publicJob(j)};
   }
   if(!UUID.test(b.id||""))throw Error("INVALID");
   if(b.action==="history"){const rows=await tx`SELECT state,reason,created_at FROM fanpage_publish_v45.events WHERE job_id=${b.id}::uuid ORDER BY id DESC LIMIT 30`;return {items:rows};}
@@ -219,9 +237,9 @@ Deno.serve(async(req:Request)=>{
   const [j]=await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE id=${b.id}::uuid FOR UPDATE`;if(!j)throw Error("NOT_FOUND");if(Number(j.revision)!==b.revision)throw Error("STALE");
   if(b.action==="cancel"&&["queued","scheduled"].includes(j.state)){
    const state=j.state==="queued"?"cancelled":"cancel_requested";if(state==="cancel_requested"&&(!j.remote_id||Date.parse(j.snapshot.scheduled_at)-Date.now()<900000))throw Error("LOCKED");
-   const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},reason='OWNER_CANCEL',revision=revision+1,updated_at=now(),next_check_at=now() WHERE id=${j.id}::uuid RETURNING *`;await audit(tx,j.id,state,"OWNER_CANCEL");return {job:publicJob(r)};
+   const [r]=await tx`UPDATE fanpage_publish_v45.jobs SET state=${state},reason='OWNER_CANCEL',revision=revision+1,updated_at=now(),next_check_at=now() WHERE id=${j.id}::uuid AND provider=${j.provider} RETURNING *`;await audit(tx,j.id,state,"OWNER_CANCEL");return {job:publicJob(r)};
   }
-  if(b.action==="sync"&&["scheduled","uncertain"].includes(j.state)){await tx`UPDATE fanpage_publish_v45.jobs SET next_check_at=now() WHERE id=${j.id}::uuid`;return {queued:true};}
+  if(b.action==="sync"&&["scheduled","uncertain"].includes(j.state)){await tx`UPDATE fanpage_publish_v45.jobs SET next_check_at=now() WHERE id=${j.id}::uuid AND provider=${j.provider}`;return {queued:true};}
   throw Error("LOCKED");
  });return reply(200,result);
  }catch(e){const k=e instanceof Error?e.message:"";const x=errs[k];if(x)return reply(x[0],{error:x[1],code:k});console.error("publish-v45",e instanceof Error?e.name:"unknown");return reply(503,{error:"Chưa xử lý được. Không tự gửi lại yêu cầu xuất bản."});}
