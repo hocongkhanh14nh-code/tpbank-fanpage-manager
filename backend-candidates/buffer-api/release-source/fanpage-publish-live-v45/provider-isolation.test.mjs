@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const code=readFileSync(new URL('./index.ts',import.meta.url),'utf8');
+const mutations=code.split('\n').filter(l=>/UPDATE fanpage_publish_v45\.jobs|INSERT INTO fanpage_publish_v45\.jobs/.test(l));
+assert.ok(mutations.length>=10);
+for(const line of mutations)assert.ok(line.includes("provider='meta'")||line.includes("jobs(provider,"),line);
+assert.ok(code.includes("WHERE provider='meta' AND ((state='queued'"));
+assert.ok(code.includes("jobs.some((row:any)=>row.provider!=='meta')"));
+assert.ok(code.includes("provider:j.provider"));
+console.log("PASS structural checks: "+mutations.length+" Meta-only mutations");
