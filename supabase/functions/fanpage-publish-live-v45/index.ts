@@ -176,7 +176,7 @@ Deno.serve(async(req:Request)=>{
    const rows=b.content_id?await tx`SELECT * FROM fanpage_publish_v45.jobs WHERE content_id=${b.content_id}::uuid ORDER BY created_at DESC LIMIT 50`:await tx`SELECT * FROM fanpage_publish_v45.jobs ORDER BY created_at DESC LIMIT 50`;
    const unqueued=await tx`SELECT i.id,i.title,i.scheduled_at,i.updated_at,i.status FROM fanpage.content_items i WHERE i.status='approved' AND i.platform='facebook' AND i.content_type='post' AND i.scheduled_at IS NOT NULL AND (${b.content_id??null}::uuid IS NULL OR i.id=${b.content_id??null}::uuid) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.jobs j WHERE j.content_id=i.id) AND NOT EXISTS(SELECT 1 FROM fanpage_publish_v45.metricool_handoffs h WHERE h.content_id=i.id AND h.released_at IS NULL) ORDER BY i.scheduled_at ASC LIMIT 200`;
    const [handoff]=b.content_id?await tx`SELECT id,claimed_at FROM fanpage_publish_v45.metricool_handoffs WHERE content_id=${b.content_id}::uuid AND released_at IS NULL`:[];
-   return {scheduler_mode:(await cutoverReady(tx))?"internal_v1":"internal_blocked",settings:cfg,items:rows.map(publicJob),unqueued,metricool_handoff:handoff??null};
+   return {scheduler_mode:(await cutoverReady(tx))?"internal_v1":"internal_blocked",active_provider:(await bufferEnabled(tx))?"buffer":"meta",settings:cfg,items:rows.map(publicJob),unqueued,metricool_handoff:handoff??null};
   }
   // Existing handoff metadata remains readable via status. No new legacy claims.
   if(b.action==="claim_metricool_handoff")throw Error("LEGACY_HANDOFF_CLOSED");
