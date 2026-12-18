@@ -1,7 +1,17 @@
-// Worker implementation for the candidate. Dependency-injected, mock-only until the live release gate is reviewed.
+import {bufferProvider,approvedStorage} from './buffer-provider.mjs';
+import {createPostgresStore} from './postgres-foundation.mjs';
+// Server-only entry. No route or timer is registered here. claim_job verifies the database switch.
+export async function runServerTick({sql,storage,key,enabled=false}){
+ if(enabled!==true)return {state:'disabled',reason:'LIVE_RELEASE_CLOSED'};
+ const db=createPostgresStore(sql);
+ return dispatch({db,provider:bufferProvider({key,db}),storage:approvedStorage(storage),clock:Date.now});
+}
 // A provider adapter MUST NOT retry mutations; db methods MUST be atomic and validate the lease.
 export async function runBufferWorker({db,provider,storage,clock=Date.now,mode}){
  if(mode!=="mock"||provider?.kind!=="mock"||db?.kind!=="mock")return {state:"disabled",reason:"LIVE_RELEASE_CLOSED"};
+ return dispatch({db,provider,storage,clock});
+}
+async function dispatch({db,provider,storage,clock}){
  const claim=await db.claim(clock());
  if(!claim)return {state:"idle"};
  const stop=async(reason)=>{const saved=await db.finish(claim,"blocked",reason);return saved?{state:"blocked",reason}:{state:"unresolved",reason:"FINAL_COMMIT_FAILED",retry:false}};
@@ -31,6 +41,10 @@ export async function runBufferWorker({db,provider,storage,clock=Date.now,mode})
    if(!await db.recordAsset(claim,receipt.id,bytes.sha256))throw Error("ASSET_COMMIT_FAILED");
   }
   // No schedule call if approval, lease, or release gate changed during upload.
+  if(provider.kind==='buffer'){
+   const fresh=await provider.preflight(job);
+   if(fresh.collision||fresh.pending>=fresh.limit)throw Error('CALENDAR_CHANGED');
+  }
   if(!await db.beforeSchedule(claim,job))throw Error("SCHEDULE_GATE_CHANGED");
   const result=await provider.schedule(job,assetIds);
   if(typeof result?.id!=="string"||!result.id)throw Error("RECEIPT_UNVERIFIED");
@@ -47,3 +61,4 @@ export async function runBufferWorker({db,provider,storage,clock=Date.now,mode})
   return {state:"unresolved",reason:"FINAL_COMMIT_FAILED",retry:false};
  }
 }
+

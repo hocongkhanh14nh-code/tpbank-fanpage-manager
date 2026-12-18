@@ -86,7 +86,7 @@ begin
  select * into j from fanpage_publish_v45.jobs where id=p_id and provider='buffer' for update;
  select * into k from fanpage_buffer_v1.leases where job_id=p_id and nonce=p_nonce for update;
  if i.id is null or j.id is null or k.job_id is null or k.expires_at<=clock_timestamp()
-  or j.state is distinct from p_state or j.attempts<>case when p_state='reserved' then 0 else 1 end
+  or j.state is distinct from p_state or j.attempts<>(case when p_state='reserved' then 0 else 1 end)
   or i.status<>'approved' or i.platform<>'facebook' or i.content_type<>'post'
   or i.scheduled_at is null or i.scheduled_at<clock_timestamp()+interval '15 minutes'
   or j.snapshot is distinct from fanpage_publish_v45.snapshot(i) then return false; end if;
@@ -117,7 +117,7 @@ language plpgsql security invoker set search_path='' as $body$
 declare result jsonb;
 begin
  if not fanpage_buffer_v1.valid_context(p_id,p_nonce,'reserved') then return null; end if;
- select jsonb_build_object('id',j.id,'provider',j.provider,'snapshot',j.snapshot,'approved',true,
+ select jsonb_build_object('id',j.id,'contentId',i.id,'provider',j.provider,'snapshot',j.snapshot,'approved',true,
  'snapshotCurrent',true,'ownerActive',true,'warningAck',true,'compliance',upper(i.metadata#>>'{compliance,overall}'),
  'dueAt',extract(epoch from i.scheduled_at)*1000,'images',i.media_assets,'message',i.body)
  into result from fanpage_publish_v45.jobs j join fanpage.content_items i on i.id=j.content_id where j.id=p_id;
@@ -209,3 +209,4 @@ begin
 end $body$;
 
 revoke all on all functions in schema fanpage_buffer_v1 from public,anon,authenticated,service_role;
+
